@@ -2,11 +2,26 @@
 import json
 from .core import compact_catalog, Invalid
 
-PROFILES=("legacy","qwen_de_v1")
+PROFILES=("legacy","qwen_de_v1","qwen_v2","qwen_v2_scope")
+
+# Keep the reference bytes unchanged. The two candidates isolate prompt changes.
+FALLBACK_GUIDANCE=(
+    'Use the following exact JSON for general knowledge questions: {"routes":[{"id":"knowledge","value":null}]}. '
+    'For an unsupported or ambiguous home request return {"routes":[{"id":"unknown","value":null}]}. '
+    "Do not combine these fallback IDs with any other route. "
+)
+SCOPE_GUIDANCE=(
+    "For one requested fact return exactly one route. Do not include related facts or calculation inputs. "
+    "Match the requested time period, measurement and target; never substitute a current reading for historical or future data. "
+    "If the requested period, measurement or target is unsupported, use unknown. "
+)
 
 def build_prompt(rules, profile="legacy"):
     if profile=="legacy":
         return legacy_prompt(rules)
+    if profile in {"qwen_v2","qwen_v2_scope"}:
+        instructions,catalog=legacy_prompt(rules).split("\n",1)
+        return instructions+" "+FALLBACK_GUIDANCE+(SCOPE_GUIDANCE if profile=="qwen_v2_scope" else "")+"\n"+catalog
     if profile!="qwen_de_v1":
         raise Invalid("Unknown prompt profile")
     return (

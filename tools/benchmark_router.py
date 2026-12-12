@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--url",default="http://localhost:11434")
     parser.add_argument("--output",type=pathlib.Path,required=True)
     parser.add_argument("--timeout",type=int,default=90)
+    parser.add_argument("--profiles",nargs="+",choices=PROFILES,default=["legacy","qwen_v2","qwen_v2_scope"])
     args=parser.parse_args()
     base=validate_url(args.url)
     model="qwen3.5:4b"
@@ -50,7 +51,7 @@ def main():
     report={"fixture_version":fixture["version"],"model":model,"context":4096,"temperature":0,"results":{}}
     def save():
         args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
-    for profile in PROFILES:
+    for profile in dict.fromkeys(args.profiles):
         warm=ask(profile,"Was kostet eine Kilowattstunde Strom?")
         result={"warmup":warm,"cases":[],"status":"incomplete"}
         report["results"][profile]=result

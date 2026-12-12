@@ -1,4 +1,11 @@
-# Changelog
+# Änderungsprotokoll
+
+## 0.1.6 – schrittweise Qwen-Optimierung
+
+- Zwei neue optionale Profile: `qwen_v2` (explizite JSON-Fallbacks) und `qwen_v2_scope` (zusätzlich begrenzter Anfrageumfang und Zeitbezug). Referenz und deutscher v1-Prompt bleiben unverändert.
+- Reale Erstbenchmark-Ergebnisse dokumentiert: 84/100 Referenz, 56/100 v1; kein Profilwechsel.
+- Testlabor zeigt sichere Fehlerunterkategorien bei ungültigen Modellantworten und nutzt beim Aufwärmen einen hinterlegten Lese-Intent, sofern vorhanden.
+- Lokaler Benchmark mit gezielter Profilauswahl. Neue Kandidaten erst nach echter Abnahme aktivieren.
 
 ## 0.1.5 – Qwen-Prompt-Vergleich
 

@@ -22,7 +22,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.5','Local voice assistant · 0.1.5'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.6','Local voice assistant · 0.1.6'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['diagnostics',t('Diagnose','Diagnostics')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
@@ -74,7 +74,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const modelB=this.node('input');modelB.placeholder=t('Zweites Modell für Vergleich','Second model for comparison');
     const expected=this.node('textarea');expected.placeholder=t('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit','Expected intent IDs per line, comma-separated; blank = latency only');
     const results=[];const benchmarkRuns=[];
-    const profiles=[['legacy',t('Referenz (legacy)','Reference (legacy)')],['qwen_de_v1',t('Qwen Deutsch v1 (Testprofil)','Qwen German v1 (candidate)')]];
+    const profiles=[['legacy',t('Referenz (legacy)','Reference (legacy)')],['qwen_de_v1',t('Qwen Deutsch v1 (nicht empfohlen)','Qwen German v1 (not recommended)')],['qwen_v2',t('Qwen v2 – Fallback (Testprofil)','Qwen v2 – fallback (candidate)')],['qwen_v2_scope',t('Qwen v2 – Fallback und Umfang (Testprofil)','Qwen v2 – fallback and scope (candidate)')]];
     const profileBlock=this.node('div');const profileA=this.pick(profileBlock,t('Prompt-Profil A','Prompt profile A'),profiles,this.data.options.router_prompt||'legacy',()=>{});const profileB=this.pick(profileBlock,t('Prompt-Profil B','Prompt profile B'),profiles,this.data.options.router_prompt||'legacy',()=>{});
     profileA.setAttribute('aria-label',t('Prompt-Profil A','Prompt profile A'));profileB.setAttribute('aria-label',t('Prompt-Profil B','Prompt profile B'));
     const residency=this.node('pre');
@@ -89,14 +89,14 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
         for(const {model:m,profile} of models){
           const runInfo={model:m,profile,status:'running',planned:cases.length,warmup:null};benchmarkRuns.push(runInfo);
           const keep=unload.checked?{keep_alive:0}:m===this.data.options.router_model?{}:{keep_alive:120};
-          if(!unload.checked){output.textContent+='\n'+m+': '+t('Aufwärmaufruf (nicht gewertet)','Warm-up (not scored)')+'\n';try{runInfo.warmup=await this._hass.callWS({type:'nova_assistant/test',text:t('Hallo Nova.','Hello Nova.'),model:m,prompt_profile:profile,...keep});}catch(e){runInfo.status='warmup_failed';runInfo.warmup={error:e.code||'test_failed'};output.textContent+=t('Aufwärmen fehlgeschlagen: ','Warm-up failed: ')+(e.code||'test_failed')+'\n';continue;}}
+          if(!unload.checked){output.textContent+='\n'+m+': '+t('Aufwärmaufruf (nicht gewertet)','Warm-up (not scored)')+'\n';try{runInfo.warmup=await this._hass.callWS({type:'nova_assistant/test',text:(this.rules.find(r=>r.enabled!==false&&['read','sum','balance','forecast','list','events'].includes(r.operation))?.label||t('Hallo Nova.','Hello Nova.')),model:m,prompt_profile:profile,...keep});}catch(e){runInfo.status='warmup_failed';runInfo.warmup={error:e.code||'test_failed'};output.textContent+=t('Aufwärmen fehlgeschlagen: ','Warm-up failed: ')+(e.code||'test_failed')+'\n';continue;}}
           for(const c of cases){
             const start=performance.now();
             try{
               const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m,prompt_profile:profile,...keep});
               const ids=response.plan.map(x=>x[0]);
               results.push({model:m,profile,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,metrics:response.metrics||{},correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
-            }catch(e){results.push({model:m,profile,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:e.code||'test_failed'});}
+            }catch(e){results.push({model:m,profile,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:e.code||'test_failed',detail:e.message||''});}
           }
           runInfo.status='complete';
           const rows=results.filter(r=>r.model===m&&r.profile===profile),rated=rows.filter(r=>r.correct!==null),ok=rows.filter(r=>!r.error),avg=ok.length?ok.reduce((a,b)=>a+b.seconds,0)/ok.length:null;

@@ -16,5 +16,5 @@ Stand: 12.12.2026. Dieser Fahrplan ist für die automatische Wartungsaufgabe ver
 Neue Branches vom aktuellen main, offene PRs zuerst prüfen, keine parallelen Änderungen am gleichen Branch. Kleine Commits, Regressionstests, alle CI-Jobs grün am exakten Head vor Merge. Deutsch ist führende Dokumentationssprache; KI-gestützte Entwicklung transparent kennzeichnen. Produktives HA, Frigate und Ollama nicht durch die Wartungsaufgabe ändern. Ein installierbares Testupdate darf mit offenen Vor-Ort-Abnahmekriterien bereitgestellt werden, aber niemals als vollständig abgenommen bezeichnet werden. Bei Blockern konkrete Ursache dokumentieren.
 
 ## Fortschritt
-- 1: Entwicklung begonnen; Prompt-Vergleich und Testkatalog in 0.1.5. Reale Modellabnahme offen, 98-%-Ziel nicht erreicht/nicht gemessen.
+- 1: Reale Erstvergleichsmessung in 0.1.5 abgeschlossen: `legacy` 84/100, `qwen_de_v1` 56/100. Deutsches v1-Profil nicht empfohlen. In 0.1.6 werden zwei inkrementelle Kandidaten mit unveränderter Referenz getestet. 98-%-Ziel nicht erreicht; Kandidaten nicht aktivieren, bevor reale Abnahme bestanden. Details: [Prompt-Benchmark](PROMPT_BENCHMARK_DE.md).
 - 2–7: offen, Grundlagen teilweise vorhanden. Nach Priorität 1 jeweils konkretisieren und Fortschritt hier dokumentieren.
