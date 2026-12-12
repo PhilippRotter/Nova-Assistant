@@ -116,7 +116,23 @@ async def ws_test(hass,connection,message):
     except Exception as err:
         code="timeout" if isinstance(err,TimeoutError) else "invalid_output" if isinstance(err,Invalid) else "connection_error" if isinstance(err,ClientError) else "test_failed"
         # Only safe error categories, never raw model text or credentials.
-        connection.send_error(message["id"],code,"Classification failed ("+code+"); no actions executed")
+        reasons={
+            "Invalid JSON":"json",
+            "Invalid model response":"response",
+            "Empty model response":"empty",
+            "Unexpected model output":"object",
+            "Invalid route count":"count",
+            "Unexpected route fields":"fields",
+            "Duplicate or invalid route":"duplicate",
+            "Fallback must stand alone":"mixed_fallback",
+            "Unknown route":"unknown_id",
+            "Unexpected value":"value",
+            "Numeric value required":"numeric",
+            "Value outside permitted bounds":"bounds",
+            "Intent catalog exceeds the configured context budget":"context_budget",
+        }
+        detail=reasons.get(str(err),"other") if code=="invalid_output" else ""
+        connection.send_error(message["id"],code,"Classification failed ("+code+(" / "+detail if detail else "")+"); no actions executed")
 
 @websocket_api.websocket_command({"type":"nova_assistant/models"})
 @websocket_api.async_response

@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.5 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.6 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -26,7 +26,7 @@ Das Repository im Marketplace/HACS als benutzerdefinierte Integration hinzufüge
 
 Das Testlabor erzwingt für Modell- oder Prompt-Vergleiche die Inferenz, auch wenn ein exakter Lesealias im Normalbetrieb das Modell umgehen könnte. Bis zu 100 Fragen pro Vergleichsreihe. Der Aufwärmaufruf wird nicht gewertet. Ein Kaltstartvergleich mit Entladen nach jeder Anfrage ist ausdrücklich optional. Das Standardmodell behält im normalen Vergleich seine konfigurierte Keep-Alive-Einstellung; alternative Modelle bleiben während der Reihe 120 Sekunden resident. Die Speicheranzeige bezieht sich auf Ollamas Modellbelegung, nicht die gesamte GPU. Nova stoppt keine fremden Modelle automatisch.
 
-Das deutsche Prompt-Profil `qwen_de_v1` ist ein Testkandidat. `legacy` bleibt Referenz und Standard bis zur realen Abnahme. [Prompt-Benchmark](docs/PROMPT_BENCHMARK_DE.md)
+`legacy` bleibt Referenz und Standard. Der deutsche Kandidat `qwen_de_v1` hat im ersten realen Vergleich regressiert (56/100 gegenüber 84/100). `qwen_v2` und `qwen_v2_scope` sind neue, schrittweise abgeleitete Testkandidaten; ihre reale Qualität ist noch nicht nachgewiesen. [Prompt-Benchmark](docs/PROMPT_BENCHMARK_DE.md)
 
 ## Dokumentation
 
