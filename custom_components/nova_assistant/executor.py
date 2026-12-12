@@ -38,7 +38,7 @@ async def execute(hass, context, rule, value, options, text, language):
     op = rule.operation
     eid = rule.entities[0]
     states = [hass.states.get(e) for e in rule.entities]
-    if any(s is None or s.state in {"unknown","unavailable"} for s in states):
+    if any(s is None or s.state=="unavailable" or (s.state=="unknown" and not (op=="routine" and i==0 and eid.startswith("scene."))) for i,s in enumerate(states)):
         raise Invalid("Unavailable entity")
     if rule.max_age and any((dt_util.utcnow()-s.last_updated).total_seconds()>rule.max_age for s in states):
         raise Invalid("State is too old")

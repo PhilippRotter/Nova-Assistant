@@ -18,5 +18,11 @@
   ],
   "iot_class": "local_polling",
   "integration_type": "service",
-  "requirements": []
+  "requirements": [],
+  "categories": [
+    "ai_voice.voice_assistants"
+  ],
+  "connectivity": [
+    "network"
+  ]
 }

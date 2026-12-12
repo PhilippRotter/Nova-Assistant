@@ -15,7 +15,11 @@ class Ollama:
 
     def record(self,seconds,routes,success,utterance="",reply=""):
         if self.diagnostics is not None:
-            self.diagnostics.record(seconds,routes,success,utterance,reply)
+            try:
+                self.diagnostics.record(seconds,routes,success,utterance,reply)
+            except Exception:
+                # Diagnostics are best effort and must not break a completed request.
+                pass
         else:
             self.stats.append({"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":success})
 

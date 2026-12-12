@@ -1,5 +1,7 @@
 # Nova Assistant
 
+![Nova Assistant icon](custom_components/nova_assistant/brand/icon.png)
+
 Local-first semantic intent routing for Home Assistant. **Development preview 0.1.0 — not yet a production release.** English and German routing and responses.
 
 Nova turns free-form requests into validated IDs from an administrator-approved catalog. HA reads the source entities, calculates values and formats the reply without letting the language model invent readings. Existing native Assist commands remain the recommended first stage.
@@ -30,6 +32,6 @@ See [architecture and known limits](docs/ARCHITECTURE.md). This is an early deve
 
 ## Development
 
-Run `python -m unittest discover -s tests -v`, `python -m compileall -q custom_components`, and `node --check custom_components/nova_assistant/panel.js`. CI runs the same checks. Runtime compatibility with HA and real Ollama has not yet been demonstrated.
+Run `python -m unittest discover -s tests -v`, `python -m compileall -q custom_components`, and `node --check custom_components/nova_assistant/panel.js`. CI runs the same checks. Runtime and isolated Home Assistant setup are tested in CI with a mock Ollama endpoint. Real model classification quality and physical hardware require separate validation.
 
 MIT license.
