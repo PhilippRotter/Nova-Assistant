@@ -76,6 +76,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const results=[];const benchmarkRuns=[];
     const profiles=[['legacy',t('Referenz (legacy)','Reference (legacy)')],['qwen_de_v1',t('Qwen Deutsch v1 (Testprofil)','Qwen German v1 (candidate)')]];
     const profileBlock=this.node('div');const profileA=this.pick(profileBlock,t('Prompt-Profil A','Prompt profile A'),profiles,this.data.options.router_prompt||'legacy',()=>{});const profileB=this.pick(profileBlock,t('Prompt-Profil B','Prompt profile B'),profiles,this.data.options.router_prompt||'legacy',()=>{});
+    profileA.setAttribute('aria-label',t('Prompt-Profil A','Prompt profile A'));profileB.setAttribute('aria-label',t('Prompt-Profil B','Prompt profile B'));
     const residency=this.node('pre');
     const inspect=this.button(t('Geladene Modelle / VRAM','Loaded models / VRAM'),async()=>{try{const r=await this._hass.callWS({type:'nova_assistant/running_models'});residency.textContent=JSON.stringify(r.models.map(m=>({model:m.name,MiB:m.size===undefined?null:Math.round(m.size/1048576),VRAM_MiB:m.size_vram===undefined?null:Math.round(m.size_vram/1048576),context:m.context_length})),null,2);}catch(e){residency.textContent=e.message||'Error';}});
     const unload=this.node('input');unload.type='checkbox';const unloadLabel=this.node('label',t('Nach jeder Testanfrage entladen (Kaltstartvergleich)','Unload after every test request (cold-start comparison)'));unloadLabel.append(unload);

@@ -224,12 +224,17 @@ def calculate(rule, values):
     n = finite(number * rule.factor)
     return f"{n:.{rule.decimals}f}"
 
+def looks_like_control(text):
+    """Recognize leading command verbs, including negated/questioned commands."""
+    t=text.casefold().strip()
+    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
+
 def explicit_control(text):
     """Conservative guard, not a proof of semantic correctness."""
     t = text.casefold().strip()
     if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
         return False
-    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
+    return looks_like_control(t)
 
 def command_matches(text, rule, value):
     """Match an explicitly approved whole command, with one optional numeric slot.
@@ -302,7 +307,7 @@ def exact_read(text,rules):
     def norm(s):
         return " ".join(s.casefold().strip().rstrip(".?!").split())
     utterance=norm(text)
-    if not utterance or explicit_control(text):
+    if not utterance or looks_like_control(text):
         return None
     matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
              and utterance in {norm(s) for s in (r.label,*r.aliases)}]
@@ -312,6 +317,8 @@ def exact_read(text,rules):
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
+    if looks_like_control(text) and not explicit_control(text):
+        return [("unknown",None)]
     if plan==[("knowledge",None)] and not knowledge_safe(text):
         return [("unknown",None)]
     if explicit_control(text) and not any(rid in rules and rules[rid].operation in CONTROL_OPS for rid,_ in plan):

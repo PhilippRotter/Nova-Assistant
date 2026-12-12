@@ -90,6 +90,10 @@ class CoreTest(unittest.TestCase):
     def test_knowledge_guard_matches_runtime(self):
         self.assertEqual(core.guard_plan("Wie warm ist es bei uns?",[("knowledge",None)],self.rules),[("unknown",None)])
         self.assertEqual(core.guard_plan("Warum ist der Himmel blau?",[("knowledge",None)],self.rules),[("knowledge",None)])
+    def test_negated_command_does_not_become_a_read(self):
+        for text in ("Schalte das Licht nicht ein", "Schalte das Licht ein?"):
+            self.assertEqual(core.guard_plan(text,[("power",None)],self.rules),[("unknown",None)])
+            self.assertIsNone(core.exact_read(text,self.rules))
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:

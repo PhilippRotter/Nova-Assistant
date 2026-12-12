@@ -21,7 +21,7 @@ def build_prompt(rules, profile="legacy"):
         "unknown: konkrete Hausfrage ohne passende Regel, mehrdeutiges Ziel, fehlende Datenart, "
         "nicht freigegebene Aktion oder kausale Hausfrage ohne entsprechende Regel. "
         "knowledge: allgemeine Sachfrage ohne Bezug zu diesem Haushalt oder aktuellen lokalen Daten. "
-        "Beispiele für knowledge: Warum ist Wasser nass? Wie entsteht ein Regenbogen? "
+        "Beispiele für knowledge: Warum ist Salzwasser salzig? Wie bilden sich Kristalle? "
         "Beispiele für unknown: Temperatur eines nicht vorhandenen Raums; aktueller Wert eines nicht vorhandenen Sensors. "
         "unknown und knowledge stehen immer allein mit value=null. "
         "Mehrere eindeutig passende unabhängige Anfragen in gesprochener Reihenfolge. "

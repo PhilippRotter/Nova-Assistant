@@ -11,3 +11,5 @@ Im Testlabor Modell A = Qwen3.5:4B, Modell B leer oder identisch, Profil A = leg
 Status: reale Messung noch offen; CI prüft die Software und die Testdaten, nicht die Modellqualität.
 
 Der normale Vergleich erhält die Keep-Alive-Konfiguration des Standardmodells, alternative Modelle erhalten 120 Sekunden. Der separate Aufwärmtext ist kein gewerteter Testfall. Exportversion 2 enthält auch geplante Fallanzahl und Status je Profil; ein fehlgeschlagenes Aufwärmen darf nicht als vollständiger Testlauf interpretiert werden.
+
+Verneinte bzw. als Frage formulierte führende Schaltbefehle werden konservativ als unknown behandelt, auch wenn das Modell stattdessen einen Lese-Intent ausgibt. Dies ist ein gemeinsamer Sicherheitsfilter, kein Nachweis vollständigen Sprachverständnisses.
