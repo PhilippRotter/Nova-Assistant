@@ -57,6 +57,9 @@ class NovaAssistantPanel extends HTMLElement {
     const modelB=this.node('input');modelB.placeholder=t('Zweites Modell für Vergleich','Second model for comparison');
     const expected=this.node('textarea');expected.placeholder=t('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit','Expected intent IDs per line, comma-separated; blank = latency only');
     const results=[];
+    const residency=this.node('pre');
+    const inspect=this.button(t('Geladene Modelle / VRAM','Loaded models / VRAM'),async()=>{try{const r=await this._hass.callWS({type:'nova_assistant/running_models'});residency.textContent=JSON.stringify(r.models.map(m=>({model:m.name,MiB:m.size===undefined?null:Math.round(m.size/1048576),VRAM_MiB:m.size_vram===undefined?null:Math.round(m.size_vram/1048576),context:m.context_length})),null,2);}catch(e){residency.textContent=e.message||'Error';}});
+    const unload=this.node('input');unload.type='checkbox';const unloadLabel=this.node('label',t('Nach jeder Testanfrage entladen (Kaltstartvergleich)','Unload after every test request (cold-start comparison)'));unloadLabel.append(unload);
     const compare=this.button(t('Modelle vergleichen','Compare models'),async()=>{
       const models=[model.value.trim()||this.data.options.router_model,modelB.value.trim()].filter(Boolean);
       const cases=input.value.split('\n').map((text,index)=>({text:text.trim(),expected:(expected.value.split('\n')[index]||'').split(',').map(s=>s.trim()).filter(Boolean)})).filter(c=>c.text).slice(0,20);
@@ -67,10 +70,10 @@ class NovaAssistantPanel extends HTMLElement {
           for(const c of cases){
             const start=performance.now();
             try{
-              const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m});
+              const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m,...(unload.checked?{keep_alive:0}:{})});
               const ids=response.plan.map(x=>x[0]);
-              results.push({model:m,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
-            }catch(e){results.push({model:m,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:'test_failed'});}
+              results.push({model:m,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,metrics:response.metrics||{},correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
+            }catch(e){results.push({model:m,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:e.code||'test_failed'});}
           }
           const rows=results.filter(r=>r.model===m),rated=rows.filter(r=>r.correct!==null),ok=rows.filter(r=>!r.error),avg=ok.length?ok.reduce((a,b)=>a+b.seconds,0)/ok.length:null;
           output.textContent+='\n'+m+': '+t('Korrekt','Correct')+' '+rated.filter(r=>r.correct).length+'/'+rated.length+' · '+t('Fehler','Errors')+' '+(rows.length-ok.length)+' · Ø '+(avg===null?'–':avg.toFixed(2)+' s')+'\n'+JSON.stringify(rows,null,2)+'\n';
@@ -78,7 +81,7 @@ class NovaAssistantPanel extends HTMLElement {
       }finally{compare.disabled=false;run.disabled=false;}
     });
     const report=this.button(t('Vergleich exportieren','Export comparison'),()=>{if(!results.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,simulation:true,results},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-benchmark.json';a.click();URL.revokeObjectURL(url);});
-    test.append(input,model,modelB,expected,discover,run,compare,report,output);this.root.append(test);
+    test.append(input,model,modelB,expected,discover,inspect,residency,unloadLabel,run,compare,report,output);this.root.append(test);
     const stats=this.node('section');stats.append(this.node('h2',t('Lokale Diagnose','Local diagnostics')));
     const records=this.data.stats||[];stats.append(this.node('p',records.length+' '+t('Aufrufe','requests')+(records.length?' · Ø '+(records.reduce((a,b)=>a+b.seconds,0)/records.length).toFixed(2)+' s':'')),this.button(t('Aktualisieren','Refresh'),()=>this.load()));stats.append(this.node('p',t('Aufbewahrung','Retention')+': '+this.data.options.diagnostic_days+' '+t('Tage','days')+' · '+t('Gesprächstexte','Conversation text')+': '+(this.data.options.diagnostic_text?t('an','on'):t('aus','off'))));
     const details=this.node('details');details.append(this.node('summary',t('Letzte Aufrufe','Recent calls')));for(const r of records.slice(-30).reverse())details.append(this.node('p',new Date(r.time*1000).toLocaleString()+' · '+r.seconds+' s · '+(r.success?'✓':'×')+' · '+r.routes.join(', ')+(r.utterance?' · '+r.utterance+' → '+r.reply:'')));stats.append(details);

@@ -15,6 +15,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
     websocket_api.async_register_command(hass,ws_models)
+    websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
 
 def explicit_aliases(row):
@@ -70,7 +71,7 @@ async def ws_save(hass,connection,message):
         return
     connection.send_result(message["id"],{})
 
-@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str})
+@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool})
 @websocket_api.async_response
 async def ws_test(hass,connection,message):
     if not connection.user.is_admin:
@@ -85,19 +86,31 @@ async def ws_test(hass,connection,message):
     from .provider import Ollama
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
     import time
+    import asyncio
+    from .core import Invalid
+    from aiohttp import ClientError
     options={**DEFAULTS,**entry.data,**entry.options}
+    start=time.monotonic()
+    provider=None
     try:
         provider=Ollama(async_get_clientsession(hass),options)
         if "model" in message:
             if message["model"] not in await provider.models():
                 raise ValueError("Model not installed")
             provider.options={**options,"router_model":message["model"]}
+        # Alternate benchmark models must not stay resident indefinitely by default.
+        if message.get("model",options["router_model"])!=options["router_model"]:
+            provider.options={**provider.options,"keep_alive":60}
+        if "keep_alive" in message:
+            provider.options={**provider.options,"keep_alive":message["keep_alive"]}
         rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
         start=time.monotonic()
-        result=await provider.classify(message["text"],rules)
-        connection.send_result(message["id"],{"plan":result,"seconds":round(time.monotonic()-start,3),"simulation":True})
-    except Exception:
-        connection.send_error(message["id"],"test_failed","Classification failed; no actions executed")
+        result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
+        connection.send_result(message["id"],{"plan":result,"seconds":round(time.monotonic()-start,3),"simulation":True,"metrics":provider.last_metrics})
+    except Exception as err:
+        code="timeout" if isinstance(err,TimeoutError) else "invalid_output" if isinstance(err,Invalid) else "connection_error" if isinstance(err,ClientError) else "test_failed"
+        # Only safe error categories, never raw model text or credentials.
+        connection.send_error(message["id"],code,"Classification failed ("+code+"); no actions executed")
 
 @websocket_api.websocket_command({"type":"nova_assistant/models"})
 @websocket_api.async_response
@@ -127,3 +140,18 @@ async def ws_clear_diagnostics(hass,connection,message):
         return
     await entry.runtime_data.diagnostics.clear()
     connection.send_result(message["id"],{})
+
+@websocket_api.websocket_command({"type":"nova_assistant/running_models"})
+@websocket_api.async_response
+async def ws_running(hass,connection,message):
+    if not connection.user.is_admin:
+        connection.send_error(message["id"],"unauthorized","Admin required")
+        return
+    entry=entry_for(hass)
+    if not entry or not getattr(entry,"runtime_data",None):
+        connection.send_error(message["id"],"not_loaded","Configure integration first")
+        return
+    try:
+        connection.send_result(message["id"],{"models":await entry.runtime_data.running_models()})
+    except Exception:
+        connection.send_error(message["id"],"models_unavailable","Model residency query failed")

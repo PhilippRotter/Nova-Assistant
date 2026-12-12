@@ -1,6 +1,6 @@
 # Nova Assistant
 
-Local-first semantic voice routing for Home Assistant. **0.1.1 – installable test version**, for supervised commissioning, not a production certification.
+Local-first semantic voice routing for Home Assistant. **0.1.2 – installable test version**, for supervised commissioning, not a production certification.
 
 Requires Home Assistant Core 2026.8 or newer and a reachable Ollama instance for local classification. Native Assist remains the preferred route for existing device commands. Nova provides explicit, administrator-approved semantic rules and deterministic execution; the model cannot directly execute arbitrary HA services.
 
@@ -21,3 +21,5 @@ See [architecture and limits](docs/ARCHITECTURE.md), [acceptance matrix](docs/RE
 Real microphone, speaker, Ollama model quality and physical device tests must be completed on the installation site. No cloud service is required for the local path. Optional external knowledge agents are explicitly configured by the administrator. This repository contains no household-specific configuration.
 
 MIT license.
+
+The test lab forces model inference for comparison, even when an exact read alias could bypass it in normal use. Optional unload-after-request measures repeated cold starts (including the primary model if explicitly selected). Alternate benchmark models default to a 60-second keep-alive. The residency view reports Ollama's model allocation, not total GPU usage. Nova never stops unrelated models automatically.
