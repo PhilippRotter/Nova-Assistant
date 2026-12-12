@@ -1,4 +1,5 @@
 """Native setup and options forms."""
+import logging
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -6,6 +7,8 @@ from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
+
+_LOGGER = logging.getLogger(__name__)
 
 def fields(o, include_rules=False):
     schema={
@@ -43,7 +46,8 @@ class ConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
         if user_input is not None:
             try:
                 await validate(self.hass,defaults)
-            except Exception:
+            except Exception as err:
+                _LOGGER.warning('Nova configuration validation failed: %s',type(err).__name__)
                 errors["base"]="cannot_connect"
             else:
                 return self.async_create_entry(title="Nova Assistant",data=defaults)
@@ -60,7 +64,8 @@ class NovaOptions(config_entries.OptionsFlowWithReload):
             options.update(user_input)
             try:
                 await validate(self.hass,options)
-            except Exception:
+            except Exception as err:
+                _LOGGER.warning('Nova configuration validation failed: %s',type(err).__name__)
                 errors["base"]="cannot_connect"
             else:
                 return self.async_create_entry(title="",data=options)

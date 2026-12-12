@@ -15,6 +15,7 @@ MODEL="nova-ci"
 CALLS=[]
 
 async def tags(request):
+    print("Mock Ollama tags received",flush=True)
     return web.json_response({"models":[{"name":MODEL}]})
 
 async def chat(request):
@@ -62,6 +63,8 @@ async def main():
                                 if response.status>=400:
                                     raise AssertionError(f"{path}: HTTP {response.status}: {str(data)[:500]}")
                                 return data
+                        async with session.get("http://127.0.0.1:11434/api/tags") as response:
+                            assert (await response.json())["models"][0]["name"]==MODEL
                         owner=await req("POST","/api/onboarding/users",json={"name":"CI Owner","username":"nova_ci","password":"ci-only-password-12345","language":"en","client_id":BASE+"/"})
                         token=await req("POST","/auth/token",data={"grant_type":"authorization_code","code":owner["auth_code"],"client_id":BASE+"/"})
                         headers={"Authorization":"Bearer "+token["access_token"]}
