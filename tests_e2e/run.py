@@ -151,8 +151,11 @@ template:
                             assert result["success"] and result["result"]["plan"]==[["power",None]],result
                             assert result["result"]["metrics"]["prompt_profile"]=="qwen_de_v1"
                             assert "Klassifizierer" in CALLS[-1]["messages"][0]["content"]
+                            command_id=100
                             async def command(kind,**data):
-                                await ws.send_json({"id":100,"type":"nova_assistant/"+kind,**data})
+                                nonlocal command_id
+                                command_id+=1
+                                await ws.send_json({"id":command_id,"type":"nova_assistant/"+kind,**data})
                                 return await ws.receive_json()
                             library=await command("profiles")
                             assert library["success"] and library["result"]["active"]=="legacy",library
