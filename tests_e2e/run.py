@@ -174,12 +174,12 @@ template:
                             trial=await command("test",text="CI power test",prompt_profile=first)
                             assert trial["success"],trial
                             assert trial["result"]["metrics"]["prompt_sha256"]==exported["result"]["sha256"]
-                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v1\\n")
+                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v1\n")
                             active=await command("profile_activate",profile=second,expected_active="legacy")
                             assert active["success"] and active["result"]["active"]==second,active
                             live=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"CI actual power test"})
                             assert live["response"]["speech"]["plain"]["speech"]=="Power: 123.4 W.",live
-                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v2\\n")
+                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v2\n")
                             rollback=await command("profile_activate",profile=first,expected_active=second)
                             assert rollback["success"],rollback
                             reset=await command("profile_activate",profile="legacy",expected_active=first)
