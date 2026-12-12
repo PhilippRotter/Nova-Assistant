@@ -43,19 +43,23 @@ class NovaConversation(ConversationEntity):
                 writing=any(rules[rid].operation in CONTROL_OPS for rid,_ in plan)
                 clauses=approved_clauses(user_input.text,plan,rules) if writing else [user_input.text]*len(plan)
                 answers=[]
+                success=True
                 for clause,(rid,value) in zip(clauses,plan):
                     try:
                         result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language)
                     except Exception:
+                        success=False
                         answers.append(msg(language,"Diese Abfrage oder Aktion war nicht verfügbar.","This request or action was unavailable."))
                         if writing:
                             break
                         continue
                     answers.append(result)
                     if writing and ("nicht bestätigt" in result or "not verified" in result):
+                        success=False
                         break
                 answer=" ".join(answers)
-            success=bool(plan and plan[0][0] not in {"unknown","knowledge"}) or bool(plan and plan[0][0]=="knowledge" and self.options["allow_knowledge"])
+            if plan and plan[0][0]=="knowledge" and self.options["allow_knowledge"]:
+                success=True
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
         except Exception as err:
             # Do not log utterances, prompts, addresses or returned data.

@@ -54,6 +54,41 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("verified",result)
         self.hass.services.async_call.assert_awaited_once()
         self.assertEqual(self.hass.services.async_call.call_args.kwargs["context"],self.context)
+    async def test_relative_dimming(self):
+        rule=self.r(operation="dim_relative",entities=["light.test"],factor=-10,commands=["dim test down"])
+        self.states["light.test"]=State("light.test","on",{"brightness":128})
+        async def change(*args,**kwargs):
+            self.states["light.test"]=State("light.test","on",{"brightness":102})
+        self.hass.services.async_call.side_effect=change
+        result=await executor.execute(self.hass,self.context,rule,None,{**self.opts,"allow_control":True},"dim test down","en")
+        self.assertIn("verified",result)
+        self.assertEqual(self.hass.services.async_call.call_args.args[2]["brightness_pct"],40)
+    async def test_timer(self):
+        rule=self.r(operation="timer_start",entities=["timer.test"],factor=60,commands=["start test for {value} minutes"])
+        self.states["timer.test"]=State("timer.test","idle")
+        async def change(*args,**kwargs):
+            self.states["timer.test"]=State("timer.test","active",{"duration":"0:05:00"})
+        self.hass.services.async_call.side_effect=change
+        result=await executor.execute(self.hass,self.context,rule,5,{**self.opts,"allow_control":True},"start test for 5 minutes","en")
+        self.assertIn("verified",result)
+        self.assertEqual(self.hass.services.async_call.call_args.args[2]["duration"],"0:05:00")
+    async def test_todo(self):
+        rule=self.r(operation="todo_add",entities=["todo.test"],commands=["add {text} to shopping"])
+        self.states["todo.test"]=State("todo.test","0")
+        self.hass.services.async_call.side_effect=[{"todo.test":{"items":[]}},None,{"todo.test":{"items":[{"summary":"milk"}]}}]
+        result=await executor.execute(self.hass,self.context,rule,"milk",{**self.opts,"allow_control":True},"add milk to shopping","en")
+        self.assertIn("Item verified",result)
+        self.assertEqual(self.hass.services.async_call.call_args_list[1].args[2]["item"],"milk")
+    async def test_user_allowlist(self):
+        self.user.id="other"
+        rule=self.r(users=["permitted"])
+        self.assertFalse(await executor.allowed(self.hass,self.context,rule,self.opts))
+    async def test_stale(self):
+        from datetime import timedelta
+        from homeassistant.util import dt as dt_util
+        self.states["sensor.power"]=State("sensor.power","100",{"unit_of_measurement":"W"},last_updated=dt_util.utcnow()-timedelta(minutes=10))
+        with self.assertRaises(Invalid):
+            await executor.execute(self.hass,self.context,self.r(max_age=60),None,self.opts,"power","en")
     def test_native_config_schema(self):
         self.assertEqual(config_flow.fields(DEFAULTS)({})["context"],4096)
     def test_conversation_entity(self):

@@ -8,10 +8,10 @@ Administration: native config flow plus modern responsive admin panel, simple/ex
 
 ## Remaining release gates
 
-- Actual isolated HA boot/setup/options/panel/conversation test (CI), runtime and unit matrix all green.
+- **Passed on commit 43fefed**: CI run 48978249205, 12 pure unit tests, 9 runtime API tests on each HA 2026.8 and 2026.12, and real disposable HA 2026.12 boot/config flow/entity/admin WS/save/reload/conversation with mock Ollama. Re-run on later commits. Native options flow and browser rendering still need more coverage.
 - Verify with a real local Ollama model or clearly mark model-quality tests as pending until installation; mock model does not prove semantic accuracy.
 - Test supported actions and permissions, missing sensor states, forecast errors, and unknown/malicious classifier output.
 - Complete feature gap review against all requirements, update docs accurately, distinguish unavailable features instead of claiming full completion.
 - Marketplace metadata/installation validation and packaging; no release or merge while required acceptance gates are unresolved.
 
-See ARCHITECTURE.md for current scope and outstanding features. The branch is a development preview, not production-ready.
+See ARCHITECTURE.md for current scope and outstanding features. The branch is a development preview, not production-ready. PR #1 is draft. Important remaining work: guided setup and model selection, optional trusted fallback agent, richer diagnostics/retention, benchmark scoring, safely verified scenes/scripts, Frigate event-specific module, and marketplace validation. No real LLM accuracy or physical device test yet; those must be clearly separated from mocked CI.
