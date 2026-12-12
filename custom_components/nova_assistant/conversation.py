@@ -20,6 +20,7 @@ class NovaConversation(ConversationEntity):
         self._attr_unique_id=entry.entry_id
         self.provider=entry.runtime_data
         self.options={**DEFAULTS,**entry.data,**entry.options}
+        self._attr_supported_features=conversation.ConversationEntityFeature.CONTROL if self.options['allow_control'] else conversation.ConversationEntityFeature(0)
     @property
     def supported_languages(self):
         return ["de","en"]

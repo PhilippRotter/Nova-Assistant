@@ -7,11 +7,10 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
-from .config_flow import validate
 
 async def async_setup_panel(hass):
     await hass.http.async_register_static_paths([StaticPathConfig("/nova_assistant/panel.js",str(Path(__file__).parent/"panel.js"),False)])
-    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url="/nova_assistant/panel.js",require_admin=True)
+    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url="/nova_assistant/panel.js",require_admin=True,config={},config_panel_domain=DOMAIN)
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)

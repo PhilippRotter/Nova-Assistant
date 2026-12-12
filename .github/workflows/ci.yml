@@ -17,3 +17,14 @@ jobs:
       - run: node --check custom_components/nova_assistant/panel.js
       - run: python -m json.tool custom_components/nova_assistant/manifest.json
       - run: python -m json.tool hacs.json
+  ha-runtime:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['2026.8.0', '2026.12.0']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import integration and run HA API smoke tests
+        run: |
+          docker run --rm --entrypoint python -v "$PWD:/workspace:ro" -w /workspace "ghcr.io/home-assistant/home-assistant:${{ matrix.version }}" -m unittest discover -s tests_runtime -v
