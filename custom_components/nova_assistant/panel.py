@@ -5,12 +5,15 @@ from homeassistant.components import websocket_api, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import entity_registry as er
+from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
 
 async def async_setup_panel(hass):
-    await hass.http.async_register_static_paths([StaticPathConfig("/nova_assistant/panel.js",str(Path(__file__).parent/"panel.js"),False)])
-    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url="/nova_assistant/panel.js",require_admin=True,config={},config_panel_domain=DOMAIN)
+    integration = await async_get_integration(hass, DOMAIN)
+    module_url = f"/nova_assistant/panel-{integration.version}.js"
+    await hass.http.async_register_static_paths([StaticPathConfig(module_url,str(Path(__file__).parent/"panel.js"),False)])
+    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url=module_url,require_admin=True,config={},config_panel_domain=DOMAIN)
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)

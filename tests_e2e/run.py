@@ -118,6 +118,12 @@ template:
                                 break
                             await asyncio.sleep(1)
                         assert agent,"Conversation entity not loaded"
+                        version=json.loads((root/"custom_components/nova_assistant/manifest.json").read_text())["version"]
+                        async with session.get(BASE+f"/nova_assistant/panel-{version}.js",headers=headers) as response:
+                            assert response.status==200,response.status
+                            assert "Systemübersicht" in await response.text()
+                        async with session.get(BASE+"/nova_assistant/panel.js",headers=headers) as response:
+                            assert response.status==404,response.status
                         await req("POST","/api/states/camera.nova_ci_camera",headers=headers,json={"state":"idle","attributes":{"friendly_name":"CI camera"}})
                         for _ in range(20):
                             states=await req("GET","/api/states",headers=headers)
