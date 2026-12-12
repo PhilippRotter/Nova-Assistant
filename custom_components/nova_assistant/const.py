@@ -3,6 +3,7 @@ DOMAIN = "nova_assistant"
 DEFAULTS = {
     "url": "http://localhost:11434",
     "router_model": "qwen3.5:4b",
+    "router_prompt": "legacy",
     "knowledge_model": "qwen3.5:4b",
     "context": 4096,
     "keep_alive": -1,

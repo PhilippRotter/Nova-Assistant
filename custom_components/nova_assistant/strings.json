@@ -28,7 +28,8 @@
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
           "allow_routines": "Allow verified scenes/scripts/automations for administrators",
           "frigate_url": "Frigate base URL (optional, trusted local network only)",
-          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation",
+          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)"
         }
       }
     },
@@ -62,7 +63,8 @@
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
           "allow_routines": "Allow verified scenes/scripts/automations for administrators",
           "frigate_url": "Frigate base URL (optional, trusted local network only)",
-          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation",
+          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)"
         }
       }
     },

@@ -84,6 +84,12 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(core.guard_plan("turn on the light",[("power",None)],{"power":r}),[("unknown",None)])
         self.assertEqual(core.guard_plan("how much power?",[("power",None)],{"power":r}),[("power",None)])
         self.assertEqual(core.compact_catalog({"power":r}),[{"id":"power","meaning":"Power","aliases":("how much power?",)}])
+    def test_duplicate_read_alias_abstains(self):
+        rules={r.id:r for r in core.parse_rules([rule(aliases=["same"]),rule(id="other",aliases=["same"])])}
+        self.assertEqual(core.exact_read("Same",rules),[("unknown",None)])
+    def test_knowledge_guard_matches_runtime(self):
+        self.assertEqual(core.guard_plan("Wie warm ist es bei uns?",[("knowledge",None)],self.rules),[("unknown",None)])
+        self.assertEqual(core.guard_plan("Warum ist der Himmel blau?",[("knowledge",None)],self.rules),[("knowledge",None)])
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:

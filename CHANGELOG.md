@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 – Qwen-Prompt-Vergleich
+
+- Versioniertes deutsches Qwen-Testprofil `qwen_de_v1`; Referenz `legacy` bleibt Standard bis zur realen Abnahme.
+- Vergleich zweier Prompt-Profile beim selben Modell, bis zu 100 Testfragen, getrennte Ergebnisse und Export.
+- Mehrdeutige identische Lese-Aliase führen zur Rückfrage; Wissensschutz wird auch im Testlabor angewendet.
+- Deutscher Entwicklungsfahrplan und reproduzierbare synthetische Benchmark-Suite.
+
 ## 0.1.4 – frontend cache compatibility
 
 - Register the panel JavaScript at a versioned URL derived from the integration manifest, so updates cannot reuse a stale frontend module URL.

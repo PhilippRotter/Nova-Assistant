@@ -306,10 +306,14 @@ def exact_read(text,rules):
         return None
     matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
              and utterance in {norm(s) for s in (r.label,*r.aliases)}]
+    if len(matches)>1:
+        return [("unknown",None)]
     return [(matches[0],None)] if len(matches)==1 else None
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
+    if plan==[("knowledge",None)] and not knowledge_safe(text):
+        return [("unknown",None)]
     if explicit_control(text) and not any(rid in rules and rules[rid].operation in CONTROL_OPS for rid,_ in plan):
         return [("unknown",None)]
     return plan
