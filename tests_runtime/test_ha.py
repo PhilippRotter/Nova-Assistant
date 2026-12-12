@@ -89,6 +89,35 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         self.states["sensor.power"]=State("sensor.power","100",{"unit_of_measurement":"W"},last_updated=dt_util.utcnow()-timedelta(minutes=10))
         with self.assertRaises(Invalid):
             await executor.execute(self.hass,self.context,self.r(max_age=60),None,self.opts,"power","en")
+    async def test_routine_requires_admin_opt_in_and_verified_change(self):
+        self.user.is_admin=True
+        rule=self.r(operation="routine",entities=["script.test","light.test"],commands=["start test routine"],verify_states=["on"])
+        self.states.update({"script.test":State("script.test","off"),"light.test":State("light.test","off")})
+        opts={**self.opts,"allow_control":True}
+        with self.assertRaises(Invalid):
+            await executor.execute(self.hass,self.context,rule,None,opts,"start test routine","en")
+        self.hass.services.async_call.assert_not_called()
+        async def change(*args,**kwargs):
+            self.states["light.test"]=State("light.test","on")
+        self.hass.services.async_call.side_effect=change
+        opts["allow_routines"]=True
+        result=await executor.execute(self.hass,self.context,rule,None,opts,"start test routine","en")
+        self.assertIn("verified",result)
+        self.assertEqual(self.hass.services.async_call.call_args.args[:2],("script","turn_on"))
+        result=await executor.execute(self.hass,self.context,rule,None,opts,"start test routine","en")
+        self.assertIn("not repeated",result)
+        self.hass.services.async_call.assert_awaited_once()
+        self.user.is_admin=False
+        self.assertFalse(await executor.allowed(self.hass,self.context,rule,opts))
+    async def test_frigate_permission_and_explicit_camera(self):
+        rule=self.r(operation="frigate_events",entities=["camera.test"],camera_name="test_camera")
+        self.user.is_admin=False
+        opts={**self.opts,"frigate_url":"http://localhost:5000"}
+        self.assertFalse(await executor.allowed(self.hass,self.context,rule,opts))
+        self.user.is_admin=True
+        self.assertTrue(await executor.allowed(self.hass,self.context,rule,opts))
+        with self.assertRaises(Invalid):
+            self.r(operation="frigate_events",entities=["camera.test"],camera_name="all")
     def test_native_config_schema(self):
         self.assertEqual(config_flow.fields(DEFAULTS)({})["context"],4096)
     def test_conversation_entity(self):

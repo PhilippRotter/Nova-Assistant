@@ -26,6 +26,8 @@ def fields(o, include_rules=False, models=None):
         vol.Optional("diagnostic_days",default=o["diagnostic_days"]):vol.All(int,vol.Range(min=0,max=30)),
         vol.Optional("diagnostic_text",default=o["diagnostic_text"]):bool,
         vol.Optional("knowledge_agent",default=o["knowledge_agent"]):str,
+        vol.Optional("allow_routines",default=o["allow_routines"]):bool,
+        vol.Optional("frigate_url",default=o["frigate_url"]):str,
     }
     if include_rules:
         schema[vol.Required("rules",default=o["rules"])]=selector.ObjectSelector()
@@ -33,6 +35,8 @@ def fields(o, include_rules=False, models=None):
 
 async def validate(hass,options):
     validate_url(options["url"])
+    if options["frigate_url"]:
+        validate_url(options["frigate_url"])
     if options["knowledge_agent"]:
         from .knowledge import trusted_agent
         trusted_agent(hass,options["knowledge_agent"])

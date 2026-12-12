@@ -16,3 +16,5 @@
 - Guided model discovery in setup; admin-only model discovery for the test lab, two-model classification benchmark with expected IDs, timing and local report export.
 
 - Private local diagnostics with configurable retention and opt-in transcripts, aggregate diagnostics download and clear button; optional explicitly trusted separate knowledge-only agent.
+
+- Verified admin-only scenes/scripts, Frigate event metadata and calendar periods.

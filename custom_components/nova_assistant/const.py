@@ -16,5 +16,7 @@ DEFAULTS = {
     "diagnostic_days": 7,
     "diagnostic_text": False,
     "knowledge_agent": "",
+    "allow_routines": False,
+    "frigate_url": "",
 }
 PLATFORMS = ["conversation"]

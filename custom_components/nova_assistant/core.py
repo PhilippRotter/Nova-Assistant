@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 MAX_RULES = 60
 MAX_SOURCES = 5
-READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event"}
-OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add"}
-CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add"}
-CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}}
+READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script"}
+OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
+CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
+CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script"}}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
@@ -37,6 +37,9 @@ class Rule:
     commands: tuple[str, ...] = ()
     users: tuple[str, ...] = ()
     max_age: int = 0
+    verify_states: tuple[str,...] = ()
+    camera_name: str = ""
+    event_label: str = ""
 
 def finite(value):
     if isinstance(value, bool):
@@ -89,7 +92,7 @@ def parse_rules(raw):
         if len(set(entities)) != len(entities):
             raise Invalid("Duplicate sources")
         domain = entities[0].split(".")[0]
-        if op not in {"sum", "balance"} and len(entities) != 1:
+        if op not in {"sum", "balance", "routine"} and len(entities) != 1:
             raise Invalid("Operation requires one entity")
         if op in {"sum", "balance"} and (len(entities) < 2 or any(not e.startswith("sensor.") for e in entities)):
             raise Invalid("Calculation requires sensors")
@@ -97,7 +100,7 @@ def parse_rules(raw):
             raise Invalid("Balance requires import, production, export")
         if op in CONTROL_OPS and domain not in CONTROL_DOMAINS[op]:
             raise Invalid("Operation not allowed for domain")
-        if op in {"forecast", "list", "events"} and domain != {"forecast":"weather", "list":"todo", "events":"calendar"}[op]:
+        if op in {"forecast", "list", "events", "frigate_events"} and domain != {"forecast":"weather", "list":"todo", "events":"calendar", "frigate_events":"camera"}[op]:
             raise Invalid("Wrong read service domain")
         unit = bounded_text(item.get("unit", ""), 40)
         factor = finite(item.get("factor", 1))
@@ -110,8 +113,9 @@ def parse_rules(raw):
         # Only selected non-sensitive state attributes; never access camera streams, tokens or URLs.
         if attribute not in {"", "temperature", "current_temperature", "brightness", "volume_level", "humidity", "battery_level", "hvac_action", "event_type"}:
             raise Invalid("Unsupported attribute")
-        period = item.get("period", "tomorrow")
-        if period not in {"today", "tomorrow"}:
+        period = item.get("period", "last24h" if op=="frigate_events" else "next24h" if op=="events" else "tomorrow")
+        allowed_periods={"today","tomorrow","next24h","next7d"} if op=="events" else {"today","yesterday","last24h"} if op=="frigate_events" else {"today","tomorrow"}
+        if period not in allowed_periods:
             raise Invalid("Invalid period")
         enabled = item.get("enabled", True)
         if type(enabled) is not bool:
@@ -133,7 +137,19 @@ def parse_rules(raw):
             raise Invalid("Relative dimming step must be 1–25 percentage points")
         if op == "timer_start" and factor not in {1,60,3600}:
             raise Invalid("Timer factor must convert seconds, minutes or hours")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age))
+        verify_states=item.get("verify_states",[])
+        if not isinstance(verify_states,list) or len(verify_states)>4:
+            raise Invalid("Invalid verification states")
+        verify_states=tuple(bounded_text(v,80,True) for v in verify_states)
+        if op=="routine":
+            if len(entities)<2 or len(verify_states)!=len(entities)-1 or any(e.split(".")[0] not in {"sensor","binary_sensor","light","climate","media_player","timer"} for e in entities[1:]) or any(v in {"unknown","unavailable"} for v in verify_states):
+                raise Invalid("Routine requires explicitly defined readable verification targets and valid expected states")
+        camera=bounded_text(item.get("camera_name",""),80)
+        event_label=bounded_text(item.get("event_label",""),40)
+        if op=="frigate_events":
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+",camera) or camera.lower()=="all" or (event_label and (event_label.lower()=="all" or not re.fullmatch(r"[a-zA-Z0-9_-]+",event_label))):
+                raise Invalid("Choose one explicit Frigate camera and optional object label")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label))
     return output
 
 def schema(ids, limit):

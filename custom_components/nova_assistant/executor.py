@@ -6,6 +6,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, Invalid, calculate, command_matches
+from .frigate import query_events
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -17,10 +18,14 @@ async def allowed(hass, context, rule, options):
     user = await hass.auth.async_get_user(context.user_id)
     if not user or not user.is_active or (rule.users and user.id not in rule.users):
         return False
-    for entity in rule.entities:
+    if rule.operation=="routine" and (not user.is_admin or not options["allow_routines"]):
+        return False
+    if rule.operation=="frigate_events" and (not options["frigate_url"] or (not user.is_admin and not rule.users)):
+        return False
+    for index,entity in enumerate(rule.entities):
         if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
             return False
-        if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and not user.permissions.check_entity(entity,POLICY_CONTROL)):
+        if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
             return False
     return True
 
@@ -42,6 +47,18 @@ async def execute(hass, context, rule, value, options, text, language):
             raise Invalid("Action not explicitly allowed")
         domain = eid.split(".")[0]
         data = {"entity_id":eid}
+        if op=="routine":
+            expected=dict(zip(rule.entities[1:],rule.verify_states))
+            def matches():
+                return all((s:=hass.states.get(e)) is not None and s.state==v for e,v in expected.items())
+            if matches():
+                return rule.label+": "+msg(language,"Zielzustand bereits vorhanden; Routine nicht erneut ausgeführt.","Target state already present; routine not repeated.")
+            await hass.services.async_call(domain,"turn_on",data,blocking=True,context=context)
+            for _ in range(25):
+                if matches():
+                    return rule.label+": "+msg(language,"Konfigurierter Zielzustand bestätigt.","Configured target state verified.")
+                await asyncio.sleep(.2)
+            return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
         if op in {"on","off"}:
             service = "turn_"+op
             verify = lambda s: s.state == op
@@ -118,11 +135,16 @@ async def execute(hass, context, rule, value, options, text, language):
         result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
         items=(result or {}).get(eid,{}).get("items",[])
         return rule.label+": "+(", ".join(str(i.get("summary",""))[:100] for i in items[:10]) or msg(language,"Keine offenen Einträge.","No open items."))
+    if op == "frigate_events":
+        return await query_events(hass,rule,options,language)
     if op == "events":
         start=dt_util.now()
-        result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":(start+timedelta(days=1)).isoformat()},blocking=True,return_response=True,context=context)
+        if rule.period in {"today","tomorrow"}:
+            start=start.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=rule.period=="tomorrow")
+        end=start+timedelta(days=7 if rule.period=="next7d" else 1)
+        result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()},blocking=True,return_response=True,context=context)
         items=(result or {}).get(eid,{}).get("events",[])
-        return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine in den nächsten 24 Stunden.","No events in the next 24 hours."))
+        return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
     values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]
     units=[s.attributes.get("unit_of_measurement","") for s in states]
     if op in {"sum","balance"} and (not units[0] or len(set(units))!=1):
