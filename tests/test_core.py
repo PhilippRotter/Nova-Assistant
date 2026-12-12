@@ -55,6 +55,17 @@ class CoreTest(unittest.TestCase):
         self.assertFalse(core.command_matches("Set another lamp to 25 percent",r,25))
         with self.assertRaises(core.Invalid):
             core.parse_rules([rule(entities=["light.test"],operation="on")])
+    def test_compound_write(self):
+        a,b=core.parse_rules([rule(id="on_a",entities=["light.a"],operation="on",commands=["turn a on"]),rule(id="off_b",entities=["light.b"],operation="off",commands=["turn b off"])])
+        rules={a.id:a,b.id:b}
+        self.assertEqual(core.approved_clauses("turn a on and then turn b off",[("on_a",None),("off_b",None)],rules),["turn a on","turn b off"])
+        with self.assertRaises(core.Invalid):
+            core.approved_clauses("turn a on and then turn b on",[("on_a",None),("off_b",None)],rules)
+    def test_todo(self):
+        r=core.parse_rules([rule(entities=["todo.shopping"],operation="todo_add",commands=["add {text} to shopping"])])[0]
+        self.assertEqual(core.parse_plan('{"routes":[{"id":"power","value":"milk"}]}',{"power":r}),[("power","milk")])
+        self.assertTrue(core.command_matches("add milk to shopping",r,"milk"))
+        self.assertFalse(core.command_matches("add milk to shopping",r,"bread"))
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:

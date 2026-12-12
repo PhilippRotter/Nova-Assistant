@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 MAX_RULES = 60
 MAX_SOURCES = 5
-READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera"}
-OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature"}
-CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature"}
-CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}}
+READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event"}
+OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add"}
+CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add"}
+CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
@@ -35,6 +35,8 @@ class Rule:
     period: str = "tomorrow"
     enabled: bool = True
     commands: tuple[str, ...] = ()
+    users: tuple[str, ...] = ()
+    max_age: int = 0
 
 def finite(value):
     if isinstance(value, bool):
@@ -106,7 +108,7 @@ def parse_rules(raw):
             raise Invalid("Decimals must be 0–4")
         attribute = bounded_text(item.get("attribute", ""), 50)
         # Only selected non-sensitive state attributes; never access camera streams, tokens or URLs.
-        if attribute not in {"", "temperature", "current_temperature", "brightness", "volume_level", "humidity", "battery_level", "hvac_action"}:
+        if attribute not in {"", "temperature", "current_temperature", "brightness", "volume_level", "humidity", "battery_level", "hvac_action", "event_type"}:
             raise Invalid("Unsupported attribute")
         period = item.get("period", "tomorrow")
         if period not in {"today", "tomorrow"}:
@@ -120,11 +122,22 @@ def parse_rules(raw):
         commands = tuple(bounded_text(c, 160, True) for c in commands)
         if op in CONTROL_OPS and not commands:
             raise Invalid("Write rules require explicit command phrases")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands))
+        users = item.get("users", [])
+        if not isinstance(users,list) or len(users)>50:
+            raise Invalid("Invalid user allowlist")
+        users = tuple(bounded_text(u,100,True) for u in users)
+        max_age = item.get("max_age",0)
+        if type(max_age) is not int or not 0<=max_age<=604800:
+            raise Invalid("Invalid maximum state age")
+        if op == "dim_relative" and not 1<=abs(factor)<=25:
+            raise Invalid("Relative dimming step must be 1–25 percentage points")
+        if op == "timer_start" and factor not in {1,60,3600}:
+            raise Invalid("Timer factor must convert seconds, minutes or hours")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age))
     return output
 
 def schema(ids, limit):
-    return {"type":"object","properties":{"routes":{"type":"array","minItems":1,"maxItems":limit,"items":{"type":"object","properties":{"id":{"type":"string","enum":[*ids,"unknown","knowledge"]},"value":{"type":["number","null"]}},"required":["id","value"],"additionalProperties":False}}},"required":["routes"],"additionalProperties":False}
+    return {"type":"object","properties":{"routes":{"type":"array","minItems":1,"maxItems":limit,"items":{"type":"object","properties":{"id":{"type":"string","enum":[*ids,"unknown","knowledge"]},"value":{"type":["number","string","null"]}},"required":["id","value"],"additionalProperties":False}}},"required":["routes"],"additionalProperties":False}
 
 def parse_plan(raw, rules, limit=3):
     if not isinstance(raw, str) or len(raw) > 4096:
@@ -153,13 +166,17 @@ def parse_plan(raw, rules, limit=3):
             raise Invalid("Unknown route")
         else:
             op = rules[rid].operation
-            if op in {"brightness","volume","temperature"}:
+            if op in {"brightness","volume","temperature","timer_start"}:
                 if type(value) not in {int,float}:
                     raise Invalid("Numeric value required")
                 value = finite(value)
-                lo, hi = {"brightness":(1,100),"volume":(0,100),"temperature":(10,30)}[op]
+                lo, hi = {"brightness":(1,100),"volume":(0,100),"temperature":(10,30),"timer_start":(1,86400/rules[rid].factor)}[op]
                 if not lo <= value <= hi:
                     raise Invalid("Value outside permitted bounds")
+            elif op == "todo_add":
+                value = bounded_text(value,160,True)
+                if any(ord(c)<32 for c in value):
+                    raise Invalid("Control characters in item")
             elif value is not None:
                 raise Invalid("Unexpected value")
         result.append((rid,value))
@@ -189,7 +206,7 @@ def explicit_control(text):
     t = text.casefold().strip()
     if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
         return False
-    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|turn|set|dim|switch)\b",t))
+    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
 
 def command_matches(text, rule, value):
     """Match an explicitly approved whole command, with one optional numeric slot.
@@ -210,6 +227,29 @@ def command_matches(text, rule, value):
             match = re.fullmatch(regex,utterance)
             if match and finite(match.group(1).replace(",",".")) == value:
                 return True
+        elif "{text}" in pattern:
+            if pattern.count("{text}") != 1 or not isinstance(value,str):
+                continue
+            regex = re.escape(pattern).replace(re.escape("{text}"), r"(.{1,160})")
+            match = re.fullmatch(regex,utterance)
+            if match and normal(match.group(1)) == normal(value):
+                return True
         elif value is None and utterance == pattern:
             return True
     return False
+
+def approved_clauses(text,plan,rules):
+    """Prevalidate every write against an exact, ordered administrator phrase.
+
+    Multiple writes must be separated by a clear conjunction. No implicit
+    rollback: the caller stops after the first failed/unverified action.
+    """
+    if any(rules[rid].operation not in CONTROL_OPS for rid,_ in plan):
+        raise Invalid("Mixed read/write requests are not supported")
+    if len(plan)==1:
+        clauses=[text]
+    else:
+        clauses=re.split(r"\s+(?:und dann|and then|anschließend|danach|dann|then|und|and)\s+|\s*;\s*",text,flags=re.IGNORECASE)
+    if len(clauses)!=len(plan) or any(not command_matches(c,rules[rid],value) for c,(rid,value) in zip(clauses,plan)):
+        raise Invalid("Every action needs an approved, explicit command")
+    return clauses

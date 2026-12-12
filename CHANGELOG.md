@@ -10,3 +10,5 @@
 - Structured rule editor, rule enable flags, versioned rule import/export and session diagnostics.
 - Deterministic whole-command allowlist for write operations, independent of the LLM.
 - HA runtime API smoke test matrix.
+
+- Controlled relative dimming, media play/pause, timer helpers and to-do item creation; optional per-rule user allowlist and state age limit. Compound writes require exact configured clauses.

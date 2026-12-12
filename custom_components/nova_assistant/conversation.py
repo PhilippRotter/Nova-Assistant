@@ -5,7 +5,7 @@ from homeassistant.components import conversation
 from homeassistant.components.conversation import ChatLog, ConversationEntity, ConversationInput, ConversationResult
 from homeassistant.components.conversation.chat_log import AssistantContent
 from .const import DEFAULTS
-from .core import CONTROL_OPS, Invalid, parse_rules, explicit_control
+from .core import CONTROL_OPS, Invalid, parse_rules, approved_clauses
 from .executor import eligible, execute, msg
 _LOGGER=logging.getLogger(__name__)
 
@@ -40,13 +40,20 @@ class NovaConversation(ConversationEntity):
             if plan[0][0]=="knowledge" and self.options["allow_knowledge"]:
                 answer=await self.provider.knowledge(user_input.text,language)
             elif plan[0][0] not in {"unknown","knowledge"}:
-                # Reject mixed plans with device actions until transactional semantics exist.
-                if any(rules[rid].operation in CONTROL_OPS for rid,_ in plan):
-                    if len(plan)!=1 or not explicit_control(user_input.text):
-                        raise Invalid("Ambiguous or compound action")
+                writing=any(rules[rid].operation in CONTROL_OPS for rid,_ in plan)
+                clauses=approved_clauses(user_input.text,plan,rules) if writing else [user_input.text]*len(plan)
                 answers=[]
-                for rid,value in plan:
-                    answers.append(await execute(self.hass,user_input.context,rules[rid],value,self.options,user_input.text,language))
+                for clause,(rid,value) in zip(clauses,plan):
+                    try:
+                        result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language)
+                    except Exception:
+                        answers.append(msg(language,"Diese Abfrage oder Aktion war nicht verfügbar.","This request or action was unavailable."))
+                        if writing:
+                            break
+                        continue
+                    answers.append(result)
+                    if writing and ("nicht bestätigt" in result or "not verified" in result):
+                        break
                 answer=" ".join(answers)
             success=bool(plan and plan[0][0] not in {"unknown","knowledge"}) or bool(plan and plan[0][0]=="knowledge" and self.options["allow_knowledge"])
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))

@@ -1,0 +1,17 @@
+# Target requirements and release gates
+
+The target is a universal local-first, modular Home Assistant voice assistant in German and English; Ollama first, other providers and optional cloud explicitly opt-in. The existing HA pipeline stays intact. The order native-first vs agent-first is a pipeline setting. Separate models for routing and knowledge, configurable knowledge/fallback agent, short session context. HA exposure intersection or Nova-only explicit allowlist, HA aliases plus local aliases, manual approval of suggested rules, user permissions and safety boundaries. No arbitrary service calls by an LLM. Read results deterministic; action confirmation only after verified HA state. Multi-intent execution must prevalidate and stop on failure; sensitive actions disabled by default.
+
+All requested modules: energy/PV, generic sensors, weather, lighting/relative dimming, climate, multimedia, timers/reminders, to-do, vehicle, scenes/scripts, knowledge, Frigate, calendars. Native commands may be delegated when the HA pipeline is native-first, but document which functions are native vs Nova. No camera footage, private entity IDs, internal hosts, tokens, or real personal data committed.
+
+Administration: native config flow plus modern responsive admin panel, simple/expert modes, guided setup with model discovery, entity suggestions, import/export, diagnostic retention and optional text, batch simulations, model comparisons, outcome scoring. Maintain translations, changelog, MIT, versioning, migration tests and docs. Changes in develop/PR, merge only when tests and acceptance gates pass. User installs via Marketplace after handoff; do not install or modify any live HA during development.
+
+## Remaining release gates
+
+- Actual isolated HA boot/setup/options/panel/conversation test (CI), runtime and unit matrix all green.
+- Verify with a real local Ollama model or clearly mark model-quality tests as pending until installation; mock model does not prove semantic accuracy.
+- Test supported actions and permissions, missing sensor states, forecast errors, and unknown/malicious classifier output.
+- Complete feature gap review against all requirements, update docs accurately, distinguish unavailable features instead of claiming full completion.
+- Marketplace metadata/installation validation and packaging; no release or merge while required acceptance gates are unresolved.
+
+See ARCHITECTURE.md for current scope and outstanding features. The branch is a development preview, not production-ready.

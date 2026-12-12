@@ -15,12 +15,12 @@ async def allowed(hass, context, rule, options):
     if not context or not context.user_id:
         return False
     user = await hass.auth.async_get_user(context.user_id)
-    if not user or not user.is_active:
+    if not user or not user.is_active or (rule.users and user.id not in rule.users):
         return False
     for entity in rule.entities:
         if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
             return False
-        if not user.permissions.check_entity(entity,POLICY_CONTROL if rule.operation in CONTROL_OPS else POLICY_READ):
+        if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and not user.permissions.check_entity(entity,POLICY_CONTROL)):
             return False
     return True
 
@@ -35,6 +35,8 @@ async def execute(hass, context, rule, value, options, text, language):
     states = [hass.states.get(e) for e in rule.entities]
     if any(s is None or s.state in {"unknown","unavailable"} for s in states):
         raise Invalid("Unavailable entity")
+    if rule.max_age and any((dt_util.utcnow()-s.last_updated).total_seconds()>rule.max_age for s in states):
+        raise Invalid("State is too old")
     if op in CONTROL_OPS:
         if not options["allow_control"] or not command_matches(text,rule,value):
             raise Invalid("Action not explicitly allowed")
@@ -47,6 +49,40 @@ async def execute(hass, context, rule, value, options, text, language):
             service="turn_on"
             data["brightness_pct"]=value
             verify=lambda s: s.state=="on" and abs((s.attributes.get("brightness") or 0)*100/255-value)<=2
+        elif op == "dim_relative":
+            brightness=states[0].attributes.get("brightness")
+            if states[0].state!="on" or not isinstance(brightness,(int,float)):
+                raise Invalid("Current brightness unavailable")
+            target=max(1,min(100,brightness*100/255+rule.factor))
+            service="turn_on"
+            data["brightness_pct"]=round(target)
+            verify=lambda s: s.state=="on" and abs((s.attributes.get("brightness") or 0)*100/255-target)<=2
+        elif op == "media_play":
+            service="media_play"
+            verify=lambda s: s.state=="playing"
+        elif op == "media_pause":
+            service="media_pause"
+            verify=lambda s: s.state=="paused"
+        elif op == "timer_start":
+            seconds=int(value*rule.factor)
+            if not 1<=seconds<=86400:
+                raise Invalid("Duration outside limits")
+            service="start"
+            data["duration"]=str(timedelta(seconds=seconds))
+            verify=lambda s: s.state=="active" and s.attributes.get("duration")==data["duration"]
+        elif op == "timer_cancel":
+            service="cancel"
+            verify=lambda s: s.state=="idle"
+        elif op == "todo_add":
+            async def count_item():
+                result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+                items=(result or {}).get(eid,{}).get("items",[])
+                return sum(str(i.get("summary","")).casefold()==value.casefold() for i in items)
+            before=await count_item()
+            await hass.services.async_call("todo","add_item",{"entity_id":eid,"item":value},blocking=True,context=context)
+            if await count_item()>before:
+                return rule.label+": "+msg(language,"Eintrag bestätigt.","Item verified.")
+            return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
         elif op == "volume":
             service="volume_set"
             data["volume_level"]=value/100
