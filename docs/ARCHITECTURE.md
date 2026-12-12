@@ -1,0 +1,23 @@
+# Architecture and safeguards
+
+Native Assist remains the recommended fast path (enable Prefer handling commands locally in the HA pipeline). Unmatched utterances reach Nova's conversation entity. The Ollama adapter requests structured JSON with a finite catalog of approved rule IDs. Python independently validates every field and rejects unsupported IDs, numeric ranges and compound write plans. State reads and formatting happen in HA, not in the model. The model never gets unrestricted services or raw sensor values. General knowledge is disabled by default; enabling it permits ordinary local model text without tools. Classification can still be wrong; validate each intended rule with the simulation lab. No unrestricted native-agent fallback is implemented.
+
+Rules are explicit, administrator-approved objects. Assist mode additionally intersects every source with HA voice exposure; Nova mode uses the rule allowlist instead. Both modes check the authenticated HA user's entity permissions for every source before use. Anonymous callers fail closed; actual satellite user context must be checked after installation. Native Assist handles its own permissions independently when configured as the first stage.
+
+The read operations are read (state or fixed safe attribute), sum, balance (import + generation - export, equal power units), forecast (daily, today/tomorrow), list (open to-do items) and events (next 24h). Writes are off by default and limited to explicit light on/off/absolute brightness, media volume and thermostat target temperature. They require a conservative imperative guard plus permissions and post-state verification. A reported state is not independent physical feedback. No locks, covers, security, arbitrary scripts or arbitrary service calls. Relative dimming, compound writes and confirmation flows are not implemented. Camera status is readable only; no image access.
+
+The catalog and recent user messages are sent to the configured Ollama endpoint, never automatically to a cloud service. The administrator chooses and trusts that server. Do not configure remote endpoints without considering privacy. HA's own conversation trace may retain content under its own settings. The integration logs only technical categories and timings. No telemetry.
+
+## Verification gates
+
+Pure unit tests and syntax checks are not equivalent to a Home Assistant load test. Before release, run the integration against the target HA Core version with a real or mocked Ollama server; verify setup/options reload, permission enforcement, websocket endpoints, conversation responses, satellite user context, native precedence and the full module matrix. Do not enable writes until device verification is tested on a non-production system.
+
+## Roadmap
+
+- Full guided setup and structured forms for every rule; currently a native setup form and JSON rule editor with entity suggestions.
+- More provider adapters, separate fallback conversation agent and privacy controls.
+- Relative actions, multi-action verification, confirmations, user/device profiles.
+- Native timer, music playback, to-do mutation, explicitly approved scripts/scenes; delegate supported standard commands to native Assist for now.
+- Frigate-specific event queries and local image analysis, calendar date selection.
+- Persistent redacted statistics, retention settings, benchmark scoring/export, versioned import/export, migration tests.
+- HA integration/runtime tests and marketplace smoke test.

@@ -1,0 +1,17 @@
+"""Shared configuration."""
+DOMAIN = "nova_assistant"
+DEFAULTS = {
+    "url": "http://localhost:11434",
+    "router_model": "qwen3.5:4b",
+    "knowledge_model": "qwen3.5:4b",
+    "context": 4096,
+    "keep_alive": -1,
+    "timeout": 25,
+    "max_routes": 3,
+    "history": 2,
+    "allow_knowledge": False,
+    "allow_control": False,
+    "exposure": "assist",
+    "rules": [],
+}
+PLATFORMS = ["conversation"]

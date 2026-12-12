@@ -1,0 +1,57 @@
+"""Tests run without a HA instance."""
+import importlib.util
+import pathlib
+import sys
+import unittest
+p=pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant/core.py"
+spec=importlib.util.spec_from_file_location("nova_core",p)
+core=importlib.util.module_from_spec(spec)
+sys.modules[spec.name]=core
+spec.loader.exec_module(core)
+
+def rule(**kwargs):
+    return {"id":"power","label":"Power","entities":["sensor.power"],**kwargs}
+
+class CoreTest(unittest.TestCase):
+    def setUp(self):
+        self.rules={r.id:r for r in core.parse_rules([rule()])}
+    def test_valid(self):
+        self.assertEqual(core.parse_plan('{"routes":[{"id":"power","value":null}]}',self.rules),[("power",None)])
+    def test_unknown(self):
+        for raw in ['{"routes":[{"id":"injected","value":null}]}','{"routes":[{"id":"power","value":null,"service":"lock.unlock"}]}','{"routes":[{"id":"power","value":0}]}','{"routes":[{"id":"power","value":NaN}]}','{"routes":[]}','{"routes":[{"id":"unknown","value":null},{"id":"power","value":null}]}']:
+            with self.subTest(raw=raw),self.assertRaises(core.Invalid):
+                core.parse_plan(raw,self.rules)
+    def test_duplicate(self):
+        with self.assertRaises(core.Invalid):
+            core.parse_rules([rule(),rule()])
+    def test_forbidden_domain(self):
+        with self.assertRaises(core.Invalid):
+            core.parse_rules([rule(entities=["lock.front_door"],operation="on")])
+        with self.assertRaises(core.Invalid):
+            core.parse_rules([rule(entities=["sensor.power"],attribute="access_token")])
+    def test_balance(self):
+        r=core.parse_rules([rule(entities=["sensor.grid","sensor.pv","sensor.export"],operation="balance",decimals=0)])[0]
+        self.assertEqual(core.calculate(r,["400","150","10"]),"540")
+        for values in [["unavailable","0","0"],["0","0","50"],["NaN","0","0"]]:
+            with self.assertRaises(core.Invalid):
+                core.calculate(r,values)
+    def test_price(self):
+        r=core.parse_rules([rule(factor=100,decimals=2)])[0]
+        self.assertEqual(core.calculate(r,["0.4178"]),"41.78")
+    def test_action_bounds(self):
+        r=core.parse_rules([rule(entities=["light.test"],operation="brightness")])[0]
+        for value in ["true","0","101","null"]:
+            with self.assertRaises(core.Invalid):
+                core.parse_plan('{"routes":[{"id":"power","value":'+value+'}]}',{"power":r})
+    def test_explicit_control(self):
+        self.assertTrue(core.explicit_control("Bitte schalte das Licht ein"))
+        self.assertFalse(core.explicit_control("Schalte das Licht nicht ein"))
+        self.assertFalse(core.explicit_control("Schalte das Licht ein?"))
+        self.assertFalse(core.explicit_control("Ist das Licht an"))
+    def test_url(self):
+        self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
+        for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:
+            with self.assertRaises(core.Invalid):
+                core.validate_url(value)
+if __name__=="__main__":
+    unittest.main()

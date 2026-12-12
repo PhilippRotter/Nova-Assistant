@@ -1,0 +1,181 @@
+"""Pure, independently testable routing and configuration policy.
+
+Model output is untrusted. No arbitrary service, template or entity ID may
+come from a model response. Rules are authored by an administrator.
+"""
+from dataclasses import dataclass
+import json
+import math
+import re
+from urllib.parse import urlsplit
+
+MAX_RULES = 60
+MAX_SOURCES = 5
+READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera"}
+OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature"}
+CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature"}
+CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}}
+ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+
+class Invalid(ValueError):
+    """Invalid configuration or untrusted output."""
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    label: str
+    aliases: tuple[str, ...]
+    operation: str
+    entities: tuple[str, ...]
+    unit: str = ""
+    factor: float = 1.0
+    decimals: int = 1
+    attribute: str = ""
+    period: str = "tomorrow"
+
+def finite(value):
+    if isinstance(value, bool):
+        raise Invalid("Boolean is not a number")
+    try:
+        n = float(value)
+    except (ValueError, TypeError, OverflowError) as err:
+        raise Invalid("Invalid number") from err
+    if not math.isfinite(n):
+        raise Invalid("Non-finite number")
+    return n
+
+def validate_url(value):
+    if not isinstance(value, str) or len(value) > 400:
+        raise Invalid("Invalid Ollama URL")
+    url = urlsplit(value)
+    if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise Invalid("Use HTTP(S) URL without credentials or query")
+    return value.rstrip("/")
+
+def bounded_text(value, limit, required=False):
+    if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+        raise Invalid("Invalid text")
+    return value.strip()
+
+def parse_rules(raw):
+    if not isinstance(raw, list) or len(raw) > MAX_RULES:
+        raise Invalid("Rules must be a list of at most 60 entries")
+    output, ids = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise Invalid("Rule must be an object")
+        rid = item.get("id")
+        if not isinstance(rid, str) or not ID_RE.fullmatch(rid) or rid in ids or rid in {"unknown", "knowledge"}:
+            raise Invalid("Invalid or duplicate rule ID")
+        ids.add(rid)
+        label = bounded_text(item.get("label"), 100, True)
+        aliases = item.get("aliases", [])
+        if not isinstance(aliases, list) or len(aliases) > 12:
+            raise Invalid("Invalid aliases")
+        aliases = tuple(bounded_text(a, 100, True) for a in aliases)
+        op = item.get("operation", "read")
+        if not isinstance(op, str) or op not in OPS:
+            raise Invalid("Unknown operation")
+        entities = item.get("entities")
+        if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
+            raise Invalid("Choose one to five entities")
+        if any(not isinstance(e, str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in READ_DOMAINS for e in entities):
+            raise Invalid("Unsupported entity")
+        if len(set(entities)) != len(entities):
+            raise Invalid("Duplicate sources")
+        domain = entities[0].split(".")[0]
+        if op not in {"sum", "balance"} and len(entities) != 1:
+            raise Invalid("Operation requires one entity")
+        if op in {"sum", "balance"} and (len(entities) < 2 or any(not e.startswith("sensor.") for e in entities)):
+            raise Invalid("Calculation requires sensors")
+        if op == "balance" and len(entities) != 3:
+            raise Invalid("Balance requires import, production, export")
+        if op in CONTROL_OPS and domain not in CONTROL_DOMAINS[op]:
+            raise Invalid("Operation not allowed for domain")
+        if op in {"forecast", "list", "events"} and domain != {"forecast":"weather", "list":"todo", "events":"calendar"}[op]:
+            raise Invalid("Wrong read service domain")
+        unit = bounded_text(item.get("unit", ""), 40)
+        factor = finite(item.get("factor", 1))
+        if abs(factor) > 10000:
+            raise Invalid("Factor out of range")
+        decimals = item.get("decimals", 1)
+        if type(decimals) is not int or not 0 <= decimals <= 4:
+            raise Invalid("Decimals must be 0–4")
+        attribute = bounded_text(item.get("attribute", ""), 50)
+        # Only selected non-sensitive state attributes; never access camera streams, tokens or URLs.
+        if attribute not in {"", "temperature", "current_temperature", "brightness", "volume_level", "humidity", "battery_level", "hvac_action"}:
+            raise Invalid("Unsupported attribute")
+        period = item.get("period", "tomorrow")
+        if period not in {"today", "tomorrow"}:
+            raise Invalid("Invalid period")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period))
+    return output
+
+def schema(ids, limit):
+    return {"type":"object","properties":{"routes":{"type":"array","minItems":1,"maxItems":limit,"items":{"type":"object","properties":{"id":{"type":"string","enum":[*ids,"unknown","knowledge"]},"value":{"type":["number","null"]}},"required":["id","value"],"additionalProperties":False}}},"required":["routes"],"additionalProperties":False}
+
+def parse_plan(raw, rules, limit=3):
+    if not isinstance(raw, str) or len(raw) > 4096:
+        raise Invalid("Invalid model response")
+    try:
+        obj = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(Invalid("Non-finite JSON")))
+    except (ValueError, TypeError) as err:
+        raise Invalid("Invalid JSON") from err
+    if not isinstance(obj, dict) or set(obj) != {"routes"}:
+        raise Invalid("Unexpected model output")
+    routes = obj["routes"]
+    if not isinstance(routes, list) or not 1 <= len(routes) <= limit:
+        raise Invalid("Invalid route count")
+    result, seen = [], set()
+    for item in routes:
+        if not isinstance(item,dict) or set(item) != {"id","value"}:
+            raise Invalid("Unexpected route fields")
+        rid, value = item["id"], item["value"]
+        if not isinstance(rid,str) or rid in seen:
+            raise Invalid("Duplicate or invalid route")
+        seen.add(rid)
+        if rid in {"unknown","knowledge"}:
+            if len(routes) != 1 or value is not None:
+                raise Invalid("Fallback must stand alone")
+        elif rid not in rules:
+            raise Invalid("Unknown route")
+        else:
+            op = rules[rid].operation
+            if op in {"brightness","volume","temperature"}:
+                if type(value) not in {int,float}:
+                    raise Invalid("Numeric value required")
+                value = finite(value)
+                lo, hi = {"brightness":(1,100),"volume":(0,100),"temperature":(10,30)}[op]
+                if not lo <= value <= hi:
+                    raise Invalid("Value outside permitted bounds")
+            elif value is not None:
+                raise Invalid("Unexpected value")
+        result.append((rid,value))
+    return result
+
+def calculate(rule, values):
+    if any(v is None or v in ("unknown","unavailable","") for v in values):
+        raise Invalid("Unavailable data")
+    if rule.operation in {"sum","balance"}:
+        numbers = [finite(v) for v in values]
+        v = sum(numbers) if rule.operation == "sum" else numbers[0]+numbers[1]-numbers[2]
+        if rule.operation == "balance" and v < 0:
+            raise Invalid("Inconsistent power balance")
+    else:
+        v = values[0]
+    try:
+        number = finite(v)
+    except Invalid:
+        if rule.operation != "read" or rule.factor != 1:
+            raise
+        return str(v)[:160]
+    n = finite(number * rule.factor)
+    return f"{n:.{rule.decimals}f}"
+
+def explicit_control(text):
+    """Conservative guard, not a proof of semantic correctness."""
+    t = text.casefold().strip()
+    if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
+        return False
+    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|turn|set|dim|switch)\b",t))
