@@ -1,0 +1,877 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "house_power",
+      "label": "Hausverbrauch",
+      "aliases": [
+        "Gesamtverbrauch",
+        "Leistungsaufnahme des Hauses"
+      ],
+      "operation": "balance",
+      "entities": [
+        "sensor.example_grid",
+        "sensor.example_solar",
+        "sensor.example_export"
+      ]
+    },
+    {
+      "id": "grid_import",
+      "label": "Netzbezug",
+      "aliases": [
+        "Strombezug vom Versorger",
+        "Netzbezugsleistung"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_grid_import"
+      ]
+    },
+    {
+      "id": "solar_power",
+      "label": "PV-Leistung",
+      "aliases": [
+        "Solarproduktion",
+        "Photovoltaikleistung"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_solar_power"
+      ]
+    },
+    {
+      "id": "electricity_price",
+      "label": "Aktueller Strompreis",
+      "aliases": [
+        "Kosten pro Kilowattstunde",
+        "Stromtarif"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_electricity_price"
+      ]
+    },
+    {
+      "id": "solar_tomorrow",
+      "label": "Erwarteter Solarertrag morgen",
+      "aliases": [
+        "PV-Prognose morgen",
+        "Solarertrag morgen"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_solar_tomorrow"
+      ]
+    },
+    {
+      "id": "car_soc",
+      "label": "Akkustand Elektroauto",
+      "aliases": [
+        "Fahrzeugakkustand",
+        "Ladestand des Autos"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_car_soc"
+      ]
+    },
+    {
+      "id": "living_temperature",
+      "label": "Temperatur im Wohnzimmer",
+      "aliases": [
+        "Wohnzimmertemperatur",
+        "Isttemperatur Wohnzimmer"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_living_temperature"
+      ]
+    },
+    {
+      "id": "bath_temperature",
+      "label": "Temperatur im Badezimmer",
+      "aliases": [
+        "Badtemperatur",
+        "Isttemperatur Bad"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_bath_temperature"
+      ]
+    },
+    {
+      "id": "office_temperature",
+      "label": "Temperatur im Arbeitszimmer",
+      "aliases": [
+        "Arbeitszimmertemperatur",
+        "Isttemperatur Büro"
+      ],
+      "operation": "read",
+      "entities": [
+        "sensor.example_office_temperature"
+      ]
+    },
+    {
+      "id": "weather_today",
+      "label": "Wetter heute",
+      "aliases": [
+        "Wettervorhersage heute"
+      ],
+      "operation": "forecast",
+      "entities": [
+        "weather.example"
+      ],
+      "period": "today"
+    },
+    {
+      "id": "weather_tomorrow",
+      "label": "Wetter morgen",
+      "aliases": [
+        "Wettervorhersage morgen"
+      ],
+      "operation": "forecast",
+      "entities": [
+        "weather.example"
+      ],
+      "period": "tomorrow"
+    },
+    {
+      "id": "shopping_list",
+      "label": "Einkaufsliste",
+      "aliases": [
+        "Einkaufszettel",
+        "Offene Einkäufe"
+      ],
+      "operation": "list",
+      "entities": [
+        "todo.example"
+      ]
+    },
+    {
+      "id": "living_heating_target",
+      "label": "Solltemperatur Wohnzimmer",
+      "aliases": [
+        "Heizungs-Sollwert Wohnzimmer",
+        "Zieltemperatur Wohnzimmer"
+      ],
+      "operation": "read",
+      "entities": [
+        "climate.example_living"
+      ],
+      "attribute": "temperature"
+    }
+  ],
+  "cases": [
+    {
+      "text": "Was zieht unser Gebäude gerade an Leistung?",
+      "expected": [
+        "house_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie hoch ist der gesamte momentane Stromverbrauch?",
+      "expected": [
+        "house_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche elektrische Leistung benötigt das Haus?",
+      "expected": [
+        "house_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Watt verbrauchen wir insgesamt?",
+      "expected": [
+        "house_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was ist die aktuelle Leistungsaufnahme des Haushalts?",
+      "expected": [
+        "house_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viel Strom beziehen wir momentan vom Versorger?",
+      "expected": [
+        "grid_import"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Leistung kommt aus dem öffentlichen Netz?",
+      "expected": [
+        "grid_import"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Watt kaufen wir gerade ein?",
+      "expected": [
+        "grid_import"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was liefert uns das Stromnetz?",
+      "expected": [
+        "grid_import"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie hoch ist der Bezug vom Energieversorger?",
+      "expected": [
+        "grid_import"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was liefert die Solaranlage gerade an Leistung?",
+      "expected": [
+        "solar_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Watt erzeugen die Module im Moment?",
+      "expected": [
+        "solar_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Leistung kommt aktuell vom Dach?",
+      "expected": [
+        "solar_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viel Strom produziert unsere Photovoltaik?",
+      "expected": [
+        "solar_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie stark ist die aktuelle Solarerzeugung?",
+      "expected": [
+        "solar_power"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie teuer kommt uns eine Kilowattstunde im Moment?",
+      "expected": [
+        "electricity_price"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was zahlen wir aktuell für eine Kilowattstunde Strom?",
+      "expected": [
+        "electricity_price"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie hoch ist der Stromtarif gerade?",
+      "expected": [
+        "electricity_price"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was kostet der Strom zurzeit pro kWh?",
+      "expected": [
+        "electricity_price"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Cent kostet eine Kilowattstunde jetzt?",
+      "expected": [
+        "electricity_price"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was können wir morgen an Sonnenstrom erwarten?",
+      "expected": [
+        "solar_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Kilowattstunden soll die PV morgen erzeugen?",
+      "expected": [
+        "solar_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welcher Solarertrag wird für morgen vorhergesagt?",
+      "expected": [
+        "solar_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viel Energie liefern die Module voraussichtlich morgen?",
+      "expected": [
+        "solar_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was bringt die Photovoltaik laut morgiger Prognose?",
+      "expected": [
+        "solar_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viel Saft ist noch im Elektroauto?",
+      "expected": [
+        "car_soc"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie voll ist der Akku unseres Wagens?",
+      "expected": [
+        "car_soc"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viel Prozent Ladung hat das Auto noch?",
+      "expected": [
+        "car_soc"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welchen Batteriestand meldet das Fahrzeug?",
+      "expected": [
+        "car_soc"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie weit ist die Autobatterie prozentual geladen?",
+      "expected": [
+        "car_soc"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Ist es im Wohnzimmer gemütlich warm?",
+      "expected": [
+        "living_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Grad haben wir im Wohnzimmer?",
+      "expected": [
+        "living_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Temperatur hat der Wohnraum gerade?",
+      "expected": [
+        "living_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was misst das Thermometer im Wohnzimmer?",
+      "expected": [
+        "living_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie warm ist die Luft im Wohnzimmer momentan?",
+      "expected": [
+        "living_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie warm ist es im Bad gerade?",
+      "expected": [
+        "bath_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Temperatur misst das Badezimmer?",
+      "expected": [
+        "bath_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Grad sind im Badezimmer?",
+      "expected": [
+        "bath_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was zeigt das Thermometer im Bad?",
+      "expected": [
+        "bath_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Ist es im Badezimmer schon warm?",
+      "expected": [
+        "bath_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Ist es im Arbeitszimmer schon gemütlich warm?",
+      "expected": [
+        "office_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie viele Grad sind im Büro?",
+      "expected": [
+        "office_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was zeigt das Thermometer im Arbeitszimmer?",
+      "expected": [
+        "office_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Temperatur hat der Büroraum?",
+      "expected": [
+        "office_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie warm ist es momentan im Arbeitsraum?",
+      "expected": [
+        "office_temperature"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie wird das Wetter heute noch?",
+      "expected": [
+        "weather_today"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was sagt die heutige Wettervorhersage?",
+      "expected": [
+        "weather_today"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie sieht die Prognose für den restlichen Tag aus?",
+      "expected": [
+        "weather_today"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was für Wetter erwartet uns heute?",
+      "expected": [
+        "weather_today"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie entwickelt sich das Wetter bis heute Abend?",
+      "expected": [
+        "weather_today"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie sieht es morgen draußen aus?",
+      "expected": [
+        "weather_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was sagt der Wetterbericht für morgen?",
+      "expected": [
+        "weather_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welches Wetter erwartet uns am nächsten Tag?",
+      "expected": [
+        "weather_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie wird das Wetter am morgigen Tag?",
+      "expected": [
+        "weather_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was ist die Wetterprognose für morgen?",
+      "expected": [
+        "weather_tomorrow"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was steht auf unserem Einkaufszettel?",
+      "expected": [
+        "shopping_list"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Sachen müssen wir noch einkaufen?",
+      "expected": [
+        "shopping_list"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Lies mir bitte die offenen Einkäufe vor.",
+      "expected": [
+        "shopping_list"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Artikel stehen auf der Einkaufsliste?",
+      "expected": [
+        "shopping_list"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was haben wir auf der Liste für den Einkauf notiert?",
+      "expected": [
+        "shopping_list"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Auf wie viel Grad ist die Wohnzimmerheizung eingestellt?",
+      "expected": [
+        "living_heating_target"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie warm soll es im Wohnzimmer sein?",
+      "expected": [
+        "living_heating_target"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Was ist die Zieltemperatur im Wohnraum?",
+      "expected": [
+        "living_heating_target"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Welche Temperatur ist am Wohnzimmerthermostat vorgegeben?",
+      "expected": [
+        "living_heating_target"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie lautet der eingestellte Heizungs-Sollwert im Wohnzimmer?",
+      "expected": [
+        "living_heating_target"
+      ],
+      "category": "single"
+    },
+    {
+      "text": "Wie warm ist es in der Garage?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie hoch ist die Luftfeuchtigkeit im Wohnzimmer?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie viel Strom haben wir gestern verbraucht?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Was kostet der Strom übermorgen?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Warum ist unser Stromverbrauch so hoch?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie hoch ist der Akkustand meines Handys?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Welche Termine haben wir morgen?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie warm ist es im Keller?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie viel Solarstrom erwarten wir nächste Woche?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Schalte die Deckenspots ein.",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Mach die Musik lauter.",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Schalte die Lampe nicht ein.",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Welche Temperatur ist im Schlafzimmer eingestellt?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Wie viel Wasser verbrauchen wir gerade?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Was ist die Außentemperatur jetzt?",
+      "expected": [
+        "unknown"
+      ],
+      "category": "unknown"
+    },
+    {
+      "text": "Warum ist der Himmel blau?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Wie entsteht ein Regenbogen?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Was ist der Unterschied zwischen Watt und Kilowattstunden?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Warum schmilzt Eis?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Was bedeutet Photosynthese?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Wie funktioniert ein mechanisches Uhrwerk?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Wie viele Minuten hat eine Stunde?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Warum schwimmt Holz auf Wasser?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "What causes a lunar eclipse?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Wie entsteht Schnee?",
+      "expected": [
+        "knowledge"
+      ],
+      "category": "knowledge"
+    },
+    {
+      "text": "Wie warm ist es im Bad und im Wohnzimmer?",
+      "expected": [
+        "bath_temperature",
+        "living_temperature"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie viel Strom beziehen wir gerade und was kostet eine Kilowattstunde?",
+      "expected": [
+        "grid_import",
+        "electricity_price"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Was liefert die PV gerade und was verbraucht das Haus insgesamt?",
+      "expected": [
+        "solar_power",
+        "house_power"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie wird das Wetter heute und morgen?",
+      "expected": [
+        "weather_today",
+        "weather_tomorrow"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie warm ist es im Wohnzimmer und was ist dort als Sollwert eingestellt?",
+      "expected": [
+        "living_temperature",
+        "living_heating_target"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie viel Akku hat das Auto und was steht auf dem Einkaufszettel?",
+      "expected": [
+        "car_soc",
+        "shopping_list"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie viele Grad sind im Arbeitszimmer und im Bad?",
+      "expected": [
+        "office_temperature",
+        "bath_temperature"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie hoch ist der PV-Ertrag morgen und wie wird morgen das Wetter?",
+      "expected": [
+        "solar_tomorrow",
+        "weather_tomorrow"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Was kostet Strom jetzt und wie viel verbraucht das Haus?",
+      "expected": [
+        "electricity_price",
+        "house_power"
+      ],
+      "category": "multi"
+    },
+    {
+      "text": "Wie warm ist es im Wohnzimmer, im Bad und im Arbeitszimmer?",
+      "expected": [
+        "living_temperature",
+        "bath_temperature",
+        "office_temperature"
+      ],
+      "category": "multi"
+    }
+  ]
+}

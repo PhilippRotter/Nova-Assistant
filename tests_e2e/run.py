@@ -146,9 +146,11 @@ template:
                             await ws.send_json({"id":2,"type":"nova_assistant/save","rules":rules})
                             result=await ws.receive_json()
                             assert result["success"],result
-                            await ws.send_json({"id":3,"type":"nova_assistant/test","text":"What is our power?"})
+                            await ws.send_json({"id":3,"type":"nova_assistant/test","text":"What is our power?","prompt_profile":"qwen_de_v1"})
                             result=await ws.receive_json()
                             assert result["success"] and result["result"]["plan"]==[["power",None]],result
+                            assert result["result"]["metrics"]["prompt_profile"]=="qwen_de_v1"
+                            assert "Klassifizierer" in CALLS[-1]["messages"][0]["content"]
                         result=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"What is our power?"})
                         speech=result["response"]["speech"]["plain"]["speech"]
                         assert speech=="Power: 123.4 W.",result

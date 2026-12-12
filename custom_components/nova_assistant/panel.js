@@ -22,7 +22,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.4','Local voice assistant · 0.1.4'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.5','Local voice assistant · 0.1.5'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['diagnostics',t('Diagnose','Diagnostics')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
@@ -69,38 +69,44 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     save.className='primary';const savebar=this.node('div');savebar.className='savebar';savebar.append(save,status);const backup=this.node('details');backup.append(this.node('summary',t('Import / Export','Import / Export')),exportBtn,importBtn);sec.append(backup,savebar);pages.intents.append(sec);
     const test=this.node('section');test.append(this.node('h2',t('Testlabor – nur Simulation','Test lab – simulation only')));
     const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');const model=this.node('input');model.placeholder=t('Optional: Modellname','Optional: model name');const output=this.node('pre');
-    const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
+    const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,100)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,prompt_profile:profileA.value,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
     const discover=this.button(t('Installierte Modelle laden','Discover installed models'),async()=>{try{const result=await this._hass.callWS({type:'nova_assistant/models'});const list=this.node('datalist');list.id='nova-model-list';for(const name of result.models){const opt=this.node('option');opt.value=name;list.append(opt);}test.querySelector('#nova-model-list')?.remove();test.append(list);model.setAttribute('list',list.id);modelB.setAttribute('list',list.id);output.textContent=result.models.join(', ');}catch(e){output.textContent=e.message||'Error';}});
     const modelB=this.node('input');modelB.placeholder=t('Zweites Modell für Vergleich','Second model for comparison');
     const expected=this.node('textarea');expected.placeholder=t('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit','Expected intent IDs per line, comma-separated; blank = latency only');
-    const results=[];
+    const results=[];const benchmarkRuns=[];
+    const profiles=[['legacy',t('Referenz (legacy)','Reference (legacy)')],['qwen_de_v1',t('Qwen Deutsch v1 (Testprofil)','Qwen German v1 (candidate)')]];
+    const profileBlock=this.node('div');const profileA=this.pick(profileBlock,t('Prompt-Profil A','Prompt profile A'),profiles,this.data.options.router_prompt||'legacy',()=>{});const profileB=this.pick(profileBlock,t('Prompt-Profil B','Prompt profile B'),profiles,this.data.options.router_prompt||'legacy',()=>{});
+    profileA.setAttribute('aria-label',t('Prompt-Profil A','Prompt profile A'));profileB.setAttribute('aria-label',t('Prompt-Profil B','Prompt profile B'));
     const residency=this.node('pre');
     const inspect=this.button(t('Geladene Modelle / VRAM','Loaded models / VRAM'),async()=>{try{const r=await this._hass.callWS({type:'nova_assistant/running_models'});residency.textContent=JSON.stringify(r.models.map(m=>({model:m.name,MiB:m.size===undefined?null:Math.round(m.size/1048576),VRAM_MiB:m.size_vram===undefined?null:Math.round(m.size_vram/1048576),context:m.context_length})),null,2);}catch(e){residency.textContent=e.message||'Error';}});
     const unload=this.node('input');unload.type='checkbox';const unloadLabel=this.node('label',t('Nach jeder Testanfrage entladen (Kaltstartvergleich)','Unload after every test request (cold-start comparison)'));unloadLabel.append(unload);
     const compare=this.button(t('Modelle vergleichen','Compare models'),async()=>{
-      const models=[model.value.trim()||this.data.options.router_model,modelB.value.trim()].filter(Boolean);
-      const cases=input.value.split('\n').map((text,index)=>({text:text.trim(),expected:(expected.value.split('\n')[index]||'').split(',').map(s=>s.trim()).filter(Boolean)})).filter(c=>c.text).slice(0,20);
-      if(!cases.length||models.length!==2||models[0]===models[1]){output.textContent=t('Zwei unterschiedliche Modelle und mindestens eine Anfrage wählen.','Choose two distinct models and at least one request.');return;}
-      compare.disabled=true;run.disabled=true;results.length=0;output.textContent=t('Simulation läuft; beide Modelle können VRAM belegen.','Simulation running; both models may occupy VRAM.')+'\n';
+      const models=[{model:model.value.trim()||this.data.options.router_model,profile:profileA.value},{model:modelB.value.trim()||model.value.trim()||this.data.options.router_model,profile:profileB.value}];
+      const cases=input.value.split('\n').map((text,index)=>({text:text.trim(),expected:(expected.value.split('\n')[index]||'').split(',').map(s=>s.trim()).filter(Boolean)})).filter(c=>c.text).slice(0,100);
+      if(!cases.length||models.length!==2||(models[0].model===models[1].model&&models[0].profile===models[1].profile)){output.textContent=t('Unterschiedliche Modelle oder Prompt-Profile und mindestens eine Anfrage wählen.','Choose different models or prompt profiles and at least one request.');return;}
+      compare.disabled=true;run.disabled=true;results.length=0;benchmarkRuns.length=0;output.textContent=t('Simulation läuft; beide Modelle können VRAM belegen.','Simulation running; both models may occupy VRAM.')+'\n';
       try{
-        for(const m of models){
-          if(!unload.checked){output.textContent+='\n'+m+': '+t('Aufwärmaufruf (nicht gewertet)','Warm-up (not scored)')+'\n';try{await this._hass.callWS({type:'nova_assistant/test',text:cases[0].text,model:m,keep_alive:120});}catch(e){output.textContent+=t('Aufwärmen fehlgeschlagen: ','Warm-up failed: ')+(e.code||'test_failed')+'\n';continue;}}
+        for(const {model:m,profile} of models){
+          const runInfo={model:m,profile,status:'running',planned:cases.length,warmup:null};benchmarkRuns.push(runInfo);
+          const keep=unload.checked?{keep_alive:0}:m===this.data.options.router_model?{}:{keep_alive:120};
+          if(!unload.checked){output.textContent+='\n'+m+': '+t('Aufwärmaufruf (nicht gewertet)','Warm-up (not scored)')+'\n';try{runInfo.warmup=await this._hass.callWS({type:'nova_assistant/test',text:t('Hallo Nova.','Hello Nova.'),model:m,prompt_profile:profile,...keep});}catch(e){runInfo.status='warmup_failed';runInfo.warmup={error:e.code||'test_failed'};output.textContent+=t('Aufwärmen fehlgeschlagen: ','Warm-up failed: ')+(e.code||'test_failed')+'\n';continue;}}
           for(const c of cases){
             const start=performance.now();
             try{
-              const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m,keep_alive:unload.checked?0:120});
+              const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m,prompt_profile:profile,...keep});
               const ids=response.plan.map(x=>x[0]);
-              results.push({model:m,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,metrics:response.metrics||{},correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
-            }catch(e){results.push({model:m,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:e.code||'test_failed'});}
+              results.push({model:m,profile,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,metrics:response.metrics||{},correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
+            }catch(e){results.push({model:m,profile,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:e.code||'test_failed'});}
           }
-          const rows=results.filter(r=>r.model===m),rated=rows.filter(r=>r.correct!==null),ok=rows.filter(r=>!r.error),avg=ok.length?ok.reduce((a,b)=>a+b.seconds,0)/ok.length:null;
-          output.textContent+='\n'+m+': '+t('Korrekt','Correct')+' '+rated.filter(r=>r.correct).length+'/'+rated.length+' · '+t('Fehler','Errors')+' '+(rows.length-ok.length)+' · Ø '+(avg===null?'–':avg.toFixed(2)+' s')+'\n'+JSON.stringify(rows,null,2)+'\n';
+          runInfo.status='complete';
+          const rows=results.filter(r=>r.model===m&&r.profile===profile),rated=rows.filter(r=>r.correct!==null),ok=rows.filter(r=>!r.error),avg=ok.length?ok.reduce((a,b)=>a+b.seconds,0)/ok.length:null;
+          output.textContent+='\n'+m+': '+t('Korrekt','Correct')+' '+rated.filter(r=>r.correct).length+'/'+rated.length+' · '+t('Fehler','Errors')+' '+(rows.length-ok.length)+' · Ø '+(avg===null?'–':avg.toFixed(2)+' s')+' · '+profile+'\n'+JSON.stringify(rows,null,2)+'\n';
         }
       }finally{compare.disabled=false;run.disabled=false;}
     });
-    const report=this.button(t('Vergleich exportieren','Export comparison'),()=>{if(!results.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,simulation:true,results},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-benchmark.json';a.click();URL.revokeObjectURL(url);});
-    const desc=this.node('p',t('Nur Klassifizierung, keine Geräteaktionen. Wähle die Modelle und hinterlege optional die erwarteten Intents.','Classification only, no device actions. Select models and optional expected intents.'));desc.className='muted';test.append(desc);
-    const modelsBlock=this.node('div');modelsBlock.append(this.node('h3',t('1 · Modelle','1 · Models')),model,modelB,discover,inspect,residency,unloadLabel);
+    const report=this.button(t('Vergleich exportieren','Export comparison'),()=>{if(!benchmarkRuns.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:2,simulation:true,runs:benchmarkRuns,results},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-benchmark.json';a.click();URL.revokeObjectURL(url);});
+    const desc=this.node('p',t('Nur Klassifizierung, keine Geräteaktionen. Bis zu 100 Testfragen. Vergleiche Modelle oder Prompt-Profile; die erwarteten Intents sind optional.','Classification only, no device actions. Up to 100 questions. Compare models or prompt profiles; expected intents are optional.'));desc.className='muted';test.append(desc);
+    const modelsBlock=this.node('div');modelsBlock.append(this.node('h3',t('1 · Modelle','1 · Models')),model,modelB,profileBlock,discover,inspect,residency,unloadLabel);
     const questions=this.node('div');questions.append(this.node('h3',t('2 · Testfragen','2 · Test questions')),input,expected);
     const buttons=this.node('div');buttons.className='actions';run.className='primary';buttons.append(run,compare,report);
     test.append(modelsBlock,questions,buttons,output);pages.test.append(test);

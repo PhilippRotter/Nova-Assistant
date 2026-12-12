@@ -7,6 +7,7 @@ from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
+from .routing_prompt import PROFILES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -14,6 +15,7 @@ def fields(o, include_rules=False, models=None):
     schema={
         vol.Required("url",default=o["url"]):str,
         vol.Required("router_model",default=o["router_model"]):vol.In(models) if models else str,
+        vol.Optional("router_prompt",default=o["router_prompt"]):vol.In(PROFILES),
         vol.Required("knowledge_model",default=o["knowledge_model"]):vol.In(models) if models else str,
         vol.Required("context",default=o["context"]):vol.All(int,vol.Range(min=1024,max=32768)),
         vol.Required("keep_alive",default=o["keep_alive"]):vol.All(int,vol.Range(min=-1,max=86400)),
@@ -36,6 +38,8 @@ def fields(o, include_rules=False, models=None):
 
 async def validate(hass,options):
     validate_url(options["url"])
+    if options["router_prompt"] not in PROFILES:
+        raise ValueError("Invalid router prompt profile")
     if options["frigate_url"]:
         validate_url(options["frigate_url"])
     if options["knowledge_agent"]:

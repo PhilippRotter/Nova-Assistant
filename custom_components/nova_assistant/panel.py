@@ -8,6 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
+from .routing_prompt import PROFILES
 
 async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
@@ -74,7 +75,7 @@ async def ws_save(hass,connection,message):
         return
     connection.send_result(message["id"],{})
 
-@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool})
+@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("prompt_profile"):vol.In(PROFILES)})
 @websocket_api.async_response
 async def ws_test(hass,connection,message):
     if not connection.user.is_admin:
@@ -104,6 +105,8 @@ async def ws_test(hass,connection,message):
         # Alternate benchmark models must not stay resident indefinitely by default.
         if message.get("model",options["router_model"])!=options["router_model"]:
             provider.options={**provider.options,"keep_alive":60}
+        if "prompt_profile" in message:
+            provider.options={**provider.options,"router_prompt":message["prompt_profile"]}
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
         rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
