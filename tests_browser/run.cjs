@@ -10,17 +10,18 @@ const path=require('node:path');
   await page.addScriptTag({path:path.resolve('custom_components/nova_assistant/panel.js')});
   await page.evaluate(()=>{
     const panel=document.querySelector('nova-assistant-panel');
-    window.saved=[];
+    window.saved=[];window.testCalls=[];
     panel.hass={language:'de',callWS:async msg=>{
       if(msg.type==='nova_assistant/get')return {options:{rules:[],exposure:'assist',router_model:'4b',diagnostic_days:7,diagnostic_text:false},entities:[{id:'sensor.test',label:'Leistung',aliases:['Stromverbrauch'],exposed:true}],stats:[]};
       if(msg.type==='nova_assistant/save'){window.saved.push(msg.rules);return {};}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
-      if(msg.type==='nova_assistant/test')return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};
+      if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
       if(msg.type==='nova_assistant/clear_diagnostics')return {};
       throw Error('Unexpected request '+msg.type);
     }};
   });
-  await page.getByText('Lokaler Intent-Router',{exact:false}).waitFor();
+  await page.getByText('Systemübersicht',{exact:true}).waitFor();
+  await page.getByRole('tab',{name:'Intents',exact:true}).click();
   await page.getByLabel('Entität suchen',{exact:true}).fill('Leistung');
   await page.locator('nova-assistant-panel').locator('select').first().selectOption('sensor.test');
   await page.getByRole('button',{name:'Lese-Intent hinzufügen'}).click();
@@ -35,6 +36,7 @@ const path=require('node:path');
   assert.equal(await page.evaluate(()=>window.saved.length),1);
   await expert.fill(JSON.stringify([{id:'sensor_test',label:'Leistung',operation:'read',entities:['sensor.test']}]));
   await page.getByRole('button',{name:'Einfacher Modus'}).click();
+  await page.getByRole('tab',{name:'Testlabor',exact:true}).click();
   await page.getByRole('button',{name:'Installierte Modelle laden'}).click();
   await page.getByPlaceholder('Eine Anfrage pro Zeile').fill('Wie viel Strom brauchen wir?');
   await page.getByPlaceholder('Optional: Modellname').fill('4b');
@@ -42,6 +44,10 @@ const path=require('node:path');
   await page.getByPlaceholder('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit').fill('sensor_test');
   await page.getByRole('button',{name:'Modelle vergleichen'}).click();
   await page.getByText('2b: Korrekt 1/1',{exact:false}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.map(x=>[x.model,x.keep_alive])),[['4b',120],['4b',120],['2b',120],['2b',120]]);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'mobile horizontal overflow');
+  await page.getByRole('tab',{name:'Diagnose',exact:true}).click();
+  await page.getByText('Lokale Diagnose',{exact:true}).waitFor();
   assert.deepEqual(failures,[]);
   console.log('PASS: mobile browser render, edit/save, invalid JSON guard and scored model comparison');
  }finally{await browser.close();}

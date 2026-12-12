@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 – mobile administration
+
+- Responsive four-tab interface: overview, intents, test lab and diagnostics.
+- Compact status cards, searchable collapsed rules, grouped advanced settings and sticky save action.
+- Warm-up excluded from normal comparative benchmarks; cold mode remains explicit. Failed warm-up skips the affected model.
+
 ## 0.1.2 – routing efficiency and benchmark diagnostics
 
 - Compact intent catalog and shorter classification prompt; unique exact read aliases bypass the model in ordinary use (benchmark still forces inference).
