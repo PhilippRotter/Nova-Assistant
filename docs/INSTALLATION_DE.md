@@ -1,10 +1,10 @@
-# Installation – Nova Assistant 0.1.0
+# Installation – Nova Assistant 0.1.1
 
 Erste installierbare Testversion. Voraussetzung: Home Assistant Core ab 2026.8, erreichbarer Ollama-Server und ein bereits installiertes Modell. Vorher ein HA-Backup erstellen.
 
 1. Marketplace bzw. HACS öffnen und das Menü für benutzerdefinierte Repositorys aufrufen.
 2. Repository `https://github.com/PhilippRotter/Nova-Assistant` hinzufügen; Typ **Integration**.
-3. Nova Assistant herunterladen. Falls keine getaggte Version angezeigt wird, den Hauptbranch `main` wählen. Manifestversion: 0.1.0.
+3. Nova Assistant herunterladen. Falls keine getaggte Version angezeigt wird, den Hauptbranch `main` wählen. Manifestversion: 0.1.1.
 4. Home Assistant neu starten, wenn erforderlich.
 5. Unter Einstellungen > Geräte & Dienste > Integration hinzufügen nach Nova Assistant suchen. Ollama-Endpunkt und Modell auswählen. Das Modell muss bereits in Ollama verfügbar sein.
 6. Zunächst keine Steuerfreigabe aktivieren. Vorhandene Assist-Pipelines und Freigaben unverändert lassen. Eine separate Testpipeline mit Nova als Conversation Agent verwenden.
