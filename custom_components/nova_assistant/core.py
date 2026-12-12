@@ -33,6 +33,8 @@ class Rule:
     decimals: int = 1
     attribute: str = ""
     period: str = "tomorrow"
+    enabled: bool = True
+    commands: tuple[str, ...] = ()
 
 def finite(value):
     if isinstance(value, bool):
@@ -109,7 +111,16 @@ def parse_rules(raw):
         period = item.get("period", "tomorrow")
         if period not in {"today", "tomorrow"}:
             raise Invalid("Invalid period")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period))
+        enabled = item.get("enabled", True)
+        if type(enabled) is not bool:
+            raise Invalid("Invalid enabled flag")
+        commands = item.get("commands", [])
+        if not isinstance(commands, list) or len(commands) > 20:
+            raise Invalid("Invalid command phrases")
+        commands = tuple(bounded_text(c, 160, True) for c in commands)
+        if op in CONTROL_OPS and not commands:
+            raise Invalid("Write rules require explicit command phrases")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands))
     return output
 
 def schema(ids, limit):
@@ -179,3 +190,26 @@ def explicit_control(text):
     if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
         return False
     return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|turn|set|dim|switch)\b",t))
+
+def command_matches(text, rule, value):
+    """Match an explicitly approved whole command, with one optional numeric slot.
+
+    This is a second, deterministic gate on all writes, independent of the model.
+    Use {value} for the numeric parameter (one occurrence).
+    """
+    if not explicit_control(text):
+        return False
+    normal = lambda s: " ".join(s.casefold().strip().rstrip(".!").split())
+    utterance = normal(text)
+    for command in rule.commands:
+        pattern = normal(command)
+        if "{value}" in pattern:
+            if pattern.count("{value}") != 1 or value is None:
+                continue
+            regex = re.escape(pattern).replace(re.escape("{value}"), r"([0-9]{1,3}(?:[.,][0-9]{1,2})?)")
+            match = re.fullmatch(regex,utterance)
+            if match and finite(match.group(1).replace(",",".")) == value:
+                return True
+        elif value is None and utterance == pattern:
+            return True
+    return False

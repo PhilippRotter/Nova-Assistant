@@ -38,13 +38,13 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Invalid):
             await executor.execute(self.hass,self.context,rule,None,self.opts,"power","en")
     async def test_device_disabled_by_default(self):
-        rule=self.r(operation="on",entities=["light.test"])
+        rule=self.r(operation="on",entities=["light.test"],commands=["turn test on"])
         self.states["light.test"]=State("light.test","off")
         with self.assertRaises(Invalid):
             await executor.execute(self.hass,self.context,rule,None,self.opts,"turn test on","en")
         self.hass.services.async_call.assert_not_called()
     async def test_device_verified(self):
-        rule=self.r(operation="on",entities=["light.test"])
+        rule=self.r(operation="on",entities=["light.test"],commands=["turn test on"])
         self.states["light.test"]=State("light.test","off")
         async def change(*args,**kwargs):
             self.states["light.test"]=State("light.test","on")

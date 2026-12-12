@@ -28,6 +28,8 @@ class NovaConversation(ConversationEntity):
         language=user_input.language or "de"
         start=time.monotonic()
         answer=msg(language,"Ich konnte die Anfrage nicht sicher zuordnen. Was genau möchtest du wissen?","I could not identify the request safely. What do you mean?")
+        plan=[]
+        success=False
         try:
             rules=await eligible(self.hass,user_input.context,parse_rules(self.options["rules"]),self.options)
             history=[]
@@ -46,10 +48,12 @@ class NovaConversation(ConversationEntity):
                 for rid,value in plan:
                     answers.append(await execute(self.hass,user_input.context,rules[rid],value,self.options,user_input.text,language))
                 answer=" ".join(answers)
+            success=bool(plan and plan[0][0] not in {"unknown","knowledge"}) or bool(plan and plan[0][0]=="knowledge" and self.options["allow_knowledge"])
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
         except Exception as err:
             # Do not log utterances, prompts, addresses or returned data.
             _LOGGER.warning("Nova request failed: %s",type(err).__name__)
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
+        self.provider.record(time.monotonic()-start,[rid for rid,_ in plan],success)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)

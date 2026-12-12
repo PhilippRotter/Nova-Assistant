@@ -1,26 +1,53 @@
 class NovaAssistantPanel extends HTMLElement {
-  set hass(v) { this._hass=v; if(!this.started && v){this.started=true;this.load();} }
+  set hass(v){this._hass=v;if(!this.started&&v){this.started=true;this.load();}}
   node(tag,text){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;}
+  button(text,fn){const b=this.node('button',text);b.onclick=fn;return b;}
+  field(parent,label,value,fn,kind='text'){const l=this.node('label',label),i=this.node(kind==='textarea'?'textarea':'input');if(kind==='number')i.type='number';if(kind==='checkbox'){i.type='checkbox';i.checked=Boolean(value);}else i.value=value??'';i.onchange=()=>fn(kind==='checkbox'?i.checked:kind==='number'?Number(i.value):i.value);l.append(i);parent.append(l);return i;}
+  pick(parent,label,choices,value,fn){const l=this.node('label',label),s=this.node('select');for(const [v,n] of choices){const o=this.node('option',n);o.value=v;s.append(o);}s.value=value;s.onchange=()=>fn(s.value);l.append(s);parent.append(l);return s;}
   async load(){
     this.replaceChildren(this.node('p','Nova Assistant …'));
-    try{this.data=await this._hass.callWS({type:'nova_assistant/get'});this.render();}
+    try{this.data=await this._hass.callWS({type:'nova_assistant/get'});this.rules=structuredClone(this.data.options.rules);this.render();}
     catch(e){this.replaceChildren(this.node('p','Nova Assistant: '+(e.message||'Setup required')));}
   }
   render(){
-    this.replaceChildren();const style=this.node('style');style.textContent=':host{display:block;color:var(--primary-text-color);padding:20px;max-width:980px;margin:auto} section{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:18px;margin:12px 0} label{display:block;margin:10px 0} input,select,textarea,button{font:inherit;padding:8px;margin:4px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px;max-width:95%} textarea{width:96%;min-height:180px} button{cursor:pointer;color:var(--primary-color)} pre{white-space:pre-wrap;overflow-wrap:anywhere}';this.append(style);
-    const de=(this._hass.language||'en').startsWith('de'), t=(a,b)=>de?a:b;
-    this.append(this.node('h1','Nova Assistant'),this.node('p',t('Lokaler Intent-Router · Regelverwaltung und Testlabor','Local intent router · rules and test lab')));
-    const rules=this.node('section');rules.append(this.node('h2',t('Intents','Intents')));
-    const editor=this.node('textarea');editor.value=JSON.stringify(this.data.options.rules,null,2);rules.append(this.node('p',t('Regeln bearbeiten oder freigegebene Entitäten als Vorschläge hinzufügen. Speichern aktiviert die Regeln.','Edit rules or add exposed entities as suggestions. Save activates rules.')));
-    const select=this.node('select');for(const e of this.data.entities.filter(e=>e.exposed||this.data.options.exposure==='nova')){const o=this.node('option',e.label+' · '+e.id);o.value=e.id;select.append(o);}
-    const add=this.node('button',t('Lese-Intent hinzufügen','Add read intent'));add.onclick=()=>{try{const arr=JSON.parse(editor.value);const e=this.data.entities.find(x=>x.id===select.value);if(!e)return;let id=e.id.replace(/[^a-z0-9_]/g,'_').slice(0,42);let i=1;while(arr.some(r=>r.id===id))id=e.id.replace(/[^a-z0-9_]/g,'_').slice(0,40)+'_'+i++;arr.push({id,label:e.label,aliases:e.aliases.slice(0,12),operation:'read',entities:[e.id],decimals:1});editor.value=JSON.stringify(arr,null,2);}catch(e){status.textContent=e.message;}};
-    const status=this.node('p');const save=this.node('button',t('Speichern','Save'));save.onclick=async()=>{try{save.disabled=true;await this._hass.callWS({type:'nova_assistant/save',rules:JSON.parse(editor.value)});status.textContent=t('Gespeichert','Saved');}catch(e){status.textContent=e.message||'Error';}finally{save.disabled=false;}};
-    rules.append(select,add,editor,save,status);this.append(rules);
+    this.replaceChildren();
+    const style=this.node('style');style.textContent=':host{display:block;color:var(--primary-text-color);padding:16px;max-width:980px;margin:auto} section,article{background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:14px;padding:14px;margin:12px 0} label{display:flex;flex-direction:column;margin:8px 0;gap:4px} input,select,textarea,button{font:inherit;padding:8px;color:var(--primary-text-color);background:var(--card-background-color);border:1px solid var(--divider-color);border-radius:6px;max-width:100%;box-sizing:border-box} textarea{width:100%;min-height:75px} button{cursor:pointer;color:var(--primary-color);margin:4px} pre{white-space:pre-wrap;overflow-wrap:anywhere} .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .muted{color:var(--secondary-text-color)} summary{cursor:pointer;padding:8px}';this.append(style);
+    const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
+    this.append(this.node('h1','Nova Assistant'),this.node('p',t('Lokaler Intent-Router · Regelverwaltung · Testlabor','Local intent router · rules · test lab')));
+    const sec=this.node('section');sec.append(this.node('h2',t('Intents','Intents')));
+    const status=this.node('p');const catalog=this.data.entities.filter(e=>e.exposed||this.data.options.exposure==='nova');
+    const choices=catalog.map(e=>[e.id,e.label+' · '+e.id]);
+    const entitySelect=this.pick(sec,t('Entität als Vorschlag','Entity suggestion'),[['','—'],...choices],'',()=>{});
+    const add=this.button(t('Lese-Intent hinzufügen','Add read intent'),()=>{const e=catalog.find(x=>x.id===entitySelect.value);if(!e)return;let id=e.id.replace(/[^a-z0-9_]/g,'_').slice(0,42),i=1;while(this.rules.some(r=>r.id===id))id=e.id.replace(/[^a-z0-9_]/g,'_').slice(0,40)+'_'+i++;this.rules.push({id,label:e.label,aliases:e.aliases.slice(0,12),operation:'read',entities:[e.id],decimals:1,enabled:true});this.render();});
+    sec.append(add);
+    const expert=this.button(this.expert?t('Einfacher Modus','Simple mode'):t('Expertenmodus','Expert mode'),()=>{this.expert=!this.expert;this.render();});sec.append(expert);
+    if(this.expert){this.field(sec,t('JSON-Regeln (Experte)','JSON rules (expert)'),JSON.stringify(this.rules,null,2),v=>{try{const r=JSON.parse(v);if(!Array.isArray(r))throw Error('Array required');this.rules=r;status.textContent='';}catch(e){status.textContent=e.message;}},'textarea');}
+    else for(const [index,r] of this.rules.entries()){
+      const card=this.node('details'),summary=this.node('summary',r.label+' · '+r.operation);card.append(summary);card.open=this.rules.length<=2;
+      this.field(card,t('Aktiv','Enabled'),r.enabled!==false,v=>r.enabled=v,'checkbox');
+      this.field(card,t('Name','Label'),r.label,v=>{r.label=v;summary.textContent=v+' · '+r.operation;});
+      this.field(card,'ID',r.id,v=>r.id=v);
+      this.field(card,t('Aliasnamen (je Zeile)','Aliases (one per line)'),(r.aliases||[]).join('\n'),v=>r.aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
+      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature']],r.operation,v=>{r.operation=v;this.render();});
+      const sources=this.node('div');for(const [j,id] of (r.entities||[]).entries()){const list=choices.some(x=>x[0]===id)?choices:[[id,id],...choices];this.pick(sources,t('Datenquelle','Source')+' '+(j+1),list,id,v=>r.entities[j]=v);if(r.entities.length>1)sources.append(this.button('−',()=>{r.entities.splice(j,1);this.render();}));}
+      if((r.entities||[]).length<5)sources.append(this.button(t('Quelle hinzufügen','Add source'),()=>{r.entities.push(catalog[0]?.id||'');this.render();}));card.append(sources);
+      if(r.operation==='forecast')this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['tomorrow',t('Morgen','Tomorrow')]],r.period||'tomorrow',v=>r.period=v);
+      if(['read','sum','balance'].includes(r.operation)){this.field(card,t('Einheit (optional)','Unit (optional)'),r.unit||'',v=>r.unit=v);this.field(card,t('Faktor','Factor'),r.factor??1,v=>r.factor=v,'number');this.field(card,t('Nachkommastellen','Decimals'),r.decimals??1,v=>r.decimals=v,'number');}
+      if(r.operation==='read')this.pick(card,t('Attribut','Attribute'),[['','State'],...['temperature','current_temperature','brightness','volume_level','humidity','battery_level','hvac_action'].map(x=>[x,x])],r.attribute||'',v=>r.attribute=v);
+      if(['on','off','brightness','volume','temperature'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen)','Approved commands (one per line; {value} for numbers)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
+      card.append(this.button(t('Regel entfernen','Remove rule'),()=>{this.rules.splice(index,1);this.render();}));sec.append(card);
+    }
+    const save=this.button(t('Regeln speichern','Save rules'),async()=>{try{save.disabled=true;await this._hass.callWS({type:'nova_assistant/save',rules:this.rules});status.textContent=t('Gespeichert','Saved');}catch(e){status.textContent=e.message||'Error';}finally{save.disabled=false;}});
+    const exportBtn=this.button(t('Regeln exportieren','Export rules'),()=>{const blob=new Blob([JSON.stringify({version:1,rules:this.rules},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=this.node('a');a.href=url;a.download='nova-rules.json';a.click();URL.revokeObjectURL(url);});
+    const importBtn=this.node('input');importBtn.type='file';importBtn.accept='.json,application/json';importBtn.onchange=async()=>{try{const f=importBtn.files[0];if(!f||f.size>200000)throw Error('Invalid file');const obj=JSON.parse(await f.text());if(obj.version!==1||!Array.isArray(obj.rules))throw Error('Invalid version');this.rules=obj.rules;this.render();}catch(e){status.textContent=e.message;}};
+    sec.append(save,exportBtn,importBtn,status);this.append(sec);
     const test=this.node('section');test.append(this.node('h2',t('Testlabor – nur Simulation','Test lab – simulation only')));
-    const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');input.style.minHeight='80px';const model=this.node('input');model.placeholder=t('Optional: installiertes Modell','Optional: installed model');
-    const run=this.node('button',t('Testreihe starten','Run tests'));const output=this.node('pre');run.onclick=async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}};
+    const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');const model=this.node('input');model.placeholder=t('Optional: Modellname','Optional: model name');const output=this.node('pre');
+    const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
     test.append(input,model,run,output);this.append(test);
-    const info=this.node('section');info.append(this.node('h2',t('Modelle und Sicherheit','Models and safety')),this.node('p',t('Modelle, Zeitlimits und Berechtigungsmodus in den nativen Integrationseinstellungen ändern. Geräteaktionen sind standardmäßig aus.','Change models, timeouts and permissions in native integration options. Device actions are off by default.')));const link=this.node('a',t('Integrationen öffnen','Open integrations'));link.href='/config/integrations';info.append(link);this.append(info);
+    const stats=this.node('section');stats.append(this.node('h2',t('Diagnose seit letzter Neuladung','Diagnostics since last reload')));
+    const records=this.data.stats||[];stats.append(this.node('p',records.length+' '+t('Aufrufe','requests')+(records.length?' · Ø '+(records.reduce((a,b)=>a+b.seconds,0)/records.length).toFixed(2)+' s':'')),this.button(t('Aktualisieren','Refresh'),()=>this.load()));this.append(stats);
+    const info=this.node('section');info.append(this.node('h2',t('Modelle und Sicherheit','Models and safety')),this.node('p',t('Modelle und Berechtigungsmodus in den nativen Integrationseinstellungen ändern. Geräteaktionen sind standardmäßig aus und erfordern exakt erlaubte Befehle.','Change models and permissions in native integration options. Writes are off by default and require approved whole commands.')));const link=this.node('a',t('Integrationen öffnen','Open integrations'));link.href='/config/integrations';info.append(link);this.append(info);
   }
 }
 if(!customElements.get('nova-assistant-panel'))customElements.define('nova-assistant-panel',NovaAssistantPanel);

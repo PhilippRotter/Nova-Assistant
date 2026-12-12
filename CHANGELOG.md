@@ -6,3 +6,7 @@
 - Native configuration flow, admin panel and classification simulation.
 - Restricted opt-in device controls and state verification.
 - Unit tests and CI scaffold. HA runtime tests pending; not production-ready.
+
+- Structured rule editor, rule enable flags, versioned rule import/export and session diagnostics.
+- Deterministic whole-command allowlist for write operations, independent of the LLM.
+- HA runtime API smoke test matrix.

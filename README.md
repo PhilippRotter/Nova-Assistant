@@ -12,7 +12,7 @@ Default settings: Ollama local endpoint, 4B model, 4096 context, unlimited keep-
 
 ## Example rules
 
-Open Nova Assistant in the sidebar. Add from exposed entity suggestions, or edit the rules JSON and save. These are fictitious examples; replace IDs and units with your own.
+Open Nova Assistant in the sidebar. Add from exposed entity suggestions, or use the structured rule editor (expert JSON mode is also available), then save. These are fictitious examples; replace IDs and units with your own.
 
 ```json
 [

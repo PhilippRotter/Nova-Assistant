@@ -4,7 +4,7 @@ Native Assist remains the recommended fast path (enable Prefer handling commands
 
 Rules are explicit, administrator-approved objects. Assist mode additionally intersects every source with HA voice exposure; Nova mode uses the rule allowlist instead. Both modes check the authenticated HA user's entity permissions for every source before use. Anonymous callers fail closed; actual satellite user context must be checked after installation. Native Assist handles its own permissions independently when configured as the first stage.
 
-The read operations are read (state or fixed safe attribute), sum, balance (import + generation - export, equal power units), forecast (daily, today/tomorrow), list (open to-do items) and events (next 24h). Writes are off by default and limited to explicit light on/off/absolute brightness, media volume and thermostat target temperature. They require a conservative imperative guard plus permissions and post-state verification. A reported state is not independent physical feedback. No locks, covers, security, arbitrary scripts or arbitrary service calls. Relative dimming, compound writes and confirmation flows are not implemented. Camera status is readable only; no image access.
+The read operations are read (state or fixed safe attribute), sum, balance (import + generation - export, equal power units), forecast (daily, today/tomorrow), list (open to-do items) and events (next 24h). Writes are off by default and limited to explicit light on/off/absolute brightness, media volume and thermostat target temperature. They require a deterministic whole-command allowlist (with an optional numeric slot), conservative imperative guard plus permissions and post-state verification. A reported state is not independent physical feedback. No locks, covers, security, arbitrary scripts or arbitrary service calls. Relative dimming, compound writes and confirmation flows are not implemented. Camera status is readable only; no image access.
 
 The catalog and recent user messages are sent to the configured Ollama endpoint, never automatically to a cloud service. The administrator chooses and trusts that server. Do not configure remote endpoints without considering privacy. HA's own conversation trace may retain content under its own settings. The integration logs only technical categories and timings. No telemetry.
 
@@ -14,10 +14,10 @@ Pure unit tests and syntax checks are not equivalent to a Home Assistant load te
 
 ## Roadmap
 
-- Full guided setup and structured forms for every rule; currently a native setup form and JSON rule editor with entity suggestions.
+- Full guided setup and structured forms for every rule; currently a native setup form, structured rule editor, expert JSON mode and entity suggestions.
 - More provider adapters, separate fallback conversation agent and privacy controls.
 - Relative actions, multi-action verification, confirmations, user/device profiles.
 - Native timer, music playback, to-do mutation, explicitly approved scripts/scenes; delegate supported standard commands to native Assist for now.
 - Frigate-specific event queries and local image analysis, calendar date selection.
-- Persistent redacted statistics, retention settings, benchmark scoring/export, versioned import/export, migration tests.
+- Persistent redacted statistics, retention settings, benchmark scoring/export and migration tests. Current session statistics and versioned rule import/export exist.
 - HA integration/runtime tests and marketplace smoke test.

@@ -5,7 +5,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.util import dt as dt_util
 from datetime import timedelta
-from .core import CONTROL_OPS, Invalid, calculate, explicit_control
+from .core import CONTROL_OPS, Invalid, calculate, command_matches
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -25,7 +25,7 @@ async def allowed(hass, context, rule, options):
     return True
 
 async def eligible(hass, context, rules, options):
-    return {r.id:r for r in rules if (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
+    return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
 
 async def execute(hass, context, rule, value, options, text, language):
     if not await allowed(hass,context,rule,options):
@@ -36,7 +36,7 @@ async def execute(hass, context, rule, value, options, text, language):
     if any(s is None or s.state in {"unknown","unavailable"} for s in states):
         raise Invalid("Unavailable entity")
     if op in CONTROL_OPS:
-        if not options["allow_control"] or not explicit_control(text):
+        if not options["allow_control"] or not command_matches(text,rule,value):
             raise Invalid("Action not explicitly allowed")
         domain = eid.split(".")[0]
         data = {"entity_id":eid}

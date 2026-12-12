@@ -39,7 +39,7 @@ class CoreTest(unittest.TestCase):
         r=core.parse_rules([rule(factor=100,decimals=2)])[0]
         self.assertEqual(core.calculate(r,["0.4178"]),"41.78")
     def test_action_bounds(self):
-        r=core.parse_rules([rule(entities=["light.test"],operation="brightness")])[0]
+        r=core.parse_rules([rule(entities=["light.test"],operation="brightness",commands=["set test to {value} percent"])])[0]
         for value in ["true","0","101","null"]:
             with self.assertRaises(core.Invalid):
                 core.parse_plan('{"routes":[{"id":"power","value":'+value+'}]}',{"power":r})
@@ -48,6 +48,13 @@ class CoreTest(unittest.TestCase):
         self.assertFalse(core.explicit_control("Schalte das Licht nicht ein"))
         self.assertFalse(core.explicit_control("Schalte das Licht ein?"))
         self.assertFalse(core.explicit_control("Ist das Licht an"))
+    def test_write_guard(self):
+        r=core.parse_rules([rule(entities=["light.test"],operation="brightness",commands=["set test to {value} percent"])])[0]
+        self.assertTrue(core.command_matches("Set test to 25 percent!",r,25))
+        self.assertFalse(core.command_matches("Set test to 25 percent",r,26))
+        self.assertFalse(core.command_matches("Set another lamp to 25 percent",r,25))
+        with self.assertRaises(core.Invalid):
+            core.parse_rules([rule(entities=["light.test"],operation="on")])
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:

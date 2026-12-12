@@ -1,6 +1,8 @@
 """Ollama adapter; no tool calling and no model-controlled URLs."""
 import asyncio
 import json
+from collections import deque
+import time
 from .core import schema, parse_plan, validate_url, Invalid
 
 class Ollama:
@@ -8,6 +10,10 @@ class Ollama:
         self.session = session
         self.options = options
         self.url = validate_url(options["url"])
+        self.stats = deque(maxlen=200)
+
+    def record(self,seconds,routes,success):
+        self.stats.append({"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":success})
 
     async def models(self):
         async with asyncio.timeout(10):
@@ -31,7 +37,7 @@ class Ollama:
         return result
 
     async def classify(self, text, rules, history=()):
-        catalog = [{"id":r.id,"meaning":r.label,"aliases":r.aliases,"operation":r.operation} for r in rules.values()]
+        catalog = [{"id":r.id,"meaning":r.label,"aliases":r.aliases,"operation":r.operation,"approved_commands":r.commands} for r in rules.values()]
         prompt = (
             "Classify the last user utterance in German or English. Only choose IDs from the catalog. "
             "Never invent an ID, never answer a question or produce sensor values. "

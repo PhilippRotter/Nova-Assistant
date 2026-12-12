@@ -36,7 +36,7 @@ async def ws_get(hass,connection,message):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":sorted(a for a in (row.aliases if row else []) if a),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
-    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities})
+    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"stats":list(entry.runtime_data.stats) if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list})
 @websocket_api.async_response
@@ -53,8 +53,12 @@ async def ws_save(hass,connection,message):
         if any(hass.states.get(e) is None for r in rules for e in r.entities):
             raise ValueError("Missing entity")
         options={**DEFAULTS,**entry.data,**entry.options,"rules":message["rules"]}
+        previous=dict(entry.options)
         hass.config_entries.async_update_entry(entry,options=options)
-        await hass.config_entries.async_reload(entry.entry_id)
+        if not await hass.config_entries.async_reload(entry.entry_id):
+            hass.config_entries.async_update_entry(entry,options=previous)
+            await hass.config_entries.async_reload(entry.entry_id)
+            raise ValueError("Reload failed")
     except Exception:
         connection.send_error(message["id"],"invalid_config","Invalid rules or reload failed")
         return
