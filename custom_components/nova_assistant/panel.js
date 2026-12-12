@@ -101,7 +101,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       }finally{compare.disabled=false;run.disabled=false;}
     });
     const report=this.button(t('Vergleich exportieren','Export comparison'),()=>{if(!results.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,simulation:true,results},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-benchmark.json';a.click();URL.revokeObjectURL(url);});
-    const desc=this.node('p',t('Nur Klassifizierung, keine Geräteaktionen. Wähle die Modelle und hinterlege optional die erwarteten Intents.','Classification only, no device actions. Select models and optional expected intents.'));desc.className='muted';test.append(desc);
+    const desc=this.node('p',t('Nur Klassifizierung, keine Geräteaktionen. Bis zu 100 Testfragen. Vergleiche Modelle oder Prompt-Profile; die erwarteten Intents sind optional.','Classification only, no device actions. Up to 100 questions. Compare models or prompt profiles; expected intents are optional.'));desc.className='muted';test.append(desc);
     const modelsBlock=this.node('div');modelsBlock.append(this.node('h3',t('1 · Modelle','1 · Models')),model,modelB,profileBlock,discover,inspect,residency,unloadLabel);
     const questions=this.node('div');questions.append(this.node('h3',t('2 · Testfragen','2 · Test questions')),input,expected);
     const buttons=this.node('div');buttons.className='actions';run.className='primary';buttons.append(run,compare,report);
