@@ -137,6 +137,16 @@ class HATest(unittest.IsolatedAsyncioTestCase):
             await executor.execute(self.hass,self.context,rule,None,opts,"yes","en")
         self.assertIn("verified",await executor.execute(self.hass,self.context,rule,None,opts,"yes","en",confirmed=True))
         self.hass.services.async_call.assert_awaited_once()
+    def test_registry_alias_sentinel(self):
+        from enum import Enum
+        class ComputedNameType(Enum):
+            NAME="computed_name"
+        row=MagicMock()
+        row.aliases={ComputedNameType.NAME,"Wohnzimmer","Esstisch",None,""}
+        self.assertEqual(panel.explicit_aliases(row),["Esstisch","Wohnzimmer"])
+        row.aliases=None
+        self.assertEqual(panel.explicit_aliases(row),[])
+        self.assertEqual(panel.explicit_aliases(None),[])
     def test_native_config_schema(self):
         self.assertEqual(config_flow.fields(DEFAULTS)({})["context"],4096)
     def test_conversation_entity(self):

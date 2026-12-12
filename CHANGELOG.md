@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 – registry alias compatibility
+
+- Fix administration panel on real Home Assistant registries containing computed-name alias sentinels; include only explicit non-empty string aliases.
+- Regression test for mixed alias types and missing aliases.
+
 ## 0.1.0 – first installable test version
 
 - Local Ollama semantic routing, separate knowledge model and deterministic reads.

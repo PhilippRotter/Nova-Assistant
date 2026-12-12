@@ -1,6 +1,6 @@
 # Nova Assistant
 
-Local-first semantic voice routing for Home Assistant. **0.1.0 – first installable test version**, for supervised commissioning, not a production certification.
+Local-first semantic voice routing for Home Assistant. **0.1.1 – installable test version**, for supervised commissioning, not a production certification.
 
 Requires Home Assistant Core 2026.8 or newer and a reachable Ollama instance for local classification. Native Assist remains the preferred route for existing device commands. Nova provides explicit, administrator-approved semantic rules and deterministic execution; the model cannot directly execute arbitrary HA services.
 

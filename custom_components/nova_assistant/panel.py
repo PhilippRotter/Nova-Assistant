@@ -17,6 +17,10 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
 
+def explicit_aliases(row):
+    """Registry aliases may include ComputedNameType sentinels, not strings."""
+    return sorted({a for a in (row.aliases or ()) if isinstance(a,str) and a.strip()}) if row else []
+
 def entry_for(hass):
     entries=hass.config_entries.async_entries(DOMAIN)
     return entries[0] if entries else None
@@ -37,7 +41,7 @@ async def ws_get(hass,connection,message):
         if state.domain not in READ_DOMAINS or not connection.user.permissions.check_entity(state.entity_id,"read"):
             continue
         row=registry.async_get(state.entity_id)
-        entities.append({"id":state.entity_id,"label":state.name,"aliases":sorted(a for a in (row.aliases if row else []) if a),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
+        entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
     connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list})
