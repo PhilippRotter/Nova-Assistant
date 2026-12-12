@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.6 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.7 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -21,6 +21,10 @@ Das Repository im Marketplace/HACS als benutzerdefinierte Integration hinzufüge
 - Optionale begrenzte Frigate-Ereignismetadaten; keine Bildanalyse.
 - Mobiler Regel-Editor, Aliase, Import/Export, Simulationen, Modell- und Prompt-Vergleich, lokale Diagnose.
 - Rechteprüfung und einmalige sitzungsgebundene Bestätigung gewöhnlicher semantischer Geräteaktionen.
+
+## Prompt-Profile ohne Neustart
+
+Im Tab **Prompts** können Administratoren fest eingebaute Profile duplizieren, eigene Profile anlegen, als unveränderliche Revision speichern, als JSON exportieren und importieren. Ein Import oder Speichern aktiviert nichts. Die gewünschte gespeicherte Revision ist unmittelbar im Testlabor auswählbar. Nach erfolgreicher Abnahme kann sie separat aktiviert werden; eine frühere Revision oder `legacy` lässt sich jederzeit wieder auswählen. Kein HA-Neustart und keine Änderung des Modells erforderlich. Siehe [Profilverwaltung](docs/PROMPT_PROFILES_DE.md).
 
 ## Testlabor
 

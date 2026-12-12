@@ -17,6 +17,10 @@ def reference(slug, revision):
 def validate_text(text, limit):
     if not isinstance(text,str) or not text.strip() or len(text)>limit or any(ord(c)<32 and c not in "\n\r\t" for c in text):
         raise Invalid("Invalid profile text")
+    try:
+        text.encode("utf-8")
+    except UnicodeError as err:
+        raise Invalid("Invalid profile text") from err
     return text
 
 def validate_library(records):

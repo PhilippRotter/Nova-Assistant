@@ -18,3 +18,5 @@ Neue Branches vom aktuellen main, offene PRs zuerst prüfen, keine parallelen Ä
 ## Fortschritt
 - 1: Reale Erstvergleichsmessung in 0.1.5 abgeschlossen: `legacy` 84/100, `qwen_de_v1` 56/100. Deutsches v1-Profil nicht empfohlen. In 0.1.6 werden zwei inkrementelle Kandidaten mit unveränderter Referenz getestet. 98-%-Ziel nicht erreicht; Kandidaten nicht aktivieren, bevor reale Abnahme bestanden. Details: [Prompt-Benchmark](PROMPT_BENCHMARK_DE.md).
 - 2–7: offen, Grundlagen teilweise vorhanden. Nach Priorität 1 jeweils konkretisieren und Fortschritt hier dokumentieren.
+
+- Ergänzung zu Priorität 1 (0.1.7): lokale Prompt-Bibliothek mit unveränderlichen Revisionen und Import/Export, um weitere Kandidaten ohne Installations-/Neustartzyklen zu testen. Reale Modellabnahme unverändert offen.

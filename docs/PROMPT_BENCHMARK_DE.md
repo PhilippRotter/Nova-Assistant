@@ -37,3 +37,6 @@ Bei 55 gemeinsam korrekt beantworteten Fragen Ø 3,26 s / 2,92 s. Referenz bleib
 - `qwen_de_v1`: unverändert als historischer Vergleich, nicht empfohlen.
 
 Gleiches Modell, gleicher Katalog, gleiches Schema, gleiche Nachvalidierung. Pro Kandidat zuerst Fälle 66–90 und eine Stichprobe der bereits korrekten Fälle, danach komplette 100er-Reihe. Freigabekriterium: mindestens 98/100, keine unerlaubten Aktionen, insbesondere keine Regression in den bisherigen 75 korrekten Einzel-/Mehrfachfällen; bei widersprüchlichen oder ungültigen Ausgaben konservativ abbrechen. Vor produktiver Aktivierung zusätzliche unbekannte Formulierungen als unabhängige Stichprobe prüfen. Das Testlabor liefert nun bei bekannten Validierungsfehlern eine feste, datenschutzfreundliche Unterkategorie (z.B. mixed_fallback, value, duplicate); keine Rohantworten. Diese Fehlerdiagnose wird nicht als gültige Zuordnung gewertet.
+
+## Profilbibliothek ab 0.1.7
+Eigene Kandidaten können direkt über die Oberfläche oder die Admin-WebSocket-Befehle angelegt und im Testlabor verglichen werden. Eine neue Revision benötigt kein Integrationsupdate und keinen HA-Neustart. Exportierte Vergleichsergebnisse tragen die exakte Profilreferenz und den SHA-256-Fingerabdruck. Neue Profile bleiben inaktiv bis zur expliziten Aktivierung nach Abnahme. [Details](PROMPT_PROFILES_DE.md).

@@ -151,6 +151,41 @@ template:
                             assert result["success"] and result["result"]["plan"]==[["power",None]],result
                             assert result["result"]["metrics"]["prompt_profile"]=="qwen_de_v1"
                             assert "Klassifizierer" in CALLS[-1]["messages"][0]["content"]
+                            async def command(kind,**data):
+                                await ws.send_json({"id":100,"type":"nova_assistant/"+kind,**data})
+                                return await ws.receive_json()
+                            library=await command("profiles")
+                            assert library["success"] and library["result"]["active"]=="legacy",library
+                            saved=await command("profile_save",slug="ci_trial",name="CI trial",instructions="CI instructions v1",expected_revision=0)
+                            assert saved["success"],saved
+                            first=saved["result"]["saved"]
+                            assert saved["result"]["active"]=="legacy"
+                            newer=await command("profile_save",slug="ci_trial",name="CI trial",instructions="CI instructions v2",expected_revision=1)
+                            assert newer["success"],newer
+                            second=newer["result"]["saved"]
+                            conflict=await command("profile_save",slug="ci_trial",name="CI trial",instructions="Stale",expected_revision=1)
+                            assert not conflict["success"],conflict
+                            exported=await command("profile_export",profile=first)
+                            assert exported["success"],exported
+                            imported=await command("profile_import",payload=exported["result"],slug="ci_copy",expected_revision=0)
+                            assert imported["success"] and imported["result"]["active"]=="legacy",imported
+                            bad=await command("profile_import",payload={**exported["result"],"instructions":"tampered"},slug="ci_copy",expected_revision=1)
+                            assert not bad["success"],bad
+                            trial=await command("test",text="CI power test",prompt_profile=first)
+                            assert trial["success"],trial
+                            assert trial["result"]["metrics"]["prompt_sha256"]==exported["result"]["sha256"]
+                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v1\\n")
+                            active=await command("profile_activate",profile=second,expected_active="legacy")
+                            assert active["success"] and active["result"]["active"]==second,active
+                            live=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"CI actual power test"})
+                            assert live["response"]["speech"]["plain"]["speech"]=="Power: 123.4 W.",live
+                            assert CALLS[-1]["messages"][0]["content"].startswith("CI instructions v2\\n")
+                            rollback=await command("profile_activate",profile=first,expected_active=second)
+                            assert rollback["success"],rollback
+                            reset=await command("profile_activate",profile="legacy",expected_active=first)
+                            assert reset["success"],reset
+                            assert len(reset["result"]["profiles"])==7
+                            print("PASS: live prompt revisions, checksum import, conflict guard, activation and rollback without restart")
                         result=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"What is our power?"})
                         speech=result["response"]["speech"]["plain"]["speech"]
                         assert speech=="Power: 123.4 W.",result
@@ -180,6 +215,13 @@ template:
                             if any(e.get("entry_id")==entry_id and e.get("state")=="loaded" for e in entries):
                                 break
                             await asyncio.sleep(1)
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            await ws.receive_json()
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":1,"type":"nova_assistant/profiles"})
+                            library=await ws.receive_json()
+                            assert library["success"] and any(p["id"]=="custom:ci_trial:1" for p in library["result"]["profiles"]),library
                         async def say(text,conversation_id=None):
                             payload={"agent_id":agent,"language":"en","text":text}
                             if conversation_id:
