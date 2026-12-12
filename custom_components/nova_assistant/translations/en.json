@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Ollama",
+        "description": "Nova discovers installed models from the selected server.",
+        "data": {
+          "url": "Ollama URL"
+        }
+      },
+      "models": {
+        "title": "Models and safety",
+        "description": "Choose models already installed on Ollama.",
+        "data": {
+          "router_model": "Intent model",
+          "knowledge_model": "Knowledge model",
+          "context": "Context length",
+          "keep_alive": "Keep alive (seconds, -1 unlimited)",
+          "timeout": "Request timeout (seconds)",
+          "max_routes": "Max read routes",
+          "history": "Previous user turns",
+          "allow_knowledge": "Enable general knowledge",
+          "allow_control": "Enable restricted device actions",
+          "exposure": "Exposure policy",
+          "rules": "Approved intent rules",
+          "diagnostic_days": "Diagnostic retention (days, 0 = off)",
+          "diagnostic_text": "Store utterances and replies locally (optional)",
+          "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
+          "allow_routines": "Allow verified scenes/scripts/automations for administrators",
+          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Connection, model or configuration invalid.",
+      "no_models": "No installed models found."
+    },
+    "abort": {
+      "single_instance_allowed": "Nova is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nova Assistant",
+        "data": {
+          "url": "Ollama URL",
+          "router_model": "Intent model",
+          "knowledge_model": "Knowledge model",
+          "context": "Context length",
+          "keep_alive": "Keep alive (seconds, -1 unlimited)",
+          "timeout": "Request timeout (seconds)",
+          "max_routes": "Max read routes",
+          "history": "Previous user turns",
+          "allow_knowledge": "Enable general knowledge",
+          "allow_control": "Enable restricted device actions",
+          "exposure": "Exposure policy",
+          "rules": "Approved intent rules",
+          "diagnostic_days": "Diagnostic retention (days, 0 = off)",
+          "diagnostic_text": "Store utterances and replies locally (optional)",
+          "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
+          "allow_routines": "Allow verified scenes/scripts/automations for administrators",
+          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Invalid configuration or model unavailable."
+    }
+  }
+}

@@ -1,0 +1,298 @@
+"""Pure, independently testable routing and configuration policy.
+
+Model output is untrusted. No arbitrary service, template or entity ID may
+come from a model response. Rules are authored by an administrator.
+"""
+from dataclasses import dataclass
+import json
+import math
+import re
+from urllib.parse import urlsplit
+
+MAX_RULES = 60
+MAX_SOURCES = 5
+READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
+OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
+CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
+CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script","automation"}}
+ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
+
+class Invalid(ValueError):
+    """Invalid configuration or untrusted output."""
+
+@dataclass(frozen=True)
+class Rule:
+    id: str
+    label: str
+    aliases: tuple[str, ...]
+    operation: str
+    entities: tuple[str, ...]
+    unit: str = ""
+    factor: float = 1.0
+    decimals: int = 1
+    attribute: str = ""
+    period: str = "tomorrow"
+    enabled: bool = True
+    commands: tuple[str, ...] = ()
+    users: tuple[str, ...] = ()
+    max_age: int = 0
+    verify_states: tuple[str,...] = ()
+    camera_name: str = ""
+    event_label: str = ""
+    response_template: str = ""
+
+def finite(value):
+    if isinstance(value, bool):
+        raise Invalid("Boolean is not a number")
+    try:
+        n = float(value)
+    except (ValueError, TypeError, OverflowError) as err:
+        raise Invalid("Invalid number") from err
+    if not math.isfinite(n):
+        raise Invalid("Non-finite number")
+    return n
+
+def validate_url(value):
+    if not isinstance(value, str) or len(value) > 400:
+        raise Invalid("Invalid Ollama URL")
+    url = urlsplit(value)
+    if url.scheme not in {"http", "https"} or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise Invalid("Use HTTP(S) URL without credentials or query")
+    return value.rstrip("/")
+
+def bounded_text(value, limit, required=False):
+    if not isinstance(value, str) or len(value) > limit or (required and not value.strip()):
+        raise Invalid("Invalid text")
+    return value.strip()
+
+def parse_rules(raw):
+    if not isinstance(raw, list) or len(raw) > MAX_RULES:
+        raise Invalid("Rules must be a list of at most 60 entries")
+    output, ids = [], set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise Invalid("Rule must be an object")
+        rid = item.get("id")
+        if not isinstance(rid, str) or not ID_RE.fullmatch(rid) or rid in ids or rid in {"unknown", "knowledge"}:
+            raise Invalid("Invalid or duplicate rule ID")
+        ids.add(rid)
+        label = bounded_text(item.get("label"), 100, True)
+        aliases = item.get("aliases", [])
+        if not isinstance(aliases, list) or len(aliases) > 12:
+            raise Invalid("Invalid aliases")
+        aliases = tuple(bounded_text(a, 100, True) for a in aliases)
+        op = item.get("operation", "read")
+        if not isinstance(op, str) or op not in OPS:
+            raise Invalid("Unknown operation")
+        entities = item.get("entities")
+        if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
+            raise Invalid("Choose one to five entities")
+        if any(not isinstance(e, str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in READ_DOMAINS for e in entities):
+            raise Invalid("Unsupported entity")
+        if len(set(entities)) != len(entities):
+            raise Invalid("Duplicate sources")
+        domain = entities[0].split(".")[0]
+        if op not in {"sum", "balance", "routine"} and len(entities) != 1:
+            raise Invalid("Operation requires one entity")
+        if op in {"sum", "balance"} and (len(entities) < 2 or any(not e.startswith("sensor.") for e in entities)):
+            raise Invalid("Calculation requires sensors")
+        if op == "balance" and len(entities) != 3:
+            raise Invalid("Balance requires import, production, export")
+        if op in CONTROL_OPS and domain not in CONTROL_DOMAINS[op]:
+            raise Invalid("Operation not allowed for domain")
+        if op in {"forecast", "list", "events", "frigate_events"} and domain != {"forecast":"weather", "list":"todo", "events":"calendar", "frigate_events":"camera"}[op]:
+            raise Invalid("Wrong read service domain")
+        unit = bounded_text(item.get("unit", ""), 40)
+        factor = finite(item.get("factor", 1))
+        if abs(factor) > 10000:
+            raise Invalid("Factor out of range")
+        decimals = item.get("decimals", 1)
+        if type(decimals) is not int or not 0 <= decimals <= 4:
+            raise Invalid("Decimals must be 0–4")
+        attribute = bounded_text(item.get("attribute", ""), 50)
+        # Only selected non-sensitive state attributes; never access camera streams, tokens or URLs.
+        if attribute not in {"", "temperature", "current_temperature", "brightness", "volume_level", "humidity", "battery_level", "hvac_action", "event_type"}:
+            raise Invalid("Unsupported attribute")
+        period = item.get("period", "last24h" if op=="frigate_events" else "next24h" if op=="events" else "tomorrow")
+        allowed_periods={"today","tomorrow","next24h","next7d"} if op=="events" else {"today","yesterday","last24h"} if op=="frigate_events" else {"today","tomorrow"}
+        if period not in allowed_periods:
+            raise Invalid("Invalid period")
+        enabled = item.get("enabled", True)
+        if type(enabled) is not bool:
+            raise Invalid("Invalid enabled flag")
+        commands = item.get("commands", [])
+        if not isinstance(commands, list) or len(commands) > 20:
+            raise Invalid("Invalid command phrases")
+        commands = tuple(bounded_text(c, 160, True) for c in commands)
+        if op in CONTROL_OPS and not commands:
+            raise Invalid("Write rules require explicit command phrases")
+        users = item.get("users", [])
+        if not isinstance(users,list) or len(users)>50:
+            raise Invalid("Invalid user allowlist")
+        users = tuple(bounded_text(u,100,True) for u in users)
+        max_age = item.get("max_age",0)
+        if type(max_age) is not int or not 0<=max_age<=604800:
+            raise Invalid("Invalid maximum state age")
+        if op == "dim_relative" and not 1<=abs(factor)<=25:
+            raise Invalid("Relative dimming step must be 1–25 percentage points")
+        if op == "timer_start" and factor not in {1,60,3600}:
+            raise Invalid("Timer factor must convert seconds, minutes or hours")
+        verify_states=item.get("verify_states",[])
+        if not isinstance(verify_states,list) or len(verify_states)>4:
+            raise Invalid("Invalid verification states")
+        verify_states=tuple(bounded_text(v,80,True) for v in verify_states)
+        if op=="routine":
+            if len(entities)<2 or len(verify_states)!=len(entities)-1 or any(e.split(".")[0] not in {"sensor","binary_sensor","light","climate","media_player","timer"} for e in entities[1:]) or any(v in {"unknown","unavailable"} for v in verify_states):
+                raise Invalid("Routine requires explicitly defined readable verification targets and valid expected states")
+        camera=bounded_text(item.get("camera_name",""),80)
+        event_label=bounded_text(item.get("event_label",""),40)
+        if op=="frigate_events":
+            if not re.fullmatch(r"[a-zA-Z0-9_-]+",camera) or camera.lower()=="all" or (event_label and (event_label.lower()=="all" or not re.fullmatch(r"[a-zA-Z0-9_-]+",event_label))):
+                raise Invalid("Choose one explicit Frigate camera and optional object label")
+        response_template=bounded_text(item.get("response_template",""),500)
+        if response_template:
+            if op not in {"read","sum","balance"} or any(ch in re.sub(r"\{(?:label|value|unit|timestamp)\}","",response_template) for ch in "{}"):
+                raise Invalid("Only fixed placeholders {label}, {value}, {unit}, {timestamp} are allowed for read templates")
+            if "{value}" not in response_template:
+                raise Invalid("Read template must include the measured value")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template))
+    return output
+
+def schema(ids, limit):
+    return {"type":"object","properties":{"routes":{"type":"array","minItems":1,"maxItems":limit,"items":{"type":"object","properties":{"id":{"type":"string","enum":[*ids,"unknown","knowledge"]},"value":{"type":["number","string","null"]}},"required":["id","value"],"additionalProperties":False}}},"required":["routes"],"additionalProperties":False}
+
+def parse_plan(raw, rules, limit=3):
+    if not isinstance(raw, str) or len(raw) > 4096:
+        raise Invalid("Invalid model response")
+    try:
+        obj = json.loads(raw, parse_constant=lambda _: (_ for _ in ()).throw(Invalid("Non-finite JSON")))
+    except (ValueError, TypeError) as err:
+        raise Invalid("Invalid JSON") from err
+    if not isinstance(obj, dict) or set(obj) != {"routes"}:
+        raise Invalid("Unexpected model output")
+    routes = obj["routes"]
+    if not isinstance(routes, list) or not 1 <= len(routes) <= limit:
+        raise Invalid("Invalid route count")
+    result, seen = [], set()
+    for item in routes:
+        if not isinstance(item,dict) or set(item) != {"id","value"}:
+            raise Invalid("Unexpected route fields")
+        rid, value = item["id"], item["value"]
+        if not isinstance(rid,str) or rid in seen:
+            raise Invalid("Duplicate or invalid route")
+        seen.add(rid)
+        if rid in {"unknown","knowledge"}:
+            if len(routes) != 1 or value is not None:
+                raise Invalid("Fallback must stand alone")
+        elif rid not in rules:
+            raise Invalid("Unknown route")
+        else:
+            op = rules[rid].operation
+            if op in {"brightness","volume","temperature","timer_start"}:
+                if type(value) not in {int,float}:
+                    raise Invalid("Numeric value required")
+                value = finite(value)
+                lo, hi = {"brightness":(1,100),"volume":(0,100),"temperature":(10,30),"timer_start":(1,86400/rules[rid].factor)}[op]
+                if not lo <= value <= hi:
+                    raise Invalid("Value outside permitted bounds")
+            elif op == "todo_add":
+                value = bounded_text(value,160,True)
+                if any(ord(c)<32 for c in value):
+                    raise Invalid("Control characters in item")
+            elif value is not None:
+                raise Invalid("Unexpected value")
+        result.append((rid,value))
+    return result
+
+def calculate(rule, values):
+    if any(v is None or v in ("unknown","unavailable","") for v in values):
+        raise Invalid("Unavailable data")
+    if rule.operation in {"sum","balance"}:
+        numbers = [finite(v) for v in values]
+        v = sum(numbers) if rule.operation == "sum" else numbers[0]+numbers[1]-numbers[2]
+        if rule.operation == "balance" and v < 0:
+            raise Invalid("Inconsistent power balance")
+    else:
+        v = values[0]
+    try:
+        number = finite(v)
+    except Invalid:
+        if rule.operation != "read" or rule.factor != 1 or str(v).strip().lower() in {"nan","inf","-inf","+inf","infinity","-infinity","+infinity"}:
+            raise
+        return str(v)[:160]
+    n = finite(number * rule.factor)
+    return f"{n:.{rule.decimals}f}"
+
+def explicit_control(text):
+    """Conservative guard, not a proof of semantic correctness."""
+    t = text.casefold().strip()
+    if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
+        return False
+    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
+
+def command_matches(text, rule, value):
+    """Match an explicitly approved whole command, with one optional numeric slot.
+
+    This is a second, deterministic gate on all writes, independent of the model.
+    Use {value} for the numeric parameter (one occurrence).
+    """
+    if not explicit_control(text):
+        return False
+    normal = lambda s: " ".join(s.casefold().strip().rstrip(".!").split())
+    utterance = normal(text)
+    for command in rule.commands:
+        pattern = normal(command)
+        if "{value}" in pattern:
+            if pattern.count("{value}") != 1 or value is None:
+                continue
+            regex = re.escape(pattern).replace(re.escape("{value}"), r"([0-9]{1,3}(?:[.,][0-9]{1,2})?)")
+            match = re.fullmatch(regex,utterance)
+            if match and finite(match.group(1).replace(",",".")) == value:
+                return True
+        elif "{text}" in pattern:
+            if pattern.count("{text}") != 1 or not isinstance(value,str):
+                continue
+            regex = re.escape(pattern).replace(re.escape("{text}"), r"(.{1,160})")
+            match = re.fullmatch(regex,utterance)
+            if match and normal(match.group(1)) == normal(value):
+                return True
+        elif value is None and utterance == pattern:
+            return True
+    return False
+
+def approved_clauses(text,plan,rules):
+    """Prevalidate every write against an exact, ordered administrator phrase.
+
+    Multiple writes must be separated by a clear conjunction. No implicit
+    rollback: the caller stops after the first failed/unverified action.
+    """
+    if len(plan)==1:
+        clauses=[text]
+    else:
+        clauses=re.split(r"\s+(?:und dann|and then|anschließend|danach|dann|then|und|and)\s+|\s*;\s*",text,flags=re.IGNORECASE)
+    if len(clauses)!=len(plan):
+        raise Invalid("Every action needs a distinct clause")
+    for c,(rid,value) in zip(clauses,plan):
+        rule=rules[rid]
+        if rule.operation in CONTROL_OPS:
+            matches=[r.id for r in rules.values() if r.operation in CONTROL_OPS and command_matches(c,r,value)]
+            if matches!=[rid]:
+                raise Invalid("Every action needs an unambiguous approved command")
+        elif explicit_control(c):
+            raise Invalid("Read clause appears to request an action")
+    return clauses
+
+CONFIRMABLE_OPS={"on","off","brightness","dim_relative","volume","temperature","media_play","media_pause"}
+
+def confirmation_answer(text):
+    normalized=" ".join(text.casefold().strip().rstrip(".!?").split())
+    if normalized in {"ja","yes","ja bitte","yes please","bestätigen","confirm"}:
+        return True
+    if normalized in {"nein","no","abbrechen","cancel","nein danke","no thanks"}:
+        return False
+    return None
+
+def knowledge_safe(text):
+    # A conservative extra guard against treating clearly household/live requests as general knowledge.
+    return not re.search(r"\b(unser(?:e|en|em|er|es)?|mein(?:e|en|em|er|es)?|bei uns|our|my|at home|gerade|aktuell|momentan|heute|morgen|yesterday|tomorrow|today|currently|right now)\b",text.casefold())

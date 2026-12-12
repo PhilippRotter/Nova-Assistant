@@ -1,0 +1,174 @@
+"""Trusted HA execution. The caller must pass validated Rule objects."""
+import asyncio
+from homeassistant.auth.permissions.const import POLICY_READ, POLICY_CONTROL
+from homeassistant.helpers import entity_registry as er
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+from homeassistant.util import dt as dt_util
+from datetime import timedelta
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
+from .frigate import query_events
+
+def msg(language,de,en):
+    return de if language.startswith("de") else en
+
+async def allowed(hass, context, rule, options):
+    # Fail closed for callers without an authenticated HA user.
+    if not context or not context.user_id:
+        return False
+    user = await hass.auth.async_get_user(context.user_id)
+    if not user or not user.is_active or (rule.users and user.id not in rule.users):
+        return False
+    if rule.operation=="routine" and (not user.is_admin or not options["allow_routines"]):
+        return False
+    if rule.operation=="frigate_events" and (not options["frigate_url"] or (not user.is_admin and not rule.users)):
+        return False
+    for index,entity in enumerate(rule.entities):
+        if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
+            return False
+        if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
+            return False
+    return True
+
+async def eligible(hass, context, rules, options):
+    return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
+
+async def execute(hass, context, rule, value, options, text, language, *, confirmed=False):
+    if not await allowed(hass,context,rule,options):
+        raise Invalid("Permission denied")
+    op = rule.operation
+    eid = rule.entities[0]
+    states = [hass.states.get(e) for e in rule.entities]
+    if any(s is None or s.state=="unavailable" or (s.state=="unknown" and not (op=="routine" and i==0 and eid.startswith("scene."))) for i,s in enumerate(states)):
+        raise Invalid("Unavailable entity")
+    if rule.max_age and any((dt_util.utcnow()-s.last_updated).total_seconds()>rule.max_age for s in states):
+        raise Invalid("State is too old")
+    if op in CONTROL_OPS:
+        if not options["allow_control"] or not (command_matches(text,rule,value) or (confirmed and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS)):
+            raise Invalid("Action not explicitly allowed")
+        domain = eid.split(".")[0]
+        data = {"entity_id":eid}
+        if op=="routine":
+            expected=dict(zip(rule.entities[1:],rule.verify_states))
+            def matches():
+                return all((s:=hass.states.get(e)) is not None and s.state==v for e,v in expected.items())
+            if matches():
+                return rule.label+": "+msg(language,"Zielzustand bereits vorhanden; Routine nicht erneut ausgeführt.","Target state already present; routine not repeated.")
+            service="trigger" if domain=="automation" else "turn_on"
+            if domain=="automation":
+                data["skip_condition"]=False
+            await hass.services.async_call(domain,service,data,blocking=True,context=context)
+            for _ in range(25):
+                if matches():
+                    return rule.label+": "+msg(language,"Konfigurierter Zielzustand bestätigt.","Configured target state verified.")
+                await asyncio.sleep(.2)
+            return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
+        if op in {"on","off"}:
+            service = "turn_"+op
+            verify = lambda s: s.state == op
+        elif op == "brightness":
+            service="turn_on"
+            data["brightness_pct"]=value
+            verify=lambda s: s.state=="on" and abs((s.attributes.get("brightness") or 0)*100/255-value)<=2
+        elif op == "dim_relative":
+            brightness=states[0].attributes.get("brightness")
+            if states[0].state!="on" or not isinstance(brightness,(int,float)):
+                raise Invalid("Current brightness unavailable")
+            target=max(1,min(100,brightness*100/255+rule.factor))
+            service="turn_on"
+            data["brightness_pct"]=round(target)
+            verify=lambda s: s.state=="on" and abs((s.attributes.get("brightness") or 0)*100/255-target)<=2
+        elif op == "media_play":
+            service="media_play"
+            verify=lambda s: s.state=="playing"
+        elif op == "media_pause":
+            service="media_pause"
+            verify=lambda s: s.state=="paused"
+        elif op == "timer_start":
+            seconds=int(value*rule.factor)
+            if not 1<=seconds<=86400:
+                raise Invalid("Duration outside limits")
+            service="start"
+            data["duration"]=str(timedelta(seconds=seconds))
+            verify=lambda s: s.state=="active" and s.attributes.get("duration")==data["duration"]
+        elif op == "timer_cancel":
+            service="cancel"
+            verify=lambda s: s.state=="idle"
+        elif op == "todo_add":
+            async def count_item():
+                result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+                items=(result or {}).get(eid,{}).get("items",[])
+                return sum(str(i.get("summary","")).casefold()==value.casefold() for i in items)
+            before=await count_item()
+            await hass.services.async_call("todo","add_item",{"entity_id":eid,"item":value},blocking=True,context=context)
+            if await count_item()>before:
+                return rule.label+": "+msg(language,"Eintrag bestätigt.","Item verified.")
+            return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
+        elif op == "volume":
+            service="volume_set"
+            data["volume_level"]=value/100
+            verify=lambda s: abs(s.attributes.get("volume_level",-2)-value/100)<=0.02
+        elif op == "temperature":
+            state=states[0]
+            if not state.attributes.get("min_temp",10)<=value<=state.attributes.get("max_temp",30):
+                raise Invalid("Outside thermostat limits")
+            service="set_temperature"
+            data["temperature"]=value
+            verify=lambda s: abs(s.attributes.get("temperature",-100)-value)<=0.2
+        await hass.services.async_call(domain,service,data,blocking=True,context=context)
+        for _ in range(10):
+            s=hass.states.get(eid)
+            if s and verify(s):
+                return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified.")
+            await asyncio.sleep(.2)
+        return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
+    if op == "forecast":
+        result=await hass.services.async_call("weather","get_forecasts",{"entity_id":eid,"type":"daily"},blocking=True,return_response=True,context=context)
+        day=dt_util.now().date()+timedelta(days=rule.period=="tomorrow")
+        for f in (result or {}).get(eid,{}).get("forecast",[]):
+            dt=dt_util.parse_datetime(f.get("datetime",""))
+            if dt and dt_util.as_local(dt).date()==day:
+                conditions={"snowy-rainy":"Schneeregen","snowy":"Schnee","rainy":"Regen","cloudy":"bewölkt","sunny":"sonnig","fog":"Nebel","partlycloudy":"teilweise bewölkt"}
+                condition=f.get("condition","unknown")
+                if language.startswith("de"):
+                    condition=conditions.get(condition,condition)
+                unit=states[0].attributes.get("temperature_unit","")
+                return f"{rule.label}: {condition}, {f.get('templow','–')} bis {f.get('temperature','–')} {unit}." if language.startswith("de") else f"{rule.label}: {condition}, {f.get('templow','–')} to {f.get('temperature','–')} {unit}."
+        raise Invalid("No forecast for requested day")
+    if op == "list":
+        result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+        items=(result or {}).get(eid,{}).get("items",[])
+        return rule.label+": "+(", ".join(str(i.get("summary",""))[:100] for i in items[:10]) or msg(language,"Keine offenen Einträge.","No open items."))
+    if op == "frigate_events":
+        return await query_events(hass,rule,options,language)
+    if op == "events":
+        start=dt_util.now()
+        if rule.period in {"today","tomorrow"}:
+            start=start.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=rule.period=="tomorrow")
+        end=start+timedelta(days=7 if rule.period=="next7d" else 1)
+        result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()},blocking=True,return_response=True,context=context)
+        items=(result or {}).get(eid,{}).get("events",[])
+        return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
+    values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]
+    units=[s.attributes.get("unit_of_measurement","") for s in states]
+    if op in {"sum","balance"} and (not units[0] or len(set(units))!=1):
+        raise Invalid("Source units differ")
+    if op=="balance" and units[0] not in {"W","kW"}:
+        raise Invalid("Power units required")
+    result=calculate(rule,values)
+    if language.startswith("de"):
+        try:
+            float(result)
+            result=result.replace(".",",")
+        except ValueError:
+            pass
+    unit=rule.unit or (units[0] if not rule.attribute else "")
+    stamp=dt_util.as_local(states[0].last_updated).strftime("%d.%m. %H:%M")
+    suffix=("; "+msg(language,"HA-Stand","HA updated")+" "+stamp) if states[0].attributes.get("device_class")=="battery" else ""
+    if rule.response_template:
+        import re
+        values={"label":rule.label,"value":result,"unit":unit,"timestamp":stamp}
+        response=re.sub(r"\{(label|value|unit|timestamp)\}",lambda match:values[match.group(1)],rule.response_template)
+        if suffix and "{timestamp}" not in rule.response_template:
+            response+=suffix
+        return response
+    return f"{rule.label}: {result} {unit}{suffix}.".replace(" .",".")

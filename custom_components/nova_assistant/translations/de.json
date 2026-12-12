@@ -1,0 +1,73 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ollama verbinden",
+        "description": "Nova liest die installierten Modelle vom gewählten Server aus.",
+        "data": {
+          "url": "Ollama-URL"
+        }
+      },
+      "models": {
+        "title": "Modelle und Sicherheit",
+        "description": "Wähle die auf Ollama installierten Modelle.",
+        "data": {
+          "router_model": "Intent-Modell",
+          "knowledge_model": "Wissensmodell",
+          "context": "Kontextlänge",
+          "keep_alive": "Aktiv halten (Sekunden, -1 unbegrenzt)",
+          "timeout": "Zeitlimit (Sekunden)",
+          "max_routes": "Maximale Lese-Intents",
+          "history": "Vorherige Nutzeranfragen",
+          "allow_knowledge": "Allgemeines Wissen aktivieren",
+          "allow_control": "Eingeschränkte Geräteaktionen aktivieren",
+          "exposure": "Freigabemodus",
+          "rules": "Freigegebene Intent-Regeln",
+          "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
+          "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
+          "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
+          "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
+          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung, Modell oder Konfiguration ungültig.",
+      "no_models": "Keine installierten Modelle gefunden."
+    },
+    "abort": {
+      "single_instance_allowed": "Nova ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nova Assistant",
+        "data": {
+          "url": "Ollama-URL",
+          "router_model": "Intent-Modell",
+          "knowledge_model": "Wissensmodell",
+          "context": "Kontextlänge",
+          "keep_alive": "Aktiv halten (Sekunden, -1 unbegrenzt)",
+          "timeout": "Zeitlimit (Sekunden)",
+          "max_routes": "Maximale Lese-Intents",
+          "history": "Vorherige Nutzeranfragen",
+          "allow_knowledge": "Allgemeines Wissen aktivieren",
+          "allow_control": "Eingeschränkte Geräteaktionen aktivieren",
+          "exposure": "Freigabemodus",
+          "rules": "Freigegebene Intent-Regeln",
+          "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
+          "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
+          "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
+          "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
+          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Konfiguration ungültig oder Modell nicht erreichbar."
+    }
+  }
+}
