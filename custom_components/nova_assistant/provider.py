@@ -3,7 +3,7 @@ import asyncio
 from collections import deque
 import time
 from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan
-from .routing_prompt import build_prompt
+from .prompt_profiles import resolve
 
 class Ollama:
     def __init__(self, session, options):
@@ -64,7 +64,8 @@ class Ollama:
                 self.last_metrics={"source":"exact_read"}
                 return direct
         profile=self.options.get("router_prompt","legacy")
-        prompt=build_prompt(rules,profile)
+        prompt,revision_hash=resolve(self.options.get("prompt_profiles",[]),profile,rules)
+        self.last_metrics["prompt_sha256"]=revision_hash
         self.last_metrics["prompt_profile"]=profile
         self.last_metrics["prompt_chars"]=len(prompt)
         if len(prompt)+len(text)+sum(len(m["content"]) for m in history)>self.options["context"]*3:
