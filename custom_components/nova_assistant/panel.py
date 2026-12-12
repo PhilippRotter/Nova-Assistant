@@ -3,7 +3,7 @@ from pathlib import Path
 import voluptuous as vol
 from homeassistant.components import websocket_api, panel_custom
 from homeassistant.components.http import StaticPathConfig
-from homeassistant.helpers.exposure import async_should_expose
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.helpers import entity_registry as er
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS

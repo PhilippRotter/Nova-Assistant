@@ -12,7 +12,9 @@
     "conversation",
     "http",
     "frontend",
-    "websocket_api"
+    "websocket_api",
+    "panel_custom",
+    "homeassistant"
   ],
   "iot_class": "local_polling",
   "integration_type": "service",

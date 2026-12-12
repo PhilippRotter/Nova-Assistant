@@ -2,7 +2,7 @@
 import asyncio
 from homeassistant.auth.permissions.const import POLICY_READ, POLICY_CONTROL
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.exposure import async_should_expose
+from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, Invalid, calculate, explicit_control

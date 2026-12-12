@@ -167,7 +167,7 @@ def calculate(rule, values):
     try:
         number = finite(v)
     except Invalid:
-        if rule.operation != "read" or rule.factor != 1:
+        if rule.operation != "read" or rule.factor != 1 or str(v).strip().lower() in {"nan","inf","-inf","+inf","infinity","-infinity","+infinity"}:
             raise
         return str(v)[:160]
     n = finite(number * rule.factor)
