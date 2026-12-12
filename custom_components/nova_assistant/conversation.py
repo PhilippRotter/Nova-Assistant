@@ -7,6 +7,7 @@ from homeassistant.components.conversation.chat_log import AssistantContent
 from .const import DEFAULTS
 from .core import CONTROL_OPS, Invalid, parse_rules, approved_clauses
 from .executor import eligible, execute, msg
+from .knowledge import answer_knowledge
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -38,7 +39,7 @@ class NovaConversation(ConversationEntity):
                 history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-self.options["history"]:]
             plan=await self.provider.classify(user_input.text,rules,history)
             if plan[0][0]=="knowledge" and self.options["allow_knowledge"]:
-                answer=await self.provider.knowledge(user_input.text,language)
+                answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
             elif plan[0][0] not in {"unknown","knowledge"}:
                 writing=any(rules[rid].operation in CONTROL_OPS for rid,_ in plan)
                 clauses=approved_clauses(user_input.text,plan,rules) if writing else [user_input.text]*len(plan)
@@ -65,6 +66,6 @@ class NovaConversation(ConversationEntity):
             # Do not log utterances, prompts, addresses or returned data.
             _LOGGER.warning("Nova request failed: %s",type(err).__name__)
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
-        self.provider.record(time.monotonic()-start,[rid for rid,_ in plan],success)
+        self.provider.record(time.monotonic()-start,[rid for rid,_ in plan],success,user_input.text,answer)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)

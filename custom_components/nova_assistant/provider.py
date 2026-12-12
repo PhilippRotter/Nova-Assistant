@@ -11,9 +11,13 @@ class Ollama:
         self.options = options
         self.url = validate_url(options["url"])
         self.stats = deque(maxlen=200)
+        self.diagnostics = None
 
-    def record(self,seconds,routes,success):
-        self.stats.append({"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":success})
+    def record(self,seconds,routes,success,utterance="",reply=""):
+        if self.diagnostics is not None:
+            self.diagnostics.record(seconds,routes,success,utterance,reply)
+        else:
+            self.stats.append({"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":success})
 
     async def models(self):
         async with asyncio.timeout(10):

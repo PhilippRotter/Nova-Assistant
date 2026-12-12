@@ -13,5 +13,8 @@ DEFAULTS = {
     "allow_control": False,
     "exposure": "assist",
     "rules": [],
+    "diagnostic_days": 7,
+    "diagnostic_text": False,
+    "knowledge_agent": "",
 }
 PLATFORMS = ["conversation"]

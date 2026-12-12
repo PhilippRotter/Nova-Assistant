@@ -22,7 +22,10 @@
           "allow_knowledge": "Allgemeines Wissen aktivieren",
           "allow_control": "Eingeschränkte Geräteaktionen aktivieren",
           "exposure": "Freigabemodus",
-          "rules": "Freigegebene Intent-Regeln"
+          "rules": "Freigegebene Intent-Regeln",
+          "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
+          "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
+          "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)"
         }
       }
     },
@@ -50,7 +53,10 @@
           "allow_knowledge": "Allgemeines Wissen aktivieren",
           "allow_control": "Eingeschränkte Geräteaktionen aktivieren",
           "exposure": "Freigabemodus",
-          "rules": "Freigegebene Intent-Regeln"
+          "rules": "Freigegebene Intent-Regeln",
+          "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
+          "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
+          "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)"
         }
       }
     },

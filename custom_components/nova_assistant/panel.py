@@ -15,6 +15,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
     websocket_api.async_register_command(hass,ws_models)
+    websocket_api.async_register_command(hass,ws_clear_diagnostics)
 
 def entry_for(hass):
     entries=hass.config_entries.async_entries(DOMAIN)
@@ -37,7 +38,7 @@ async def ws_get(hass,connection,message):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":sorted(a for a in (row.aliases if row else []) if a),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
-    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"stats":list(entry.runtime_data.stats) if getattr(entry,"runtime_data",None) else []})
+    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list})
 @websocket_api.async_response
@@ -109,3 +110,16 @@ async def ws_models(hass,connection,message):
         connection.send_result(message["id"],{"models":models})
     except Exception:
         connection.send_error(message["id"],"models_unavailable","Model discovery failed")
+
+@websocket_api.websocket_command({"type":"nova_assistant/clear_diagnostics"})
+@websocket_api.async_response
+async def ws_clear_diagnostics(hass,connection,message):
+    if not connection.user.is_admin:
+        connection.send_error(message["id"],"unauthorized","Admin required")
+        return
+    entry=entry_for(hass)
+    if not entry or not getattr(entry,"runtime_data",None):
+        connection.send_error(message["id"],"not_loaded","Configure integration first")
+        return
+    await entry.runtime_data.diagnostics.clear()
+    connection.send_result(message["id"],{})

@@ -104,7 +104,20 @@ async def main():
                         assert "123.4" not in json.dumps(CALLS[-1]),"Live sensor value reached classifier"
                         invalid=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"bad response"})
                         assert "123.4" not in json.dumps(invalid),invalid
-                        print("PASS: real HA config flow, entity, admin websocket, reload, simulated Ollama classification and deterministic speech")
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            await ws.receive_json()
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":4,"type":"nova_assistant/get"})
+                            result=await ws.receive_json()
+                            rows=result["result"]["stats"]
+                            assert len(rows)>=2 and rows[-2]["success"] and not rows[-1]["success"],result
+                            assert all("utterance" not in r and "reply" not in r for r in rows),result
+                            await ws.send_json({"id":5,"type":"nova_assistant/clear_diagnostics"})
+                            assert (await ws.receive_json())["success"]
+                            await ws.send_json({"id":6,"type":"nova_assistant/get"})
+                            assert (await ws.receive_json())["result"]["stats"]==[]
+                        print("PASS: real HA config flow, entity, admin websocket, reload, simulated Ollama classification, deterministic speech and private diagnostics")
                 except Exception:
                     stream.flush()
                     print(log.read_text(errors="replace")[-20000:],file=sys.stderr)

@@ -23,6 +23,9 @@ def fields(o, include_rules=False, models=None):
         vol.Required("allow_knowledge",default=o["allow_knowledge"]):bool,
         vol.Required("allow_control",default=o["allow_control"]):bool,
         vol.Required("exposure",default=o["exposure"]):vol.In(["assist","nova"]),
+        vol.Optional("diagnostic_days",default=o["diagnostic_days"]):vol.All(int,vol.Range(min=0,max=30)),
+        vol.Optional("diagnostic_text",default=o["diagnostic_text"]):bool,
+        vol.Optional("knowledge_agent",default=o["knowledge_agent"]):str,
     }
     if include_rules:
         schema[vol.Required("rules",default=o["rules"])]=selector.ObjectSelector()
@@ -30,10 +33,13 @@ def fields(o, include_rules=False, models=None):
 
 async def validate(hass,options):
     validate_url(options["url"])
+    if options["knowledge_agent"]:
+        from .knowledge import trusted_agent
+        trusted_agent(hass,options["knowledge_agent"])
     parse_rules(options.get("rules",[]))
     provider=Ollama(async_get_clientsession(hass),options)
     models=await provider.models()
-    if options["router_model"] not in models or (options["allow_knowledge"] and options["knowledge_model"] not in models):
+    if options["router_model"] not in models or (options["allow_knowledge"] and not options["knowledge_agent"] and options["knowledge_model"] not in models):
         raise ValueError("Selected model is not installed")
 
 class ConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):

@@ -22,7 +22,10 @@
           "allow_knowledge": "Enable general knowledge",
           "allow_control": "Enable restricted device actions",
           "exposure": "Exposure policy",
-          "rules": "Approved intent rules"
+          "rules": "Approved intent rules",
+          "diagnostic_days": "Diagnostic retention (days, 0 = off)",
+          "diagnostic_text": "Store utterances and replies locally (optional)",
+          "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)"
         }
       }
     },
@@ -50,7 +53,10 @@
           "allow_knowledge": "Enable general knowledge",
           "allow_control": "Enable restricted device actions",
           "exposure": "Exposure policy",
-          "rules": "Approved intent rules"
+          "rules": "Approved intent rules",
+          "diagnostic_days": "Diagnostic retention (days, 0 = off)",
+          "diagnostic_text": "Store utterances and replies locally (optional)",
+          "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)"
         }
       }
     },

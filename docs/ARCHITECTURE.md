@@ -21,3 +21,7 @@ Pure unit tests and syntax checks are not equivalent to a Home Assistant load te
 - Frigate-specific event queries and local image analysis, calendar date selection.
 - Persistent redacted statistics, retention settings and migration tests. Session statistics, versioned rule import/export and comparative benchmark scoring/export exist. Benchmark scores exact ordered intent IDs only, not action correctness or physical verification.
 - HA integration/runtime tests and marketplace smoke test.
+
+## Optional knowledge agent and diagnostic retention
+
+Knowledge may optionally use a separate HA conversation entity that advertises no control capability, only for the knowledge classification; unknown or failed house queries never fall through. Selecting a trusted knowledge agent is an explicit opt-in and may send the user's question to its provider. Administrators must verify that the agent really has no tool access. Diagnostic records are stored in HA's private storage for a configurable 0–30 days (default 7, maximum 500 records). Optional conversation text is off by default; disabling it removes stored text on reload. Shareable HA diagnostics contains aggregate statistics only. Admin panel can clear retained diagnostics.
