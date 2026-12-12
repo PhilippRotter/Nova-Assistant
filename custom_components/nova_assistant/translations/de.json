@@ -26,8 +26,9 @@
           "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
           "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
           "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
-          "allow_routines": "Geprüfte Szenen/Skripte für Administratoren erlauben",
-          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)"
+          "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
+          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben"
         }
       }
     },
@@ -59,8 +60,9 @@
           "diagnostic_days": "Diagnose-Aufbewahrung (Tage, 0 = aus)",
           "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
           "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
-          "allow_routines": "Geprüfte Szenen/Skripte für Administratoren erlauben",
-          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)"
+          "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
+          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben"
         }
       }
     },

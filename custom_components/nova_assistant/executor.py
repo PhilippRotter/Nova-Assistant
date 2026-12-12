@@ -5,7 +5,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.util import dt as dt_util
 from datetime import timedelta
-from .core import CONTROL_OPS, Invalid, calculate, command_matches
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 
 def msg(language,de,en):
@@ -32,7 +32,7 @@ async def allowed(hass, context, rule, options):
 async def eligible(hass, context, rules, options):
     return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
 
-async def execute(hass, context, rule, value, options, text, language):
+async def execute(hass, context, rule, value, options, text, language, *, confirmed=False):
     if not await allowed(hass,context,rule,options):
         raise Invalid("Permission denied")
     op = rule.operation
@@ -43,7 +43,7 @@ async def execute(hass, context, rule, value, options, text, language):
     if rule.max_age and any((dt_util.utcnow()-s.last_updated).total_seconds()>rule.max_age for s in states):
         raise Invalid("State is too old")
     if op in CONTROL_OPS:
-        if not options["allow_control"] or not command_matches(text,rule,value):
+        if not options["allow_control"] or not (command_matches(text,rule,value) or (confirmed and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS)):
             raise Invalid("Action not explicitly allowed")
         domain = eid.split(".")[0]
         data = {"entity_id":eid}
@@ -53,7 +53,10 @@ async def execute(hass, context, rule, value, options, text, language):
                 return all((s:=hass.states.get(e)) is not None and s.state==v for e,v in expected.items())
             if matches():
                 return rule.label+": "+msg(language,"Zielzustand bereits vorhanden; Routine nicht erneut ausgeführt.","Target state already present; routine not repeated.")
-            await hass.services.async_call(domain,"turn_on",data,blocking=True,context=context)
+            service="trigger" if domain=="automation" else "turn_on"
+            if domain=="automation":
+                data["skip_condition"]=False
+            await hass.services.async_call(domain,service,data,blocking=True,context=context)
             for _ in range(25):
                 if matches():
                     return rule.label+": "+msg(language,"Konfigurierter Zielzustand bestätigt.","Configured target state verified.")
@@ -161,4 +164,11 @@ async def execute(hass, context, rule, value, options, text, language):
     unit=rule.unit or (units[0] if not rule.attribute else "")
     stamp=dt_util.as_local(states[0].last_updated).strftime("%d.%m. %H:%M")
     suffix=("; "+msg(language,"HA-Stand","HA updated")+" "+stamp) if states[0].attributes.get("device_class")=="battery" else ""
+    if rule.response_template:
+        import re
+        values={"label":rule.label,"value":result,"unit":unit,"timestamp":stamp}
+        response=re.sub(r"\{(label|value|unit|timestamp)\}",lambda match:values[match.group(1)],rule.response_template)
+        if suffix and "{timestamp}" not in rule.response_template:
+            response+=suffix
+        return response
     return f"{rule.label}: {result} {unit}{suffix}.".replace(" .",".")

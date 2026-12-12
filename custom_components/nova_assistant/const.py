@@ -17,6 +17,7 @@ DEFAULTS = {
     "diagnostic_text": False,
     "knowledge_agent": "",
     "allow_routines": False,
+    "confirm_semantic_writes": True,
     "frigate_url": "",
 }
 PLATFORMS = ["conversation"]

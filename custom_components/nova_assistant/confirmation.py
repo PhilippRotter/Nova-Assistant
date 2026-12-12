@@ -1,0 +1,38 @@
+"""One-shot confirmation of safe, user-bound ordinary controls."""
+import time
+from .core import CONFIRMABLE_OPS, Invalid, explicit_control
+
+class Pending:
+    def __init__(self):
+        self.items={}
+    def _clean(self):
+        now=time.monotonic()
+        self.items={k:v for k,v in self.items.items() if v[0]>now}
+    def set(self,key,rule,value):
+        self._clean()
+        if not key[0] or not key[1] or rule.operation not in CONFIRMABLE_OPS:
+            raise Invalid("Confirmation cannot be bound to a user/session")
+        if len(self.items)>=100:
+            self.items.pop(next(iter(self.items)))
+        self.items[key]=(time.monotonic()+45,rule,value)
+    def pop(self,key):
+        self._clean()
+        item=self.items.pop(key,None)
+        return (item[1],item[2]) if item else None
+
+def question(hass,rule,value,language):
+    s=hass.states.get(rule.entities[0])
+    if not s or s.state in {"unknown","unavailable"}:
+        raise Invalid("Target unavailable")
+    de=language.startswith("de")
+    name=s.name
+    number=str(value).replace(".",",") if de else str(value)
+    verbs={"on":("einschalten","turn on"),"off":("ausschalten","turn off"),
+           "brightness":(f"auf {number} Prozent Helligkeit stellen",f"set brightness to {number} percent"),
+           "dim_relative":(f"um {abs(rule.factor):g} Prozentpunkte {'heller' if rule.factor>0 else 'dunkler'} stellen",f"change brightness by {rule.factor:g} percentage points"),
+           "volume":(f"auf {number} Prozent Lautstärke stellen",f"set volume to {number} percent"),
+           "temperature":(f"auf {number} Grad einstellen",f"set target temperature to {number} degrees"),
+           "media_play":("Wiedergabe starten","start playback"),"media_pause":("Wiedergabe pausieren","pause playback")}
+    if rule.operation not in verbs:
+        raise Invalid("Action cannot be confirmed")
+    return f"Soll ich {name} ({rule.label}) {verbs[rule.operation][0]}?" if de else f"Should I {verbs[rule.operation][1]} for {name} ({rule.label})?"

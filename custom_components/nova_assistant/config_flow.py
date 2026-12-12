@@ -27,6 +27,7 @@ def fields(o, include_rules=False, models=None):
         vol.Optional("diagnostic_text",default=o["diagnostic_text"]):bool,
         vol.Optional("knowledge_agent",default=o["knowledge_agent"]):str,
         vol.Optional("allow_routines",default=o["allow_routines"]):bool,
+        vol.Optional("confirm_semantic_writes",default=o["confirm_semantic_writes"]):bool,
         vol.Optional("frigate_url",default=o["frigate_url"]):str,
     }
     if include_rules:

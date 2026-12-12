@@ -26,8 +26,9 @@
           "diagnostic_days": "Diagnostic retention (days, 0 = off)",
           "diagnostic_text": "Store utterances and replies locally (optional)",
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
-          "allow_routines": "Allow verified scenes/scripts for administrators",
-          "frigate_url": "Frigate base URL (optional, trusted local network only)"
+          "allow_routines": "Allow verified scenes/scripts/automations for administrators",
+          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
         }
       }
     },
@@ -59,8 +60,9 @@
           "diagnostic_days": "Diagnostic retention (days, 0 = off)",
           "diagnostic_text": "Store utterances and replies locally (optional)",
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
-          "allow_routines": "Allow verified scenes/scripts for administrators",
-          "frigate_url": "Frigate base URL (optional, trusted local network only)"
+          "allow_routines": "Allow verified scenes/scripts/automations for administrators",
+          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation"
         }
       }
     },

@@ -118,6 +118,25 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await executor.allowed(self.hass,self.context,rule,opts))
         with self.assertRaises(Invalid):
             self.r(operation="frigate_events",entities=["camera.test"],camera_name="all")
+    async def test_confirmation_bypass_only_ordinary_controls(self):
+        from custom_components.nova_assistant.confirmation import Pending,question
+        rule=self.r(operation="on",entities=["light.test"],commands=["turn test on"])
+        self.states["light.test"]=State("light.test","off",{"friendly_name":"Test light"})
+        opts={**self.opts,"allow_control":True}
+        pending=Pending()
+        key=("test-user","session","device")
+        self.assertIn("Test light",question(self.hass,rule,None,"en"))
+        pending.set(key,rule,None)
+        self.assertIsNone(pending.pop(("other-user","session","device")))
+        self.assertEqual(pending.pop(key),(rule,None))
+        self.assertIsNone(pending.pop(key))
+        async def change(*args,**kwargs):
+            self.states["light.test"]=State("light.test","on")
+        self.hass.services.async_call.side_effect=change
+        with self.assertRaises(Invalid):
+            await executor.execute(self.hass,self.context,rule,None,opts,"yes","en")
+        self.assertIn("verified",await executor.execute(self.hass,self.context,rule,None,opts,"yes","en",confirmed=True))
+        self.hass.services.async_call.assert_awaited_once()
     def test_native_config_schema(self):
         self.assertEqual(config_flow.fields(DEFAULTS)({})["context"],4096)
     def test_conversation_entity(self):

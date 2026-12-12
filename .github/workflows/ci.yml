@@ -58,7 +58,7 @@ jobs:
         with:
           category: integration
           # Catalog discovery metadata is checked separately; custom install uses the manifest and hacs.json.
-          ignore: topics,description,license
+          ignore: topics description license
           comment: false
   browser:
     runs-on: ubuntu-24.04

@@ -66,6 +66,17 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(core.parse_plan('{"routes":[{"id":"power","value":"milk"}]}',{"power":r}),[("power","milk")])
         self.assertTrue(core.command_matches("add milk to shopping",r,"milk"))
         self.assertFalse(core.command_matches("add milk to shopping",r,"bread"))
+    def test_reply_template(self):
+        self.assertEqual(core.parse_rules([rule(response_template="Power is {value} {unit}.")])[0].response_template,"Power is {value} {unit}.")
+        for template in ["{value.__class__}","{value!r}","hello","{value:{unit}}"]:
+            with self.assertRaises(core.Invalid):
+                core.parse_rules([rule(response_template=template)])
+    def test_confirmation_and_knowledge(self):
+        self.assertTrue(core.confirmation_answer("Ja bitte!"))
+        self.assertFalse(core.confirmation_answer("Nein"))
+        self.assertIsNone(core.confirmation_answer("ja, schalte auch die andere Lampe"))
+        self.assertTrue(core.knowledge_safe("Warum ist der Himmel blau?"))
+        self.assertFalse(core.knowledge_safe("Wie hoch ist unser Stromverbrauch?"))
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:

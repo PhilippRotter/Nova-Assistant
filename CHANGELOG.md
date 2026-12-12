@@ -18,3 +18,5 @@
 - Private local diagnostics with configurable retention and opt-in transcripts, aggregate diagnostics download and clear button; optional explicitly trusted separate knowledge-only agent.
 
 - Verified admin-only scenes/scripts, Frigate event metadata and calendar periods.
+
+- Session/user/device-bound, expiring one-shot confirmations for free-form ordinary controls; exact approved clauses retain immediate execution. Optional verified automations, mixed read/write clauses and fixed-placeholder read replies.

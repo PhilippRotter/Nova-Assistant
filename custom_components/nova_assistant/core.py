@@ -11,10 +11,10 @@ from urllib.parse import urlsplit
 
 MAX_RULES = 60
 MAX_SOURCES = 5
-READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script"}
+READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
 CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
-CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script"}}
+CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script","automation"}}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
@@ -40,6 +40,7 @@ class Rule:
     verify_states: tuple[str,...] = ()
     camera_name: str = ""
     event_label: str = ""
+    response_template: str = ""
 
 def finite(value):
     if isinstance(value, bool):
@@ -149,7 +150,13 @@ def parse_rules(raw):
         if op=="frigate_events":
             if not re.fullmatch(r"[a-zA-Z0-9_-]+",camera) or camera.lower()=="all" or (event_label and (event_label.lower()=="all" or not re.fullmatch(r"[a-zA-Z0-9_-]+",event_label))):
                 raise Invalid("Choose one explicit Frigate camera and optional object label")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label))
+        response_template=bounded_text(item.get("response_template",""),500)
+        if response_template:
+            if op not in {"read","sum","balance"} or any(ch in re.sub(r"\{(?:label|value|unit|timestamp)\}","",response_template) for ch in "{}"):
+                raise Invalid("Only fixed placeholders {label}, {value}, {unit}, {timestamp} are allowed for read templates")
+            if "{value}" not in response_template:
+                raise Invalid("Read template must include the measured value")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template))
     return output
 
 def schema(ids, limit):
@@ -260,12 +267,32 @@ def approved_clauses(text,plan,rules):
     Multiple writes must be separated by a clear conjunction. No implicit
     rollback: the caller stops after the first failed/unverified action.
     """
-    if any(rules[rid].operation not in CONTROL_OPS for rid,_ in plan):
-        raise Invalid("Mixed read/write requests are not supported")
     if len(plan)==1:
         clauses=[text]
     else:
         clauses=re.split(r"\s+(?:und dann|and then|anschließend|danach|dann|then|und|and)\s+|\s*;\s*",text,flags=re.IGNORECASE)
-    if len(clauses)!=len(plan) or any(not command_matches(c,rules[rid],value) for c,(rid,value) in zip(clauses,plan)):
-        raise Invalid("Every action needs an approved, explicit command")
+    if len(clauses)!=len(plan):
+        raise Invalid("Every action needs a distinct clause")
+    for c,(rid,value) in zip(clauses,plan):
+        rule=rules[rid]
+        if rule.operation in CONTROL_OPS:
+            matches=[r.id for r in rules.values() if r.operation in CONTROL_OPS and command_matches(c,r,value)]
+            if matches!=[rid]:
+                raise Invalid("Every action needs an unambiguous approved command")
+        elif explicit_control(c):
+            raise Invalid("Read clause appears to request an action")
     return clauses
+
+CONFIRMABLE_OPS={"on","off","brightness","dim_relative","volume","temperature","media_play","media_pause"}
+
+def confirmation_answer(text):
+    normalized=" ".join(text.casefold().strip().rstrip(".!?").split())
+    if normalized in {"ja","yes","ja bitte","yes please","bestätigen","confirm"}:
+        return True
+    if normalized in {"nein","no","abbrechen","cancel","nein danke","no thanks"}:
+        return False
+    return None
+
+def knowledge_safe(text):
+    # A conservative extra guard against treating clearly household/live requests as general knowledge.
+    return not re.search(r"\b(unser(?:e|en|em|er|es)?|mein(?:e|en|em|er|es)?|bei uns|our|my|at home|gerade|aktuell|momentan|heute|morgen|yesterday|tomorrow|today|currently|right now)\b",text.casefold())
