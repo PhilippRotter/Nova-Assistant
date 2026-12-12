@@ -35,3 +35,5 @@ See [architecture and known limits](docs/ARCHITECTURE.md). This is an early deve
 Run `python -m unittest discover -s tests -v`, `python -m compileall -q custom_components`, and `node --check custom_components/nova_assistant/panel.js`. CI runs the same checks. Runtime and isolated Home Assistant setup are tested in CI with a mock Ollama endpoint. Real model classification quality and physical hardware require separate validation.
 
 MIT license.
+
+Marketplace custom-repository installs do not require inclusion in the public default catalog. Public catalog submission additionally requires repository metadata, including a GitHub description/topics and recognized license. The MIT file is in this repository. No catalog approval is claimed.

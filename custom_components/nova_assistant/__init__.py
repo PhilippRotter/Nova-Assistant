@@ -5,6 +5,9 @@ from .provider import Ollama
 from .diagnostic_log import DiagnosticLog
 from datetime import timedelta
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers import config_validation as cv
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 async def async_setup(hass, config):
     from .panel import async_setup_panel
