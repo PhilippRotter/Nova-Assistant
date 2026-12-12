@@ -44,7 +44,7 @@ const path=require('node:path');
   await page.getByPlaceholder('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit').fill('sensor_test');
   await page.getByRole('button',{name:'Modelle vergleichen'}).click();
   await page.getByText('2b: Korrekt 1/1',{exact:false}).waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.testCalls.map(x=>[x.model,x.keep_alive])),[['4b',120],['4b',120],['2b',120],['2b',120]]);
+  assert.deepEqual(await page.evaluate(()=>window.testCalls.map(x=>[x.model,x.keep_alive??null])),[['4b',null],['4b',null],['2b',120],['2b',120]]);
   await page.getByPlaceholder('Zweites Modell für Vergleich').fill('');
   await page.getByLabel('Prompt-Profil B',{exact:true}).selectOption('qwen_de_v1');
   await page.getByRole('button',{name:'Modelle vergleichen'}).click();

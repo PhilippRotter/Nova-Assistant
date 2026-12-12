@@ -1,31 +1,37 @@
 # Nova Assistant
 
-Local-first semantic voice routing for Home Assistant. **0.1.5 – installierbare Testversion**, for supervised commissioning, not a production certification.
+**0.1.5 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
-Requires Home Assistant Core 2026.8 or newer and a reachable Ollama instance for local classification. Native Assist remains the preferred route for existing device commands. Nova provides explicit, administrator-approved semantic rules and deterministic execution; the model cannot directly execute arbitrary HA services.
-
-## Installation
-
-See [German installation guide](docs/INSTALLATION_DE.md). Add this repository as a custom integration repository in Marketplace/HACS, download the default branch and restart Home Assistant. Add Nova Assistant under Devices & services, configure Ollama and use a separate Assist pipeline for testing. Keep control disabled until the read-only tests pass.
-
-## Scope
-
-- Local Ollama classification and optional separate knowledge model or trusted knowledge-only HA conversation agent.
-- Sensor reads, calculations, weather, calendars, lights, climate, media controls, timer helpers, to-do lists and explicitly approved routines.
-- Optional bounded Frigate event metadata queries; no image analysis.
-- Admin rule editor, aliases, import/export, simulations, two-model benchmark and local diagnostics.
-- Explicit permissions and one-shot confirmation for semantic ordinary controls.
-
-See [architecture and limits](docs/ARCHITECTURE.md), [acceptance matrix](docs/REQUIREMENTS.md), [test evidence](docs/TESTS.md) and [changelog](CHANGELOG.md).
-
-Real microphone, speaker, Ollama model quality and physical device tests must be completed on the installation site. No cloud service is required for the local path. Optional external knowledge agents are explicitly configured by the administrator. This repository contains no household-specific configuration.
-
-MIT license.
-
-The test lab forces model inference for comparison, even when an exact read alias could bypass it in normal use. Optional unload-after-request measures repeated cold starts (including the primary model if explicitly selected). Alternate benchmark models default to a 60-second keep-alive. The residency view reports Ollama's model allocation, not total GPU usage. Nova never stops unrelated models automatically.
-
-## Entwicklungsfahrplan und Transparenz
-
-[Deutscher Entwicklungsfahrplan](docs/ROADMAP_DE.md) · [Prompt-Vergleich](docs/PROMPT_BENCHMARK_DE.md)
+Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
 Nova Assistant wird im Auftrag von Philipp Rotter mit maßgeblicher Unterstützung künstlicher Intelligenz (ChatGPT) entwickelt und gepflegt. Automatisierte Tests und praktische Inbetriebnahme dienen der Qualitätssicherung.
+
+## Voraussetzungen und Installation
+
+Home Assistant Core ab 2026.8 und ein erreichbarer Ollama-Server mit installiertem Modell. Empfohlenes Referenzmodell: Qwen3.5:4B.
+
+Das Repository im Marketplace/HACS als benutzerdefinierte Integration hinzufügen, den Hauptbranch herunterladen und HA neu starten. Anschließend Nova unter Geräte & Dienste einrichten und eine separate Assist-Pipeline für Tests verwenden. Die Gerätesteuerung zunächst deaktiviert lassen.
+
+[Deutsche Installationsanleitung](docs/INSTALLATION_DE.md)
+
+## Funktionsumfang
+
+- Lokale Ollama-Intent-Klassifizierung; optional separates Wissensmodell oder ausdrücklich vertrauenswürdiger HA-Wissensagent ohne ausgewiesene Steuerungsfunktionen.
+- Sensorabfragen, Berechnungen, Wetter, Kalender, Licht, Klima, Mediensteuerung, Timer-Helfer, Einkaufslisten sowie ausdrücklich geprüfte Routinen.
+- Optionale begrenzte Frigate-Ereignismetadaten; keine Bildanalyse.
+- Mobiler Regel-Editor, Aliase, Import/Export, Simulationen, Modell- und Prompt-Vergleich, lokale Diagnose.
+- Rechteprüfung und einmalige sitzungsgebundene Bestätigung gewöhnlicher semantischer Geräteaktionen.
+
+## Testlabor
+
+Das Testlabor erzwingt für Modell- oder Prompt-Vergleiche die Inferenz, auch wenn ein exakter Lesealias im Normalbetrieb das Modell umgehen könnte. Bis zu 100 Fragen pro Vergleichsreihe. Der Aufwärmaufruf wird nicht gewertet. Ein Kaltstartvergleich mit Entladen nach jeder Anfrage ist ausdrücklich optional. Das Standardmodell behält im normalen Vergleich seine konfigurierte Keep-Alive-Einstellung; alternative Modelle bleiben während der Reihe 120 Sekunden resident. Die Speicheranzeige bezieht sich auf Ollamas Modellbelegung, nicht die gesamte GPU. Nova stoppt keine fremden Modelle automatisch.
+
+Das deutsche Prompt-Profil `qwen_de_v1` ist ein Testkandidat. `legacy` bleibt Referenz und Standard bis zur realen Abnahme. [Prompt-Benchmark](docs/PROMPT_BENCHMARK_DE.md)
+
+## Dokumentation
+
+[Entwicklungsfahrplan](docs/ROADMAP_DE.md) · [Architektur und Grenzen](docs/ARCHITECTURE.md) · [Anforderungsmatrix](docs/REQUIREMENTS.md) · [Testnachweise](docs/TESTS.md) · [Änderungsprotokoll](CHANGELOG.md)
+
+Die Qualität echter Modelle, Mikrofon-/Lautsprechertests und physischer Geräteaktionen muss vor Ort geprüft werden. Keine Produktivzertifizierung und keine öffentliche Marketplace-Katalogzulassung. Für den lokalen Betrieb ist kein Cloud-Dienst erforderlich; externe Wissensagenten sind optional und müssen bewusst gewählt werden. Das Repository enthält keine haushaltsspezifische Konfiguration.
+
+Lizenz: MIT (unveränderte Originallizenz in LICENSE).
