@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4 – frontend cache compatibility
+
+- Register the panel JavaScript at a versioned URL derived from the integration manifest, so updates cannot reuse a stale frontend module URL.
+- Verify delivery of the versioned panel resource in the isolated Home Assistant end-to-end test.
+
 ## 0.1.3 – mobile administration
 
 - Responsive four-tab interface: overview, intents, test lab and diagnostics.
