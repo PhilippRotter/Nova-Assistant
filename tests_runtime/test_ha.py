@@ -173,5 +173,22 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         conn.send_error.assert_called_once()
         conn.send_result.assert_not_called()
 
+    async def test_profile_admin_gate(self):
+        for handler in (panel.ws_profiles,panel.ws_profile_save,panel.ws_profile_export,panel.ws_profile_import,panel.ws_profile_activate):
+            conn=MagicMock()
+            conn.user.is_admin=False
+            tasks=[]
+            def schedule(coro,*args,**kwargs):
+                task=asyncio.create_task(coro)
+                tasks.append(task)
+                return task
+            self.hass.async_create_task.side_effect=schedule
+            self.hass.async_create_background_task.side_effect=schedule
+            conn.async_create_task.side_effect=schedule
+            handler(self.hass,conn,{"id":1})
+            await asyncio.gather(*tasks)
+            conn.send_error.assert_called_once()
+            conn.send_result.assert_not_called()
+
 if __name__=="__main__":
     unittest.main()

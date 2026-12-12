@@ -7,7 +7,7 @@ from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
-from .routing_prompt import PROFILES
+from .prompt_profiles import choices, resolve
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -15,7 +15,7 @@ def fields(o, include_rules=False, models=None):
     schema={
         vol.Required("url",default=o["url"]):str,
         vol.Required("router_model",default=o["router_model"]):vol.In(models) if models else str,
-        vol.Optional("router_prompt",default=o["router_prompt"]):vol.In(PROFILES),
+        vol.Optional("router_prompt",default=o["router_prompt"]):vol.In(choices(o.get("prompt_profiles",[]))),
         vol.Required("knowledge_model",default=o["knowledge_model"]):vol.In(models) if models else str,
         vol.Required("context",default=o["context"]):vol.All(int,vol.Range(min=1024,max=32768)),
         vol.Required("keep_alive",default=o["keep_alive"]):vol.All(int,vol.Range(min=-1,max=86400)),
@@ -38,14 +38,17 @@ def fields(o, include_rules=False, models=None):
 
 async def validate(hass,options):
     validate_url(options["url"])
-    if options["router_prompt"] not in PROFILES:
+    if options["router_prompt"] not in choices(options.get("prompt_profiles",[])):
         raise ValueError("Invalid router prompt profile")
     if options["frigate_url"]:
         validate_url(options["frigate_url"])
     if options["knowledge_agent"]:
         from .knowledge import trusted_agent
         trusted_agent(hass,options["knowledge_agent"])
-    parse_rules(options.get("rules",[]))
+    rules={r.id:r for r in parse_rules(options.get("rules",[])) if r.enabled}
+    prompt,_=resolve(options.get("prompt_profiles",[]),options["router_prompt"],rules)
+    if len(prompt)>options["context"]*3:
+        raise ValueError("Prompt exceeds context budget")
     provider=Ollama(async_get_clientsession(hass),options)
     models=await provider.models()
     if options["router_model"] not in models or (options["allow_knowledge"] and not options["knowledge_agent"] and options["knowledge_model"] not in models):

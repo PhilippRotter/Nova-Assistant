@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.7 – lokale Prompt-Bibliothek
+
+- Eigener mobiler Tab für Prompt-Profile, unveränderliche Revisionen, Duplizieren, JSON-Import und -Export mit SHA-256-Prüfung.
+- Admin-only WebSocket-Schnittstellen für Profilverwaltung, Simulation und explizite Aktivierung ohne HA-Neustart; integrierte Profile bleiben unverändert.
+- Testergebnisse tragen die Profilreferenz und den SHA-256-Fingerabdruck; keine automatische Aktivierung nach Speicherung oder Import.
+- Konfliktschutz, lokale Speicherung in HA-Config-Entry-Optionen, Rückkehr zu früheren Revisionen. Keine Änderung der Rechte- und Ausführungsvalidierung.
+
 ## 0.1.6 – schrittweise Qwen-Optimierung
 
 - Zwei neue optionale Profile: `qwen_v2` (explizite JSON-Fallbacks) und `qwen_v2_scope` (zusätzlich begrenzter Anfrageumfang und Zeitbezug). Referenz und deutscher v1-Prompt bleiben unverändert.

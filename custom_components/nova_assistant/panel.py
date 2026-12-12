@@ -8,7 +8,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
-from .routing_prompt import PROFILES
+from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve
+from .core import Invalid
 
 async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
@@ -21,6 +22,11 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
+    websocket_api.async_register_command(hass,ws_profiles)
+    websocket_api.async_register_command(hass,ws_profile_save)
+    websocket_api.async_register_command(hass,ws_profile_export)
+    websocket_api.async_register_command(hass,ws_profile_import)
+    websocket_api.async_register_command(hass,ws_profile_activate)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -75,7 +81,7 @@ async def ws_save(hass,connection,message):
         return
     connection.send_result(message["id"],{})
 
-@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("prompt_profile"):vol.In(PROFILES)})
+@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80))})
 @websocket_api.async_response
 async def ws_test(hass,connection,message):
     if not connection.user.is_admin:
@@ -106,6 +112,8 @@ async def ws_test(hass,connection,message):
         if message.get("model",options["router_model"])!=options["router_model"]:
             provider.options={**provider.options,"keep_alive":60}
         if "prompt_profile" in message:
+            if message["prompt_profile"] not in profile_choices(options["prompt_profiles"]):
+                raise Invalid("Unknown prompt profile")
             provider.options={**provider.options,"router_prompt":message["prompt_profile"]}
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
@@ -177,3 +185,103 @@ async def ws_running(hass,connection,message):
         connection.send_result(message["id"],{"models":await entry.runtime_data.running_models()})
     except Exception:
         connection.send_error(message["id"],"models_unavailable","Model residency query failed")
+
+# Profile operations deliberately contain no await between reading and committing
+# the configuration. Revision IDs remain immutable, including during benchmarks.
+def profile_entry(hass,connection,message):
+    if not connection.user.is_admin:
+        connection.send_error(message["id"],"unauthorized","Admin required")
+        return None
+    entry=entry_for(hass)
+    if not entry or not getattr(entry,"runtime_data",None):
+        connection.send_error(message["id"],"not_loaded","Configure integration first")
+        return None
+    return entry
+
+def profile_options(entry):
+    return {**DEFAULTS,**entry.data,**entry.options}
+
+def profile_response(options):
+    return {"active":options["router_prompt"],"profiles":profile_catalog(options["prompt_profiles"])}
+
+def commit_profile_options(hass,entry,options):
+    # HA owns persistent config-entry storage. No .storage access, no HA restart.
+    hass.config_entries.async_update_entry(entry,options=options)
+    entry.runtime_data.options=options
+
+def profile_error(connection,message,err):
+    code="conflict" if isinstance(err,Invalid) and str(err)=="Profile revision conflict" else "invalid_profile"
+    connection.send_error(message["id"],code,"Profile operation rejected")
+
+@websocket_api.websocket_command({"type":"nova_assistant/profiles"})
+@websocket_api.async_response
+async def ws_profiles(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        try:
+            connection.send_result(message["id"],profile_response(profile_options(entry)))
+        except Exception as err:
+            profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_save",vol.Required("slug"):str,vol.Required("name"):str,vol.Required("instructions"):str,vol.Required("expected_revision"):int})
+@websocket_api.async_response
+async def ws_profile_save(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    try:
+        options=profile_options(entry)
+        records,ref=create_revision(options["prompt_profiles"],message["slug"],message["name"],message["instructions"],message["expected_revision"])
+        options["prompt_profiles"]=records
+        commit_profile_options(hass,entry,options)
+        connection.send_result(message["id"],{**profile_response(options),"saved":ref})
+    except Exception as err:
+        profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_export",vol.Required("profile"):str})
+@websocket_api.async_response
+async def ws_profile_export(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        try:
+            connection.send_result(message["id"],export_profile(profile_options(entry)["prompt_profiles"],message["profile"]))
+        except Exception as err:
+            profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_import",vol.Required("payload"):dict,vol.Required("slug"):str,vol.Required("expected_revision"):int})
+@websocket_api.async_response
+async def ws_profile_import(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    try:
+        options=profile_options(entry)
+        records,ref=import_profile(options["prompt_profiles"],message["payload"],message["slug"],message["expected_revision"])
+        options["prompt_profiles"]=records
+        commit_profile_options(hass,entry,options)
+        connection.send_result(message["id"],{**profile_response(options),"saved":ref})
+    except Exception as err:
+        profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_activate",vol.Required("profile"):str,vol.Required("expected_active"):str})
+@websocket_api.async_response
+async def ws_profile_activate(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    try:
+        options=profile_options(entry)
+        if options["router_prompt"]!=message["expected_active"]:
+            raise Invalid("Profile revision conflict")
+        rules={r.id:r for r in parse_rules(options["rules"]) if r.enabled}
+        prompt,_=resolve(options["prompt_profiles"],message["profile"],rules)
+        if len(prompt)>options["context"]*3:
+            raise Invalid("Intent catalog exceeds the configured context budget")
+        options["router_prompt"]=message["profile"]
+        commit_profile_options(hass,entry,options)
+        # Clear outstanding confirmations when switching classification policy.
+        from .confirmation import Pending
+        entry.runtime_data.pending=Pending()
+        connection.send_result(message["id"],profile_response(options))
+    except Exception as err:
+        profile_error(connection,message,err)
