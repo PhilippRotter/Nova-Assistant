@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 – routing efficiency and benchmark diagnostics
+
+- Compact intent catalog and shorter classification prompt; unique exact read aliases bypass the model in ordinary use (benchmark still forces inference).
+- Reject unrelated read/knowledge plans for clear imperative commands.
+- Optional cold-start comparison, Ollama timing metrics, distinct timeout/invalid output/connection errors, loaded-model VRAM view. Alternate benchmark models default to 60-second residency; normal model settings unchanged.
+
 ## 0.1.1 – registry alias compatibility
 
 - Fix administration panel on real Home Assistant registries containing computed-name alias sentinels; include only explicit non-empty string aliases.

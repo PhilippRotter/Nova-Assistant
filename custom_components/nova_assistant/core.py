@@ -296,3 +296,25 @@ def confirmation_answer(text):
 def knowledge_safe(text):
     # A conservative extra guard against treating clearly household/live requests as general knowledge.
     return not re.search(r"\b(unser(?:e|en|em|er|es)?|mein(?:e|en|em|er|es)?|bei uns|our|my|at home|gerade|aktuell|momentan|heute|morgen|yesterday|tomorrow|today|currently|right now)\b",text.casefold())
+
+def exact_read(text,rules):
+    """Only whole, unique, explicitly authored read aliases; never bypass writes."""
+    def norm(s):
+        return " ".join(s.casefold().strip().rstrip(".?!").split())
+    utterance=norm(text)
+    if not utterance or explicit_control(text):
+        return None
+    matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
+             and utterance in {norm(s) for s in (r.label,*r.aliases)}]
+    return [(matches[0],None)] if len(matches)==1 else None
+
+def guard_plan(text,plan,rules):
+    """A clear imperative must not silently become an unrelated read or knowledge answer."""
+    if explicit_control(text) and not any(rid in rules and rules[rid].operation in CONTROL_OPS for rid,_ in plan):
+        return [("unknown",None)]
+    return plan
+
+def compact_catalog(rules):
+    return [{"id":r.id,"meaning":r.label,**({"aliases":r.aliases} if r.aliases else {}),
+             **({"operation":r.operation,"commands":r.commands} if r.operation in CONTROL_OPS else {})}
+            for r in rules.values()]

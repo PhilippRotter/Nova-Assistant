@@ -77,6 +77,13 @@ class CoreTest(unittest.TestCase):
         self.assertIsNone(core.confirmation_answer("ja, schalte auch die andere Lampe"))
         self.assertTrue(core.knowledge_safe("Warum ist der Himmel blau?"))
         self.assertFalse(core.knowledge_safe("Wie hoch ist unser Stromverbrauch?"))
+    def test_exact_read_and_guard(self):
+        r=core.parse_rules([rule(aliases=["how much power?"])])[0]
+        self.assertEqual(core.exact_read("How much power?",{"power":r}),[("power",None)])
+        self.assertIsNone(core.exact_read("how much power and temperature?",{"power":r}))
+        self.assertEqual(core.guard_plan("turn on the light",[("power",None)],{"power":r}),[("unknown",None)])
+        self.assertEqual(core.guard_plan("how much power?",[("power",None)],{"power":r}),[("power",None)])
+        self.assertEqual(core.compact_catalog({"power":r}),[{"id":"power","meaning":"Power","aliases":("how much power?",)}])
     def test_url(self):
         self.assertEqual(core.validate_url("http://localhost:11434/"),"http://localhost:11434")
         for value in ["file:///tmp/x","http://name:secret@localhost","http://localhost?a=b"]:
