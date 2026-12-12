@@ -1,0 +1,118 @@
+"""End-to-end integration test in a disposable official HA image.
+
+No access to a user's HA, real Ollama, hardware, tokens or external networks.
+"""
+import asyncio
+import json
+import pathlib
+import shutil
+import sys
+import tempfile
+from aiohttp import web, ClientSession, ClientTimeout
+
+BASE="http://127.0.0.1:8123"
+MODEL="nova-ci"
+CALLS=[]
+
+async def tags(request):
+    return web.json_response({"models":[{"name":MODEL}]})
+
+async def chat(request):
+    body=await request.json()
+    CALLS.append(body)
+    assert body["model"]==MODEL and body["stream"] is False
+    text=body["messages"][-1]["content"]
+    rid="power" if text!="bad response" else "invalid_id"
+    return web.json_response({"message":{"role":"assistant","content":json.dumps({"routes":[{"id":rid,"value":None}]})},"done":True})
+
+async def wait_ready(session,process):
+    for _ in range(120):
+        if process.returncode is not None:
+            raise RuntimeError("HA exited before becoming ready")
+        try:
+            async with session.get(BASE+"/api/onboarding") as response:
+                if response.status==200 and isinstance(await response.json(),list):
+                    return
+        except Exception:
+            pass
+        await asyncio.sleep(1)
+    raise RuntimeError("HA onboarding readiness timed out")
+
+async def main():
+    app=web.Application()
+    app.router.add_get("/api/tags",tags)
+    app.router.add_post("/api/chat",chat)
+    runner=web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner,"127.0.0.1",11434).start()
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            root=pathlib.Path(directory)
+            (root/"configuration.yaml").write_text("frontend:\nconfig:\napi:\nconversation:\nhttp:\n  server_host: 127.0.0.1\n",encoding="utf-8")
+            shutil.copytree(pathlib.Path(__file__).parents[1]/"custom_components",root/"custom_components")
+            log=root/"startup.log"
+            with log.open("wb") as stream:
+                process=await asyncio.create_subprocess_exec(sys.executable,"-m","homeassistant","--config",directory,"--skip-pip",stdout=stream,stderr=stream)
+                try:
+                    async with ClientSession(timeout=ClientTimeout(total=30)) as session:
+                        await wait_ready(session,process)
+                        async def req(method,path,**kwargs):
+                            async with session.request(method,BASE+path,**kwargs) as response:
+                                data=await response.json()
+                                if response.status>=400:
+                                    raise AssertionError(f"{path}: HTTP {response.status}: {str(data)[:500]}")
+                                return data
+                        owner=await req("POST","/api/onboarding/users",json={"name":"CI Owner","username":"nova_ci","password":"ci-only-password-12345","language":"en","client_id":BASE+"/"})
+                        token=await req("POST","/auth/token",data={"grant_type":"authorization_code","code":owner["auth_code"],"client_id":BASE+"/"})
+                        headers={"Authorization":"Bearer "+token["access_token"]}
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
+                        flow=await req("POST","/api/config/config_entries/flow",headers=headers,json={"handler":"nova_assistant"})
+                        assert flow["type"]=="form",flow
+                        result=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":False,"exposure":"nova"})
+                        assert result["type"]=="create_entry",result
+                        agent=None
+                        for _ in range(30):
+                            states=await req("GET","/api/states",headers=headers)
+                            agent=next((x["entity_id"] for x in states if x["entity_id"].startswith("conversation.nova_assistant")),None)
+                            if agent:
+                                break
+                            await asyncio.sleep(1)
+                        assert agent,"Conversation entity not loaded"
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            assert (await ws.receive_json())["type"]=="auth_required"
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":1,"type":"nova_assistant/get"})
+                            result=await ws.receive_json()
+                            assert result["success"],result
+                            assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
+                            await ws.send_json({"id":2,"type":"nova_assistant/save","rules":[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1}]})
+                            result=await ws.receive_json()
+                            assert result["success"],result
+                            await ws.send_json({"id":3,"type":"nova_assistant/test","text":"What is our power?"})
+                            result=await ws.receive_json()
+                            assert result["success"] and result["result"]["plan"]==[["power",None]],result
+                        result=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"What is our power?"})
+                        speech=result["response"]["speech"]["plain"]["speech"]
+                        assert speech=="Power: 123.4 W.",result
+                        assert "123.4" not in json.dumps(CALLS[-1]),"Live sensor value reached classifier"
+                        invalid=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"bad response"})
+                        assert "123.4" not in json.dumps(invalid),invalid
+                        print("PASS: real HA config flow, entity, admin websocket, reload, simulated Ollama classification and deterministic speech")
+                except Exception:
+                    stream.flush()
+                    print(log.read_text(errors="replace")[-20000:],file=sys.stderr)
+                    raise
+                finally:
+                    if process.returncode is None:
+                        process.terminate()
+                        try:
+                            await asyncio.wait_for(process.wait(),15)
+                        except TimeoutError:
+                            process.kill()
+                            await process.wait()
+    finally:
+        await runner.cleanup()
+
+if __name__=="__main__":
+    asyncio.run(main())
