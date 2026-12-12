@@ -8,6 +8,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import time
 from aiohttp import web, ClientSession, ClientTimeout
 
 BASE="http://127.0.0.1:8123"
@@ -23,8 +24,17 @@ async def chat(request):
     CALLS.append(body)
     assert body["model"]==MODEL and body["stream"] is False
     text=body["messages"][-1]["content"]
-    rid="power" if text!="bad response" else "invalid_id"
+    rid={"bad response":"invalid_id","turn the test lamp on":"light_on","turn test light off":"light_off","what happened at the test camera":"camera_events"}.get(text,"power")
     return web.json_response({"message":{"role":"assistant","content":json.dumps({"routes":[{"id":rid,"value":None}]})},"done":True})
+
+async def events(request):
+    assert request.query["camera"]=="ci_camera"
+    assert request.query["include_thumbnails"]=="0"
+    assert request.query["label"]=="person"
+    return web.json_response([
+        {"camera":"ci_camera","label":"person","start_time":time.time()-30,"sub_label":"PRIVATE_SYNTHETIC"},
+        {"camera":"other_camera","label":"person","start_time":time.time()-10,"sub_label":"OTHER_SYNTHETIC"}
+    ])
 
 async def wait_ready(session,process):
     for _ in range(120):
@@ -43,13 +53,36 @@ async def main():
     app=web.Application()
     app.router.add_get("/api/tags",tags)
     app.router.add_post("/api/chat",chat)
+    app.router.add_get("/api/events",events)
     runner=web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner,"127.0.0.1",11434).start()
     try:
         with tempfile.TemporaryDirectory() as directory:
             root=pathlib.Path(directory)
-            (root/"configuration.yaml").write_text("frontend:\nconfig:\napi:\nconversation:\nhttp:\n  server_host: 127.0.0.1\n",encoding="utf-8")
+            (root/"configuration.yaml").write_text("""frontend:
+config:
+api:
+conversation:
+http:
+  server_host: 127.0.0.1
+input_boolean:
+  nova_ci_light:
+    initial: false
+template:
+  - light:
+      - name: Nova CI Light
+        unique_id: nova_ci_light
+        state: "{{ is_state('input_boolean.nova_ci_light', 'on') }}"
+        turn_on:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.nova_ci_light
+        turn_off:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.nova_ci_light
+""",encoding="utf-8")
             shutil.copytree(pathlib.Path(__file__).parents[1]/"custom_components",root/"custom_components")
             log=root/"startup.log"
             with log.open("wb") as stream:
@@ -76,6 +109,7 @@ async def main():
                         assert any(x["name"]=="router_model" and MODEL in str(x) for x in discovered["data_schema"]),discovered
                         result=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":False,"exposure":"nova"})
                         assert result["type"]=="create_entry",result
+                        entry_id=result["result"]["entry_id"]
                         agent=None
                         for _ in range(30):
                             states=await req("GET","/api/states",headers=headers)
@@ -84,6 +118,13 @@ async def main():
                                 break
                             await asyncio.sleep(1)
                         assert agent,"Conversation entity not loaded"
+                        await req("POST","/api/states/camera.nova_ci_camera",headers=headers,json={"state":"idle","attributes":{"friendly_name":"CI camera"}})
+                        for _ in range(20):
+                            states=await req("GET","/api/states",headers=headers)
+                            light=next((x["entity_id"] for x in states if x["entity_id"].startswith("light.nova_ci_light")),None)
+                            if light: break
+                            await asyncio.sleep(1)
+                        assert light,"Template test light not loaded"
                         async with session.ws_connect(BASE+"/api/websocket") as ws:
                             assert (await ws.receive_json())["type"]=="auth_required"
                             await ws.send_json({"type":"auth","access_token":token["access_token"]})
@@ -92,7 +133,11 @@ async def main():
                             result=await ws.receive_json()
                             assert result["success"],result
                             assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
-                            await ws.send_json({"id":2,"type":"nova_assistant/save","rules":[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1}]})
+                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1},
+                                   {"id":"light_on","label":"Test light on","operation":"on","entities":[light],"commands":["turn test light on"]},
+                                   {"id":"light_off","label":"Test light off","operation":"off","entities":[light],"commands":["turn test light off"]},
+                                   {"id":"camera_events","label":"Test camera","operation":"frigate_events","entities":["camera.nova_ci_camera"],"camera_name":"ci_camera","event_label":"person","period":"last24h"}]
+                            await ws.send_json({"id":2,"type":"nova_assistant/save","rules":rules})
                             result=await ws.receive_json()
                             assert result["success"],result
                             await ws.send_json({"id":3,"type":"nova_assistant/test","text":"What is our power?"})
@@ -117,7 +162,42 @@ async def main():
                             assert (await ws.receive_json())["success"]
                             await ws.send_json({"id":6,"type":"nova_assistant/get"})
                             assert (await ws.receive_json())["result"]["stats"]==[]
-                        print("PASS: real HA config flow, entity, admin websocket, reload, simulated Ollama classification, deterministic speech and private diagnostics")
+                        flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
+                        assert flow["type"]=="form",flow
+                        options={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":True,"exposure":"nova","rules":rules,"diagnostic_days":7,"diagnostic_text":False,"allow_routines":False,"frigate_url":"http://127.0.0.1:11434","knowledge_agent":"","confirm_semantic_writes":True}
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json=options)
+                        assert result["type"]=="create_entry",result
+                        for _ in range(20):
+                            entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
+                            if any(e.get("entry_id")==entry_id and e.get("state")=="loaded" for e in entries):
+                                break
+                            await asyncio.sleep(1)
+                        async def say(text,conversation_id=None):
+                            payload={"agent_id":agent,"language":"en","text":text}
+                            if conversation_id:
+                                payload["conversation_id"]=conversation_id
+                            return await req("POST","/api/conversation/process",headers=headers,json=payload)
+                        async def light_state():
+                            return (await req("GET","/api/states/"+light,headers=headers))["state"]
+                        assert await light_state()=="off"
+                        pending=await say("turn the test lamp on")
+                        assert pending["response"]["speech"]["plain"]["speech"].endswith("?"),pending
+                        assert await light_state()=="off","Unconfirmed action executed"
+                        stranger=await say("yes")
+                        assert "no pending" in stranger["response"]["speech"]["plain"]["speech"],stranger
+                        assert await light_state()=="off"
+                        confirmed=await say("yes",pending["conversation_id"])
+                        assert "verified" in confirmed["response"]["speech"]["plain"]["speech"],confirmed
+                        assert await light_state()=="on"
+                        repeated=await say("yes",pending["conversation_id"])
+                        assert "no pending" in repeated["response"]["speech"]["plain"]["speech"],repeated
+                        off=await say("turn test light off")
+                        assert "verified" in off["response"]["speech"]["plain"]["speech"],off
+                        assert await light_state()=="off"
+                        camera=await say("what happened at the test camera")
+                        speech=camera["response"]["speech"]["plain"]["speech"]
+                        assert "1 results" in speech and "person" in speech and "SYNTHETIC" not in speech,camera
+                        print("PASS: HA setup/options/reload, real template light confirmation and state verification, camera metadata privacy and deterministic data responses")
                 except Exception:
                     stream.flush()
                     print(log.read_text(errors="replace")[-20000:],file=sys.stderr)
