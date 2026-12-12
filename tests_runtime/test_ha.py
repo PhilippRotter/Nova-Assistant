@@ -1,5 +1,6 @@
 """Smoke tests in the official HA runtime, with fake devices and no network calls."""
 import unittest
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from homeassistant.core import Context, State
 from custom_components.nova_assistant import config_flow, conversation, panel, executor
@@ -65,7 +66,17 @@ class HATest(unittest.IsolatedAsyncioTestCase):
     async def test_panel_admin_gate(self):
         conn=MagicMock()
         conn.user.is_admin=False
-        await panel.ws_get(self.hass,conn,{"id":1})
+        tasks=[]
+        def schedule(coro,*args,**kwargs):
+            task=asyncio.create_task(coro)
+            tasks.append(task)
+            return task
+        self.hass.async_create_task.side_effect=schedule
+        self.hass.async_create_background_task.side_effect=schedule
+        conn.async_create_task.side_effect=schedule
+        panel.ws_get(self.hass,conn,{"id":1,"type":"nova_assistant/get"})
+        self.assertTrue(tasks)
+        await asyncio.gather(*tasks)
         conn.send_error.assert_called_once()
         conn.send_result.assert_not_called()
 
