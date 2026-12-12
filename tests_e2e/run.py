@@ -71,7 +71,10 @@ async def main():
                         await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         flow=await req("POST","/api/config/config_entries/flow",headers=headers,json={"handler":"nova_assistant"})
                         assert flow["type"]=="form",flow
-                        result=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":False,"exposure":"nova"})
+                        discovered=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"url":"http://127.0.0.1:11434"})
+                        assert discovered["type"]=="form" and discovered["step_id"]=="models",discovered
+                        assert any(x["name"]=="router_model" and MODEL in str(x) for x in discovered["data_schema"]),discovered
+                        result=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":False,"exposure":"nova"})
                         assert result["type"]=="create_entry",result
                         agent=None
                         for _ in range(30):

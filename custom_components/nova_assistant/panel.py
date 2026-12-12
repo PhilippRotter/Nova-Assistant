@@ -14,6 +14,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
+    websocket_api.async_register_command(hass,ws_models)
 
 def entry_for(hass):
     entries=hass.config_entries.async_entries(DOMAIN)
@@ -92,3 +93,19 @@ async def ws_test(hass,connection,message):
         connection.send_result(message["id"],{"plan":result,"seconds":round(time.monotonic()-start,3),"simulation":True})
     except Exception:
         connection.send_error(message["id"],"test_failed","Classification failed; no actions executed")
+
+@websocket_api.websocket_command({"type":"nova_assistant/models"})
+@websocket_api.async_response
+async def ws_models(hass,connection,message):
+    if not connection.user.is_admin:
+        connection.send_error(message["id"],"unauthorized","Admin required")
+        return
+    entry=entry_for(hass)
+    if not entry or not getattr(entry,"runtime_data",None):
+        connection.send_error(message["id"],"not_loaded","Configure integration first")
+        return
+    try:
+        models=sorted(set(await entry.runtime_data.models()))
+        connection.send_result(message["id"],{"models":models})
+    except Exception:
+        connection.send_error(message["id"],"models_unavailable","Model discovery failed")

@@ -14,10 +14,10 @@ Pure unit tests and syntax checks are not equivalent to a Home Assistant load te
 
 ## Roadmap
 
-- Full guided setup and structured forms for every rule; currently a native setup form, structured rule editor, expert JSON mode and entity suggestions.
+- Guided setup now discovers installed Ollama models before model selection. Structured rule editor, expert JSON mode and entity suggestions exist; browser coverage remains open.
 - More provider adapters, separate fallback conversation agent and privacy controls.
 - Broader semantic actions, sensitive confirmations and user/device profile UI; per-rule HA user IDs already supported.
 - Client-native timer and reminders, arbitrary music selection and explicitly approved scripts/scenes; delegate supported standard commands to native Assist for now. HA timer helpers, media play/pause and to-do add are implemented.
 - Frigate-specific event queries and local image analysis, calendar date selection.
-- Persistent redacted statistics, retention settings, benchmark scoring/export and migration tests. Current session statistics and versioned rule import/export exist.
+- Persistent redacted statistics, retention settings and migration tests. Session statistics, versioned rule import/export and comparative benchmark scoring/export exist. Benchmark scores exact ordered intent IDs only, not action correctness or physical verification.
 - HA integration/runtime tests and marketplace smoke test.

@@ -46,7 +46,32 @@ class NovaAssistantPanel extends HTMLElement {
     const test=this.node('section');test.append(this.node('h2',t('Testlabor – nur Simulation','Test lab – simulation only')));
     const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');const model=this.node('input');model.placeholder=t('Optional: Modellname','Optional: model name');const output=this.node('pre');
     const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,20)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
-    test.append(input,model,run,output);this.append(test);
+    const discover=this.button(t('Installierte Modelle laden','Discover installed models'),async()=>{try{const result=await this._hass.callWS({type:'nova_assistant/models'});const list=this.node('datalist');list.id='nova-model-list';for(const name of result.models){const opt=this.node('option');opt.value=name;list.append(opt);}test.querySelector('#nova-model-list')?.remove();test.append(list);model.setAttribute('list',list.id);modelB.setAttribute('list',list.id);output.textContent=result.models.join(', ');}catch(e){output.textContent=e.message||'Error';}});
+    const modelB=this.node('input');modelB.placeholder=t('Zweites Modell für Vergleich','Second model for comparison');
+    const expected=this.node('textarea');expected.placeholder=t('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit','Expected intent IDs per line, comma-separated; blank = latency only');
+    const results=[];
+    const compare=this.button(t('Modelle vergleichen','Compare models'),async()=>{
+      const models=[model.value.trim()||this.data.options.router_model,modelB.value.trim()].filter(Boolean);
+      const cases=input.value.split('\n').map((text,index)=>({text:text.trim(),expected:(expected.value.split('\n')[index]||'').split(',').map(s=>s.trim()).filter(Boolean)})).filter(c=>c.text).slice(0,20);
+      if(!cases.length||models.length!==2||models[0]===models[1]){output.textContent=t('Zwei unterschiedliche Modelle und mindestens eine Anfrage wählen.','Choose two distinct models and at least one request.');return;}
+      compare.disabled=true;run.disabled=true;results.length=0;output.textContent=t('Simulation läuft; beide Modelle können VRAM belegen.','Simulation running; both models may occupy VRAM.')+'\n';
+      try{
+        for(const m of models){
+          for(const c of cases){
+            const start=performance.now();
+            try{
+              const response=await this._hass.callWS({type:'nova_assistant/test',text:c.text,model:m});
+              const ids=response.plan.map(x=>x[0]);
+              results.push({model:m,text:c.text,expected:c.expected,actual:ids,seconds:response.seconds,correct:c.expected.length?JSON.stringify(ids)===JSON.stringify(c.expected):null,error:null});
+            }catch(e){results.push({model:m,text:c.text,expected:c.expected,actual:[],seconds:(performance.now()-start)/1000,correct:c.expected.length?false:null,error:'test_failed'});}
+          }
+          const rows=results.filter(r=>r.model===m),rated=rows.filter(r=>r.correct!==null),ok=rows.filter(r=>!r.error),avg=ok.length?ok.reduce((a,b)=>a+b.seconds,0)/ok.length:null;
+          output.textContent+='\n'+m+': '+t('Korrekt','Correct')+' '+rated.filter(r=>r.correct).length+'/'+rated.length+' · '+t('Fehler','Errors')+' '+(rows.length-ok.length)+' · Ø '+(avg===null?'–':avg.toFixed(2)+' s')+'\n'+JSON.stringify(rows,null,2)+'\n';
+        }
+      }finally{compare.disabled=false;run.disabled=false;}
+    });
+    const report=this.button(t('Vergleich exportieren','Export comparison'),()=>{if(!results.length)return;const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,simulation:true,results},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-benchmark.json';a.click();URL.revokeObjectURL(url);});
+    test.append(input,model,modelB,expected,discover,run,compare,report,output);this.append(test);
     const stats=this.node('section');stats.append(this.node('h2',t('Diagnose seit letzter Neuladung','Diagnostics since last reload')));
     const records=this.data.stats||[];stats.append(this.node('p',records.length+' '+t('Aufrufe','requests')+(records.length?' · Ø '+(records.reduce((a,b)=>a+b.seconds,0)/records.length).toFixed(2)+' s':'')),this.button(t('Aktualisieren','Refresh'),()=>this.load()));this.append(stats);
     const info=this.node('section');info.append(this.node('h2',t('Modelle und Sicherheit','Models and safety')),this.node('p',t('Modelle und Berechtigungsmodus in den nativen Integrationseinstellungen ändern. Geräteaktionen sind standardmäßig aus und erfordern exakt erlaubte Befehle.','Change models and permissions in native integration options. Writes are off by default and require approved whole commands.')));const link=this.node('a',t('Integrationen öffnen','Open integrations'));link.href='/config/integrations';info.append(link);this.append(info);

@@ -10,11 +10,11 @@ from .provider import Ollama
 
 _LOGGER = logging.getLogger(__name__)
 
-def fields(o, include_rules=False):
+def fields(o, include_rules=False, models=None):
     schema={
         vol.Required("url",default=o["url"]):str,
-        vol.Required("router_model",default=o["router_model"]):str,
-        vol.Required("knowledge_model",default=o["knowledge_model"]):str,
+        vol.Required("router_model",default=o["router_model"]):vol.In(models) if models else str,
+        vol.Required("knowledge_model",default=o["knowledge_model"]):vol.In(models) if models else str,
         vol.Required("context",default=o["context"]):vol.All(int,vol.Range(min=1024,max=32768)),
         vol.Required("keep_alive",default=o["keep_alive"]):vol.All(int,vol.Range(min=-1,max=86400)),
         vol.Required("timeout",default=o["timeout"]):vol.All(int,vol.Range(min=5,max=120)),
@@ -42,16 +42,38 @@ class ConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
         errors={}
-        defaults={**DEFAULTS,**(user_input or {})}
+        url=(user_input or {}).get("url",DEFAULTS["url"])
         if user_input is not None:
             try:
-                await validate(self.hass,defaults)
+                self._connection={**DEFAULTS,"url":validate_url(url)}
+                self._models=sorted(set(await Ollama(async_get_clientsession(self.hass),self._connection).models()))
+                if not self._models:
+                    errors["base"]="no_models"
+                else:
+                    for key in ("router_model","knowledge_model"):
+                        if self._connection[key] not in self._models:
+                            self._connection[key]=self._models[0]
+                    return await self.async_step_models()
             except Exception as err:
-                _LOGGER.warning('Nova configuration validation failed: %s',type(err).__name__)
+                _LOGGER.warning("Nova model discovery failed: %s",type(err).__name__)
+                errors["base"]="cannot_connect"
+        return self.async_show_form(step_id="user",data_schema=vol.Schema({vol.Required("url",default=url):str}),errors=errors)
+
+    async def async_step_models(self,user_input=None):
+        errors={}
+        options={**self._connection,**(user_input or {})}
+        if user_input is not None:
+            try:
+                # The connection chosen in the preceding step cannot be overridden here.
+                options["url"]=self._connection["url"]
+                await validate(self.hass,options)
+            except Exception as err:
+                _LOGGER.warning("Nova configuration validation failed: %s",type(err).__name__)
                 errors["base"]="cannot_connect"
             else:
-                return self.async_create_entry(title="Nova Assistant",data=defaults)
-        return self.async_show_form(step_id="user",data_schema=fields(defaults),errors=errors)
+                return self.async_create_entry(title="Nova Assistant",data=options)
+        schema=fields(options,models=self._models)
+        return self.async_show_form(step_id="models",data_schema=vol.Schema({k:v for k,v in schema.schema.items() if k.schema!="url"}),errors=errors)
     @staticmethod
     def async_get_options_flow(config_entry):
         return NovaOptions()

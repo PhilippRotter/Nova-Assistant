@@ -6,7 +6,7 @@ Nova turns free-form requests into validated IDs from an administrator-approved 
 
 ## Installation (only after runtime validation)
 
-Add this repository as an Integration custom repository in the Home Assistant Marketplace/HACS, select a tested version, install and restart HA. Add Nova Assistant in Devices & Services. Enter your Ollama URL and installed model names. In the Nova sidebar, add explicitly approved read rules; select Nova Assistant as a conversation agent in a separate Assist pipeline and enable native handling first. Keep your existing pipeline as fallback. No personal IDs are bundled.
+Add this repository as an Integration custom repository in the Home Assistant Marketplace/HACS, select a tested version, install and restart HA. Add Nova Assistant in Devices & Services. Enter your Ollama URL, then select discovered installed models. In the Nova sidebar, add explicitly approved read rules; select Nova Assistant as a conversation agent in a separate Assist pipeline and enable native handling first. Keep your existing pipeline as fallback. No personal IDs are bundled.
 
 Default settings: Ollama local endpoint, 4B model, 4096 context, unlimited keep-alive, no device writes, no knowledge fallback until enabled. Model discovery checks installed tags on setup; it does not download models. For smaller models set the corresponding installed name. Both provider roles can use the same model to avoid duplicate residency.
 
@@ -24,7 +24,7 @@ Open Nova Assistant in the sidebar. Add from exposed entity suggestions, or use 
 
 All sources must be Assist-exposed in the default exposure mode. If an internal source should not be exposed, choose Nova-only allowlist mode deliberately; HA user permissions still apply. Balance assumes no other unaccounted power sources/storage. Never label grid import as total consumption.
 
-The test lab classifies one or several utterances, optionally using another installed model. It does not execute services. For model comparison run the same inputs twice, ensuring the previous model has been unloaded if necessary.
+The test lab classifies up to 20 utterances per model without executing services. Select two installed models and optionally enter expected intent IDs per line (comma-separated for multiple ordered intents). Compare accuracy, errors and mean successful response time, then export a local JSON report. Both models may remain resident according to your keep-alive settings; ensure adequate VRAM. A simulation does not establish device execution correctness.
 
 See [architecture and known limits](docs/ARCHITECTURE.md). This is an early development preview, not the complete planned assistant. Do not deploy on a production system until runtime tests pass.
 

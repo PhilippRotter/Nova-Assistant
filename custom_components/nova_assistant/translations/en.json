@@ -2,10 +2,16 @@
   "config": {
     "step": {
       "user": {
-        "title": "Nova Assistant",
-        "description": "Choose connection and installed Ollama models.",
+        "title": "Connect Ollama",
+        "description": "Nova discovers installed models from the selected server.",
         "data": {
-          "url": "Ollama URL",
+          "url": "Ollama URL"
+        }
+      },
+      "models": {
+        "title": "Models and safety",
+        "description": "Choose models already installed on Ollama.",
+        "data": {
           "router_model": "Intent model",
           "knowledge_model": "Knowledge model",
           "context": "Context length",
@@ -21,7 +27,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Connection, model or configuration invalid."
+      "cannot_connect": "Connection, model or configuration invalid.",
+      "no_models": "No installed models found."
     },
     "abort": {
       "single_instance_allowed": "Nova is already configured."

@@ -12,3 +12,5 @@
 - HA runtime API smoke test matrix.
 
 - Controlled relative dimming, media play/pause, timer helpers and to-do item creation; optional per-rule user allowlist and state age limit. Compound writes require exact configured clauses.
+
+- Guided model discovery in setup; admin-only model discovery for the test lab, two-model classification benchmark with expected IDs, timing and local report export.
