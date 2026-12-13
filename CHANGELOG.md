@@ -1,5 +1,14 @@
 # Änderungsprotokoll
 
+## 0.1.15 – Phase 2: flexible Historie und vollständigerer Qualitätsstatus
+
+- Administratorgeprüfte historische Begriffsgruppen, variable Wortreihenfolge, gesprochene kleine Zahlen, Monatsnamen, Kalenderjahre und explizite Uhrzeitbereiche.
+- Historische Zeiträume bis 1.830 Tage mit 90-Tage-Teilabfragen, korrekter Zeitgewichtung und lückenbewussten Summen.
+- Mehrdeutige lokale Uhrzeiten und nicht eindeutig zugelassene historische Messgrößen ablehnen.
+- Historische Statistikabdeckung und fehlende Stunden im lokalen Diagnoseprotokoll; aktuelle Prüfung aller zugelassenen Qualitätsprofile auf Knopfdruck, ohne Modell oder Geräteaktionen.
+- Optionale strikte Konfliktbehandlung und Gültigkeit des Quellenstatus; pro Quelle Alter und Grenze sichtbar.
+- Keine automatische PV-Nullannahme, keine neuen Entitäten und keine Steuerrechte. Vor-Ort-Abnahme bleibt erforderlich.
+
 ## 0.1.14 – Phase 2: historische Sprachabfragen und robuste Lesequellen
 
 - Explizite historische Fragevorlagen für bestehende freigegebene Lese-Intents, deterministische Kalenderzeiträume und gemeinsamer Recorder-Zugriff mit Rechteprüfung.

@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.14 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.15 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -63,6 +63,14 @@ Qualitätsquellen können zusätzlich die explizite Messzeit aus dem festen Attr
 Ein Administrator kann einer vorhandenen Lese-Regel im JSON-Experteneditor bis zu zwölf exakte Fragevorlagen mit einem Platzhalter `{period}` und einer expliziten Aggregation (`energy`, `mean`, `min`, `max`) zuordnen. Beispiel: `"history_phrases":[{"phrase":"Wie viel Strom haben wir {period} verbraucht","aggregation":"energy"}]`. Energiewerte setzen eine zuvor genehmigte Zählerzuordnung (`history_sources`) voraus. Die Vorlagen aktivieren keine zusätzlichen Entitäten. Unterstützt sind unter anderem heute, gestern, vorgestern, letzte/diese Woche, letzten/diesen Monat, letztes/dieses Jahr, die letzten N Stunden/Tage/Wochen/Monate sowie Datumsbereiche im Format TT.MM.JJJJ. Maximal 366 Tage pro Abfrage. Die Auswertung verwendet dieselbe berechtigungsgeprüfte Recorder-Schicht wie die Diagnose, keine freie Datums- oder Entitätswahl durch das Modell. Mehrdeutige oder ungültige passende Vorlagen werden abgelehnt. Noch keine allgemeine semantische Erkennung aller historischen Formulierungen. Teilwerte werden nicht hochgerechnet; Statistikstunden sind kein Nachweis durchgehender Rohmessung.
 
 Der Regel-Editor akzeptiert registrierte, nicht deaktivierte Lesequellen auch ohne aktuellen HA-Zustand. Nicht registrierte fehlende Quellen und fehlende Steuerquellen bleiben gesperrt. Fehlende Messwerte werden nicht als Null ausgegeben. Qualitätsfehler erhalten kurze fachliche Hinweise. Bestehende Regeln ohne historische Fragevorlagen behalten ihr Verhalten. Vor-Ort-Abnahme und PV-Ersatzquelle bleiben offen.
+
+## Phase 2: flexible Historie und Quellenprüfung (0.1.15)
+
+Historische Lese-Regeln können zusätzlich bis zu zwölf `history_topics`-Gruppen (je ein bis vier ausdrücklich konfigurierte Wörter oder Wortfolgen) enthalten. Beispiel: `"history_topics":[["strom","verbraucht"],["stromverbrauch"],["hausverbrauch"]]`. Die deterministische Grammatik kombiniert eine eindeutige Gruppe mit einem erkannten Zeitraum und einer bereits über `history_phrases` zugelassenen Aggregation. Wortreihenfolge, häufige Zeitformulierungen, kleine ausgeschriebene Zahlen, Monatsnamen, Kalenderjahre und explizite Datums-/Uhrzeitbereiche sind variabel. Unbekannte Zusätze und Mehrdeutigkeiten werden nicht erraten; keine beliebigen Entitäten oder freien Modellparameter. Historische Vorlagen behalten ihre bisherige Funktion. Der Zeitraum ist auf 1.830 Tage begrenzt und wird in UTC-stundengenauen Teilabfragen von höchstens 90 Tagen ausgewertet; Mittelwerte werden nach tatsächlich abgedeckter Zeit gewichtet. Nicht eindeutige lokale Uhrzeiten beim Sommerzeitwechsel werden abgelehnt.
+
+Die lokale Datenqualitätsdiagnose bietet eine momentane Prüfung aller freigegebenen Qualitätsprofile ohne Modellanfrage und ohne Geräteaktion. Pro Quelle erscheinen Auswahlstatus, Datenalter, konfigurierte Gültigkeitsgrenze und Konflikte. Historische Antworten speichern zusätzlich Statistikabdeckung und fehlende Stunden im begrenzten lokalen Diagnoseprotokoll. Optional lehnt `conflict_policy: "reject"` eine widersprüchliche Quellenlage ohne Zahl ab; Standard `"prefer"` erhält bestehende explizite Priorität. Ein `status_max_age` kann die Aktualität eines zuvor genehmigten Statussensors separat begrenzen.
+
+Eine fehlende PV-Leistungsmessung bleibt nicht verfügbar, wenn keine fachlich gleichwertige und aktuelle Ersatzquelle zugelassen ist. Weder Einspeisung noch ein unveränderter Energiezähler, prognostizierte Erzeugung oder ein unbekannter Wechselrichterstatus beweisen momentane Nullleistung. Keine automatische Entitätsfreigabe. Die vollständige lokale Abnahme setzt Nutzerinstallation und Prüfung der hausbezogenen Quellen voraus.
 
 ## Testlabor
 

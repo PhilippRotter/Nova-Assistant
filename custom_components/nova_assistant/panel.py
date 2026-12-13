@@ -32,6 +32,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_profile_activate)
     websocket_api.async_register_command(hass,ws_profile_status)
     websocket_api.async_register_command(hass,ws_history_preview)
+    websocket_api.async_register_command(hass,ws_quality_snapshot)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -430,3 +431,34 @@ async def ws_history_preview(hass,connection,message):
         connection.send_error(message["id"],"invalid_history","Invalid period, source, permission or statistics")
     except Exception:
         connection.send_error(message["id"],"history_unavailable","Recorder statistics unavailable")
+
+@websocket_api.websocket_command({"type":"nova_assistant/quality_snapshot"})
+@websocket_api.async_response
+async def ws_quality_snapshot(hass,connection,message):
+    """Inspect configured quality reads without the model or any device action."""
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from homeassistant.core import Context
+    from homeassistant.util import dt as dt_util
+    from .executor import eligible, execute
+    options=profile_options(entry)
+    context=Context(user_id=connection.user.id)
+    rows=[]
+    try:
+        rules=await eligible(hass,context,parse_rules(options["rules"]),options)
+        for rule in rules.values():
+            if rule.operation not in {"read","sum","balance"} or not (rule.quality or rule.operand_quality):
+                continue
+            details=[]
+            try:
+                await execute(hass,context,rule,None,options,"","de",quality_details=details)
+            except Invalid:
+                if not details:
+                    details=[{"route":rule.id,"status":"unavailable","sources":[]}]
+            rows.extend(details)
+        if profile_options(entry)!=options:
+            raise Invalid("Configuration changed")
+        connection.send_result(message["id"],{"checked_at":dt_util.utcnow().isoformat(),"rows":rows})
+    except Exception:
+        connection.send_error(message["id"],"quality_unavailable","Quality snapshot unavailable")

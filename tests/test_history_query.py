@@ -28,7 +28,7 @@ class HistoryQueryTests(unittest.TestCase):
         match=match_history("Wie viel Strom haben wir gestern verbraucht?",self.rules,self.now)
         self.assertEqual((match.route,match.aggregation,match.window.seconds),("energy","energy",86400))
         self.assertIsNone(match_history("Wie viel Strom haben wir gestern verbraucht?",{},self.now))
-        for period in ("morgen","in den letzten 0 stunden","letzte 2 jahre","am 31.02.2026","gestern und heute"):
+        for period in ("morgen","in den letzten 0 stunden","letzte 6 jahre","am 31.02.2026","gestern und heute"):
             with self.subTest(period=period):
                 self.assertIsNone(match_history(f"Wie viel Strom haben wir {period} verbraucht?",self.rules,self.now).window)
         self.assertIsNone(match_history("Wie viel Strom haben wir gestern verbraucht und wie warm ist es?",self.rules,self.now))
@@ -40,3 +40,25 @@ class HistoryQueryTests(unittest.TestCase):
             with self.assertRaises(QualityError): parse_phrases(raw)
         with self.assertRaises(Invalid): parse_rules([{**self.rule,"history_sources":[]}])
         with self.assertRaises(Invalid): parse_rules([{**self.rule,"attribute":"temperature"}])
+
+    def test_compositional_history(self):
+        raw={**self.rule,"history_topics":[["strom","verbraucht"],["stromverbrauch"],["hausverbrauch"]]}
+        rules={r.id:r for r in parse_rules([raw])}
+        for q,h in [("Gestern wie viel Strom haben wir verbraucht?",24),("Wie hoch war unser Stromverbrauch in den letzten drei Tagen?",72),("Hausverbrauch im Jahr 2025",8760),("Wie hoch war der Hausverbrauch in den letzten zwei Jahren?",17520)]:
+            with self.subTest(q=q):
+                r=match_history(q,rules,self.now)
+                self.assertEqual((r.route,r.aggregation,r.window.seconds),("energy","energy",h*3600))
+        for q in ("Stromverbrauch gestern und heute","Stromverbrauch gestern mit Kosten","Stromverbrauch letzte 6 Jahre","Stromverbrauch gestern maximal"):
+            with self.subTest(q=q):
+                self.assertIsNone(match_history(q,rules,self.now).window)
+        self.assertIsNone(match_history("Wie hoch ist der Stromverbrauch gerade?",rules,self.now))
+    def test_topic_validation(self):
+        with self.assertRaises(Invalid): parse_rules([{**self.rule,"history_phrases":[],"history_topics":[["stromverbrauch"]]}])
+        with self.assertRaises(Invalid): parse_rules([{**self.rule,"history_topics":[["sensor.unapproved"]]}])
+
+    def test_named_month_and_clock_bounds(self):
+        self.assertEqual(period_window("im november",self.now).seconds,720*3600)
+        self.assertEqual(period_window("im februar 2024",self.now).seconds,29*86400)
+        self.assertEqual(period_window("von 01.12.2026 10:00 bis 01.12.2026 14:30",self.now).seconds,4.5*3600)
+        for text in ("von 25.10.2026 02:30 bis 25.10.2026 04:00","von 29.03.2026 02:30 bis 29.03.2026 04:00"):
+            with self.assertRaises(QualityError): period_window(text,self.now)

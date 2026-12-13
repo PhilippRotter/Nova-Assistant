@@ -7,7 +7,7 @@ from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
-from .data_quality import Sample, select_quality, timestamp
+from .data_quality import Sample, select_quality, timestamp, age_seconds
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -25,12 +25,12 @@ def quality_failure(rule,err,details,language):
     parts=[]
     labels=(msg(language,"Netzbezug","Grid import"),msg(language,"PV-Erzeugung","PV generation"),msg(language,"Einspeisung","Grid export"))
     for d in details:
-        if d.get("route")!=rule.id or d.get("status")!="unavailable":
+        if d.get("route")!=rule.id or d.get("status") not in {"unavailable","conflict_unresolved"}:
             continue
         index=d.get("operand",0)
         label=labels[index] if rule.operation=="balance" and 0<=index<3 else rule.label
         statuses={x.get("status") for x in d.get("sources",[])}
-        reason=msg(language,"Daten veraltet","Data stale") if statuses=={"stale"} else msg(language,"keine gültige Datenquelle verfügbar","no valid data source available")
+        reason=msg(language,"Quellen widersprechen sich; kein sicherer Wert","Sources disagree; no reliable value") if d["status"]=="conflict_unresolved" else msg(language,"Daten veraltet","Data stale") if statuses=={"stale"} else msg(language,"keine gültige Datenquelle verfügbar","no valid data source available")
         parts.append(label+": "+reason)
     if not parts:
         return None
@@ -78,13 +78,21 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
                     samples[source.entity_id]=Sample(state.state,state.attributes.get("unit_of_measurement",""),
                         getattr(state,"last_reported",None),state.last_updated,
                         timestamp(state.attributes.get("data_captured_at")),
-                        status.state if status else None,timestamp(receipt.state) if receipt else None)
+                        status.state if status else None,timestamp(receipt.state) if receipt else None,
+                        getattr(status,"last_reported",None) if status else None)
             result=select_quality(profile,samples,now)
             results.append(result)
             if quality_details is not None:
+                source_status=dict(result.sources)
+                source_details=[]
+                for source in profile.sources:
+                    sample=samples.get(source.entity_id)
+                    stamp=getattr(sample,source.clock,None) if sample else None
+                    age=age_seconds(now,stamp)
+                    source_details.append({"entity":source.entity_id,"status":source_status[source.entity_id],"age_seconds":age,
+                                           "max_age":source.max_age,"clock":source.clock,"kind":source.kind})
                 quality_details.append({"route":rule.id,"operand":index,"status":result.status,"source":result.source,
-                    "kind":result.kind,"clock":result.clock,"age_seconds":result.age_seconds,
-                    "sources":[{"entity":sid,"status":status} for sid,status in result.sources]})
+                    "kind":result.kind,"clock":result.clock,"age_seconds":result.age_seconds,"sources":source_details})
             if result.value is None:
                 continue
             if result.status!="ok" or result.kind!="measured":
@@ -112,7 +120,14 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
                         if d["route"]==rule.id:
                             d["status"]="time_skew"
                 raise Invalid("Source timestamps differ")
-            value_text=calculate(rule,[r.value for r in results])
+            try:
+                value_text=calculate(rule,[r.value for r in results])
+            except Invalid:
+                if quality_details is not None:
+                    for d in quality_details:
+                        if d["route"]==rule.id:
+                            d["status"]="inconsistent_balance"
+                raise
         else:
             value_text=f"{results[0].value:.{rule.decimals}f}"
         if language.startswith("de"):

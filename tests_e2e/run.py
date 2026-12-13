@@ -141,7 +141,7 @@ template:
                             result=await ws.receive_json()
                             assert result["success"],result
                             assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
-                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"history_phrases":[{"phrase":"What was the test power {period}","aggregation":"mean"}],"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
+                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"history_phrases":[{"phrase":"What was the test power {period}","aggregation":"mean"}],"history_topics":[["test power"]],"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
                                    {"id":"light_on","label":"Test light on","operation":"on","entities":[light],"commands":["turn test light on"]},
                                    {"id":"light_off","label":"Test light off","operation":"off","entities":[light],"commands":["turn test light off"]},
                                    {"id":"camera_events","label":"Test camera","operation":"frigate_events","entities":["camera.nova_ci_camera"],"camera_name":"ci_camera","event_label":"person","period":"last24h"}]
@@ -292,6 +292,20 @@ template:
                         historical=await say("What was the test power yesterday?")
                         assert len(CALLS)==calls,"Historical request called the model"
                         assert "historical statistics" in historical["response"]["speech"]["plain"]["speech"],historical
+                        flexible=await say("Yesterday test power?")
+                        assert len(CALLS)==calls,"Flexible historical question called the model"
+                        assert "historical statistics" in flexible["response"]["speech"]["plain"]["speech"],flexible
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            await ws.receive_json()
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":1,"type":"nova_assistant/quality_snapshot"})
+                            snapshot=await ws.receive_json()
+                            assert snapshot["success"] and snapshot["result"]["rows"],snapshot
+                            quality=snapshot["result"]["rows"][0]
+                            assert quality["route"]=="power" and quality["status"]=="ok",quality
+                            assert quality["sources"][0]["max_age"]==3600,quality
+                        assert len(CALLS)==calls,"Quality snapshot called the model"
                         ambiguous=await say("What was the test power tomorrow?")
                         assert len(CALLS)==calls,"Invalid historical period called the model"
                         assert "historical period" in ambiguous["response"]["speech"]["plain"]["speech"],ambiguous

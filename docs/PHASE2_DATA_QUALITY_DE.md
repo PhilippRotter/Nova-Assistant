@@ -36,4 +36,12 @@ C. Historische Daten und Zeiträume mit Abdeckung, Einheiten, Reset-/Zeitzonenbe
 D. Geprüfte Berechnungen, lokale Quellenauswahl für PV/SoC, kurze Antworten und Datenqualitätsdiagnose.
 E. Regression, lokale Abnahme, offene Blocker dokumentieren, erst danach Phase 3.
 
-Status: Anforderungen beschlossen; Umsetzung begonnen, noch nicht vollständig abgenommen.
+## Abnahmestand der Implementierung 0.1.15
+
+- Qualitätsprofile, genehmigte Ersatzquellen, separate Mess-/Empfangszeiten, optional frischer Status und explizite Konfliktpolitik implementiert; Ausfall, Konflikt und Rückkehr in Tests prüfen.
+- Historische Vorschau und freigegebene Sprachabfragen nutzen dieselbe Zugriffsschicht, mit flexiblen expliziten Begriffsgruppen und deterministischen Zeiträumen bis 1.830 Tage. Intervallabdeckung ist kein Beweis lückenloser Rohdaten; fehlende Stunden und Randintervalle werden nicht geschätzt.
+- Aktueller Quellenstatus auf Knopfdruck und begrenzte lokale historische Abdeckungsdiagnose. Keine automatische Freigabe und keine Geräteaktion.
+- Fachliche Quellenbewertung bleibt lokal; ein zweiter Sensor ist nur bei gleichwertiger Messgröße und nachgewiesenem Nutzen als Fallback geeignet. Unbekannter Betriebsstatus, fehlender Messwert, Einspeiseleistung, Prognose oder unveränderter Zählerstand rechtfertigen keine momentane PV-Null.
+- Abnahme nach Nutzerinstallation: bestehende Lesekonfiguration unverändert, historische Begriffsgruppen ergänzen, aktuelle und historische Quellenprüfung, Quellenkonflikt-/Datenlückentests, Referenzbenchmark und dokumentierte verbleibende fachliche Blocker. Kein Übergang zu Phase 3 vor vollständiger Abnahme.
+
+Status: Implementierung erweitert; automatische Prüfung und lokale Abnahme noch offen.
