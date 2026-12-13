@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.8 – Phase 2: Latenz und flüchtiger Intent-Cache
+
+- Begrenzter RAM-Cache für einzelne kontextfreie Lesezuordnungen; Schlüssel umfasst freigegebenen Regelbestand, Prompt und Modell, keine Sensorwerte.
+- Optionale separate Schnellpfad-Aliasse ohne Vergrößerung des Modellkatalogs; Altregeln bleiben kompatibel.
+- Isolierte wiederholte Simulationen, getrennte lokale Laufzeitmessungen und p50/p95 je Verarbeitungspfad.
+- Regressionstests für Ablauf, Kapazität, Berechtigungswechsel, Profilwechsel, Mehrdeutigkeit und Schreibbefehle. Reale Modell- und Sprachpipeline-Abnahme bleibt erforderlich.
+
 ## 0.1.7 – lokale Prompt-Bibliothek
 
 - Eigener mobiler Tab für Prompt-Profile, unveränderliche Revisionen, Duplizieren, JSON-Import und -Export mit SHA-256-Prüfung.
