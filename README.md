@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.12 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.13 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -51,6 +51,12 @@ Seit 0.1.11 veröffentlicht die CI nach erfolgreichem Testlauf auf dem Hauptbran
 Optionale numerische Lese-Qualitätsprofile definieren eine geordnete Liste ausdrücklich freigegebener Quellen, Gültigkeitsdauer und HA-Zeitstempelart je Quelle, Mess-/Melde-/Schätzherkunft, Ziel-Einheit, Wertebereich und Abweichungstoleranz. Gleichwertigkeit und Reihenfolge sind vorab fachlich zu prüfen; der Router erfindet keine Ersatzquellen. Alle konfigurierten Quellen benötigen Leserechte. Unveränderte, erneut gemeldete Werte können mit last_reported geprüft werden; dies belegt nicht zwingend das Alter einer physischen Messung. Ausfall und fehlende Einheit sind kein Nullwert. Bei Widerspruch wird die priorisierte gültige Quelle mit Hinweis ausgegeben. Vorhandene Regeln ohne Qualitätsprofil behalten ihr Verhalten. Keine automatische Entitätsfreigabe. Konfiguration zunächst über den JSON-Experteneditor. Qualitätsprofile unterstützen in diesem Paket nur einzelne numerische Lese-Intents ohne alte Konvertierungsfaktoren, Attribute oder Antworttemplate.
 
 Die Diagnose enthält Quellenstatus, ausgewählte Quelle, HA-Datenalter und Konflikt-/Fallback-Kennzeichnung. Die historische Vorschau im lokalen Admin-Panel verwendet ausschließlich bereits freigegebene Einzel-Sensor-Intents, Recorder-Stunden und explizite Zeitgrenzen mit Zeitzone. Maximal 366 Tage pro Abfrage. Energieänderungen werden nur aus unmittelbar benachbarten reset-normalisierten Recorder-Summen berechnet; Lücken und unvollständige Randstunden werden nicht hochgerechnet. Abdeckung bezieht sich auf verfügbare Statistikintervalle, nicht zwingend lückenlose Rohmessung. Noch keine freie Sprachabfrage historischer Werte, keine automatische historische Quellensubstitution und keine Fallbacks pro Bilanzoperand. Vollständige Phase 2 bleibt offen; siehe [Abnahmekriterien](docs/PHASE2_DATA_QUALITY_DE.md).
+
+## Quellenherkunft und Energiebilanzen (0.1.13)
+
+Qualitätsquellen können zusätzlich die explizite Messzeit aus dem festen Attribut `data_captured_at` statt der HA-Aktualisierungszeit verwenden. Optional genehmigte Status- und Empfangszeitpunkt-Sensoren prüfen Gültigkeit und Transportaktualität; ein frischer Empfang verjüngt keine alte Messung. Schätzungen werden ausdrücklich gekennzeichnet und sind keine bestätigte aktuelle Messung.
+
+`operand_quality` definiert bei einer Summe oder Leistungsbilanz je Operand ein Qualitätsprofil; `max_skew_seconds` begrenzt die Zeitdifferenz. Fehlende Operanden werden nicht mit Null aufgefüllt. `history_sources` ordnet einer freigegebenen Lese-Regel optional einen Energiezähler und einer Bilanz drei explizite Energiezähler in der Reihenfolge Bezug, Erzeugung, Einspeisung zu. Die historische Admin-Vorschau bilanziert nur gemeinsame vollständige, gültige Recorder-Stunden mit unmittelbar benachbarten Summenwerten. Alle zusätzlichen Entitäten werden in die Rechteprüfung einbezogen. Die Zuordnung bleibt ausdrücklich administrativ und lokal; keine automatische Entitätsfreigabe. Historische Sprachabfragen und Vor-Ort-Abnahme bleiben offen.
 
 ## Testlabor
 

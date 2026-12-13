@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 package=types.ModuleType("nova_quality_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_quality_test.data_quality import Sample, parse_quality, select_quality, convert, QualityError
+from nova_quality_test.data_quality import Sample, parse_quality, select_quality, convert, QualityError, timestamp, quality_entities
 from nova_quality_test.core import parse_rules, Invalid
 
 class QualityTests(unittest.TestCase):
@@ -48,3 +48,34 @@ class QualityTests(unittest.TestCase):
         self.assertEqual(parse_rules([rule])[0].quality,self.config)
         for extra in ({"factor":100},{"attribute":"temperature"},{"max_age":60},{"response_template":"{value}"},{"operation":"on","commands":["turn on"]}):
             with self.subTest(extra=extra),self.assertRaises(Invalid): parse_rules([{**rule,**extra}])
+
+    def test_capture_is_not_receipt(self):
+        raw={**self.raw,"unit":"%","maximum":100,"tolerance":5,"sources":[
+            {"entity_id":"sensor.primary","max_age":3600,"kind":"reported","clock":"captured",
+             "status_entity":"sensor.status","status_value":"VALID","receipt_entity":"sensor.receipt","receipt_max_age":600},
+            {"entity_id":"sensor.backup","max_age":3600,"kind":"estimated","clock":"updated"}]}
+        cfg=parse_quality(raw,"sensor.primary")
+        self.assertEqual(set(quality_entities(cfg)),{"sensor.primary","sensor.status","sensor.receipt","sensor.backup"})
+        def api(age,status="VALID",receipt_age=5):
+            return Sample(24,"%",self.now,self.now,self.now-timedelta(seconds=age),status,self.now-timedelta(seconds=receipt_age))
+        backup=self.sample(27,"%",age=120)
+        for primary in (api(7200),api(100,"INVALID"),api(100,receipt_age=601),api(1,receipt_age=5),self.sample(24,"%")):
+            r=select_quality(cfg,{"sensor.primary":primary,"sensor.backup":backup},self.now)
+            self.assertEqual((r.source,r.kind,r.status),("sensor.backup","estimated","fallback"))
+        r=select_quality(cfg,{"sensor.primary":api(120),"sensor.backup":backup},self.now)
+        self.assertEqual((r.value,r.clock,r.age_seconds),(24,"captured",120))
+        self.assertIsNone(timestamp("2026-01-01T10:00:00"))
+        self.assertIsNone(timestamp("invalid"))
+    def test_balance_profiles_and_history_sources(self):
+        def q(e):
+            return {**self.raw,"sources":[{"entity_id":e,"kind":"measured","clock":"reported","max_age":60}]}
+        entities=["sensor.import_power","sensor.production_power","sensor.export_power"]
+        counters=["sensor.import_energy","sensor.production_energy","sensor.export_energy"]
+        raw={"id":"balance","label":"House power","operation":"balance","entities":entities,
+             "operand_quality":[q(e) for e in entities],"max_skew_seconds":20,"history_sources":counters}
+        rule=parse_rules([raw])[0]
+        self.assertEqual(set(rule.required_entities),set(entities+counters))
+        for extra in ({"max_skew_seconds":0},{"operand_quality":[q(e) for e in entities[:2]]},
+                      {"history_sources":["sensor.import_energy","sensor.import_energy","sensor.export_energy"]},
+                      {"history_sources":["lock.test","sensor.a","sensor.b"]}):
+            with self.subTest(extra=extra),self.assertRaises(Invalid): parse_rules([{**raw,**extra}])

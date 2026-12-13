@@ -35,7 +35,7 @@ def parse_window(start,end,now):
         raise QualityError("invalid_period")
     return Window(a,b)
 
-def aggregate_hours(rows,window,operation,source_unit,target_unit):
+def hour_values(rows,window,operation,source_unit,target_unit):
     """Only exact, complete UTC hourly buckets. Negative energy changes rejected."""
     if operation not in {"energy","mean","min","max"}:
         raise QualityError("unsupported_aggregation")
@@ -58,7 +58,7 @@ def aggregate_hours(rows,window,operation,source_unit,target_unit):
         if ts in by_start:
             duplicates.add(ts)
         by_start[ts]=row
-    values=[]
+    values={}
     gaps=[]
     for ts in range(start,end,HOUR):
         row=by_start.get(ts)
@@ -74,20 +74,45 @@ def aggregate_hours(rows,window,operation,source_unit,target_unit):
                     raise QualityError("negative_change")
             else:
                 n=number(row.get(operation))
-            values.append(convert(n,source_unit,target_unit))
+            values[ts]=convert(n,source_unit,target_unit)
         except QualityError:
             gaps.append(ts)
+    return values, len(gaps), max(0,window.seconds-max(0,end-start))
+
+def coverage_result(values,window,operation,target_unit,gap_count,boundary):
     covered=len(values)*HOUR
     coverage=covered/window.seconds
     if not values:
         value=None
     elif operation=="energy":
-        value=math.fsum(values)
+        value=math.fsum(values.values())
     elif operation=="mean":
-        value=math.fsum(values)/len(values)
+        value=math.fsum(values.values())/len(values)
     else:
-        value=(min if operation=="min" else max)(values)
+        value=(min if operation=="min" else max)(values.values())
     return {"value":value,"unit":target_unit,"status":"unavailable" if value is None else "complete" if covered==window.seconds else "partial",
             "coverage":coverage,"covered_seconds":covered,"requested_seconds":window.seconds,
-            "missing_hour_count":len(gaps),"excluded_boundary_seconds":max(0,window.seconds-max(0,end-start)),
+            "missing_hour_count":gap_count,"excluded_boundary_seconds":boundary,
             "coverage_kind":"recorder_hourly_buckets"}
+
+def aggregate_hours(rows,window,operation,source_unit,target_unit):
+    values,gaps,boundary=hour_values(rows,window,operation,source_unit,target_unit)
+    return coverage_result(values,window,operation,target_unit,gaps,boundary)
+
+def aggregate_energy_balance(series,window):
+    """Import + production - export only over the common valid hours."""
+    if len(series)!=3:
+        raise QualityError("invalid_balance")
+    per_source=[hour_values(rows,window,"energy",unit,"kWh") for rows,unit in series]
+    imports,production,exports=(x[0] for x in per_source)
+    shared=imports.keys() & production.keys() & exports.keys()
+    values={}
+    for ts in shared:
+        net=imports[ts]+production[ts]-exports[ts]
+        if math.isfinite(net) and net>=0:
+            values[ts]=net
+    boundary=per_source[0][2]
+    count=int((window.seconds-boundary)/HOUR)
+    result=coverage_result(values,window,"energy","kWh",count-len(values),boundary)
+    result["source_coverage"]=[len(x[0])*HOUR/window.seconds for x in per_source]
+    return result
