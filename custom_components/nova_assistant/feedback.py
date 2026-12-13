@@ -13,7 +13,7 @@ OUTCOMES = frozenset({
 # Only exact, known internal error messages; never store the exception text.
 _DATA_ERRORS = frozenset({
     "Unavailable entity", "State is too old", "Unavailable data",
-    "Inconsistent power balance", "Source units differ", "Power units required",
+    "Inconsistent power balance", "Source units differ", "Source timestamps differ", "Power units required",
     "No forecast for requested day", "Target unavailable",
     "Current brightness unavailable", "Non-finite number", "Invalid number",
 })
