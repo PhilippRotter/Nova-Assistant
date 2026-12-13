@@ -12,6 +12,30 @@ from .data_quality import Sample, select_quality, timestamp
 def msg(language,de,en):
     return de if language.startswith("de") else en
 
+def quality_failure(rule,err,details,language):
+    """Explain only known quality failures, never raw exception text."""
+    if not isinstance(err,Invalid) or not (rule.quality or rule.operand_quality):
+        return None
+    if str(err)=="Source timestamps differ":
+        return rule.label+": "+msg(language,"Messwerte zeitlich nicht vergleichbar; keine Berechnung.","Source timestamps are not comparable; no calculation.")
+    if str(err)=="Inconsistent power balance":
+        return rule.label+": "+msg(language,"Messwerte ergeben keine plausible Bilanz.","Source values do not form a plausible balance.")
+    if str(err)!="Unavailable data":
+        return None
+    parts=[]
+    labels=(msg(language,"Netzbezug","Grid import"),msg(language,"PV-Erzeugung","PV generation"),msg(language,"Einspeisung","Grid export"))
+    for d in details:
+        if d.get("route")!=rule.id or d.get("status")!="unavailable":
+            continue
+        index=d.get("operand",0)
+        label=labels[index] if rule.operation=="balance" and 0<=index<3 else rule.label
+        statuses={x.get("status") for x in d.get("sources",[])}
+        reason=msg(language,"Daten veraltet","Data stale") if statuses=={"stale"} else msg(language,"keine gültige Datenquelle verfügbar","no valid data source available")
+        parts.append(label+": "+reason)
+    if not parts:
+        return None
+    return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
+
 async def allowed(hass, context, rule, options):
     # Fail closed for callers without an authenticated HA user.
     if not context or not context.user_id:

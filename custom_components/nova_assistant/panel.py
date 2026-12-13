@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS
+from .core import parse_rules, READ_DOMAINS, CONTROL_OPS
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
@@ -37,6 +37,22 @@ def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
     return sorted({a for a in (row.aliases or ()) if isinstance(a,str) and a.strip()}) if row else []
 
+def validate_sources(hass,rules):
+    """Missing live state is not a typo when an enabled registry entry exists.
+
+    Do not relax the existing live-state requirement for any control rule.
+    Runtime permissions and availability checks remain mandatory.
+    """
+    registry=er.async_get(hass)
+    for rule in rules:
+        for eid in rule.required_entities:
+            row=registry.async_get(eid)
+            if row is not None and row.disabled_by is not None:
+                raise Invalid("Disabled entity")
+            if hass.states.get(eid) is None:
+                if rule.operation in CONTROL_OPS or row is None:
+                    raise Invalid("Missing entity")
+
 def entry_for(hass):
     entries=hass.config_entries.async_entries(DOMAIN)
     return entries[0] if entries else None
@@ -52,12 +68,26 @@ async def ws_get(hass,connection,message):
         connection.send_error(message["id"],"not_configured","Configure integration first")
         return
     registry=er.async_get(hass)
+    configured={eid for rule in parse_rules(profile_options(entry)["rules"]) for eid in rule.required_entities}
     entities=[]
     for state in hass.states.async_all():
-        if state.domain not in READ_DOMAINS or not connection.user.permissions.check_entity(state.entity_id,"read"):
+        if (state.domain not in READ_DOMAINS and state.entity_id not in configured) or not connection.user.permissions.check_entity(state.entity_id,"read"):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
+    # Show already configured, registered sources even when they have no live state.
+    # This is admin-only metadata, not a new Assist exposure.
+    present={e["id"] for e in entities}
+    for rule in parse_rules(profile_options(entry)["rules"]):
+        for eid in rule.required_entities:
+            if eid in present or not connection.user.permissions.check_entity(eid,"read"):
+                continue
+            row=registry.async_get(eid)
+            if row is not None:
+                entities.append({"id":eid,"label":row.name or row.original_name or eid,
+                    "aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",eid),
+                    "missing_state":True,"disabled":row.disabled_by is not None})
+                present.add(eid)
     connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"rules_sha256":rules_digest(profile_options(entry)["rules"]),"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list,vol.Optional("expected_rules_sha256"):str})
@@ -72,8 +102,7 @@ async def ws_save(hass,connection,message):
         return
     try:
         rules=parse_rules(message["rules"])
-        if any(hass.states.get(e) is None for r in rules for e in r.required_entities):
-            raise ValueError("Missing entity")
+        validate_sources(hass,rules)
         current=profile_options(entry)
         if "expected_rules_sha256" in message and rules_digest(current["rules"])!=message["expected_rules_sha256"]:
             connection.send_error(message["id"],"conflict","Rules changed; reload and review")
@@ -127,11 +156,19 @@ async def ws_test(hass,connection,message):
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
         rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
+        from .history_query import match_history
+        from homeassistant.util import dt as dt_util
         samples=[]
         for _ in range(message.get("repetitions",1)):
             start=time.monotonic()
-            result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
-            samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":dict(provider.last_metrics)})
+            historical=None if message.get("force_model",True) else match_history(message["text"],rules,dt_util.now())
+            if historical is not None:
+                result=[(historical.route,None)] if historical.window else [("unknown",None)]
+                metrics={"source":"history"}
+            else:
+                result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
+                metrics=dict(provider.last_metrics)
+            samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":metrics})
         # Same temporary provider for repetitions; never warm the live intent cache.
         payload={**samples[-1],"simulation":True}
         if len(samples)>1:
@@ -375,57 +412,20 @@ async def ws_history_preview(hass,connection,message):
         return
     from homeassistant.core import Context
     from homeassistant.util import dt as dt_util
-    from homeassistant.components.recorder import get_instance
-    from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
-    from datetime import timedelta
     from .executor import eligible
-    from .history_quality import parse_window, aggregate_hours, aggregate_energy_balance
-    from .data_quality import UNITS, QualityError
+    from .history_quality import parse_window
+    from .history_access import read_history
+    from .data_quality import QualityError
     try:
         options=profile_options(entry)
         context=Context(user_id=connection.user.id)
         rules=await eligible(hass,context,parse_rules(options["rules"]),options)
         rule=rules.get(message["route"])
-        if not rule or rule.attribute or rule.operation not in {"read","balance"}:
+        if not rule:
             raise Invalid("History requires an approved numeric read or balance")
         window=parse_window(message["start"],message["end"],dt_util.utcnow())
-        recorder=get_instance(hass)
-        op=message["aggregation"]
-        if rule.operation=="balance":
-            if op!="energy" or len(rule.history_sources)!=3:
-                raise Invalid("Historical balance requires three approved energy counters")
-            ids=rule.history_sources
-        elif op=="energy" and rule.history_sources:
-            ids=rule.history_sources
-        else:
-            ids=rule.entities
-        if any(not eid.startswith("sensor.") for eid in ids):
-            raise Invalid("History requires approved sensors")
-        def fetch():
-            by_id={m["statistic_id"]:m for m in list_statistic_ids(hass,set(ids))}
-            series=[]
-            for eid in ids:
-                metadata=by_id.get(eid)
-                if not metadata or metadata.get("source")!="recorder":
-                    raise QualityError("statistics_unavailable")
-                unit=metadata.get("display_unit_of_measurement")
-                if unit not in UNITS:
-                    raise QualityError("unit_mismatch")
-                if op=="energy":
-                    if not metadata.get("has_sum") or UNITS[unit][0]!="energy":
-                        raise QualityError("unsupported_aggregation")
-                elif int(metadata.get("mean_type") or 0)!=1:
-                    raise QualityError("unsupported_aggregation")
-                series.append(unit)
-            rows=statistics_during_period(hass,window.start-timedelta(hours=1),window.end,set(ids),"hour",None,{"sum"} if op=="energy" else {op})
-            if rule.operation=="balance":
-                return aggregate_energy_balance([(rows.get(eid,[]),unit) for eid,unit in zip(ids,series)],window)
-            return aggregate_hours(rows.get(ids[0],[]),window,op,series[0],"kWh" if op=="energy" else series[0])
-        result=await recorder.async_add_executor_job(fetch)
-        # Revalidate config and rights after the DB query, before returning values.
-        if profile_options(entry)!=options or rule!= (await eligible(hass,context,parse_rules(options["rules"]),options)).get(rule.id):
-            raise Invalid("Permission or configuration changed")
-        connection.send_result(message["id"],{"route":rule.id,"start":window.start.isoformat(),"end":window.end.isoformat(),"aggregation":op,"sources":list(ids),**result})
+        result=await read_history(hass,entry,context,rule,window,message["aggregation"],options)
+        connection.send_result(message["id"],result)
     except (Invalid,QualityError):
         connection.send_error(message["id"],"invalid_history","Invalid period, source, permission or statistics")
     except Exception:

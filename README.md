@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.13 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.14 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -57,6 +57,12 @@ Die Diagnose enthält Quellenstatus, ausgewählte Quelle, HA-Datenalter und Konf
 Qualitätsquellen können zusätzlich die explizite Messzeit aus dem festen Attribut `data_captured_at` statt der HA-Aktualisierungszeit verwenden. Optional genehmigte Status- und Empfangszeitpunkt-Sensoren prüfen Gültigkeit und Transportaktualität; ein frischer Empfang verjüngt keine alte Messung. Schätzungen werden ausdrücklich gekennzeichnet und sind keine bestätigte aktuelle Messung.
 
 `operand_quality` definiert bei einer Summe oder Leistungsbilanz je Operand ein Qualitätsprofil; `max_skew_seconds` begrenzt die Zeitdifferenz. Fehlende Operanden werden nicht mit Null aufgefüllt. `history_sources` ordnet einer freigegebenen Lese-Regel optional einen Energiezähler und einer Bilanz drei explizite Energiezähler in der Reihenfolge Bezug, Erzeugung, Einspeisung zu. Die historische Admin-Vorschau bilanziert nur gemeinsame vollständige, gültige Recorder-Stunden mit unmittelbar benachbarten Summenwerten. Alle zusätzlichen Entitäten werden in die Rechteprüfung einbezogen. Die Zuordnung bleibt ausdrücklich administrativ und lokal; keine automatische Entitätsfreigabe. Historische Sprachabfragen und Vor-Ort-Abnahme bleiben offen.
+
+## Historische Sprachabfragen und Quellenwiederherstellung (0.1.14)
+
+Ein Administrator kann einer vorhandenen Lese-Regel im JSON-Experteneditor bis zu zwölf exakte Fragevorlagen mit einem Platzhalter `{period}` und einer expliziten Aggregation (`energy`, `mean`, `min`, `max`) zuordnen. Beispiel: `"history_phrases":[{"phrase":"Wie viel Strom haben wir {period} verbraucht","aggregation":"energy"}]`. Energiewerte setzen eine zuvor genehmigte Zählerzuordnung (`history_sources`) voraus. Die Vorlagen aktivieren keine zusätzlichen Entitäten. Unterstützt sind unter anderem heute, gestern, vorgestern, letzte/diese Woche, letzten/diesen Monat, letztes/dieses Jahr, die letzten N Stunden/Tage/Wochen/Monate sowie Datumsbereiche im Format TT.MM.JJJJ. Maximal 366 Tage pro Abfrage. Die Auswertung verwendet dieselbe berechtigungsgeprüfte Recorder-Schicht wie die Diagnose, keine freie Datums- oder Entitätswahl durch das Modell. Mehrdeutige oder ungültige passende Vorlagen werden abgelehnt. Noch keine allgemeine semantische Erkennung aller historischen Formulierungen. Teilwerte werden nicht hochgerechnet; Statistikstunden sind kein Nachweis durchgehender Rohmessung.
+
+Der Regel-Editor akzeptiert registrierte, nicht deaktivierte Lesequellen auch ohne aktuellen HA-Zustand. Nicht registrierte fehlende Quellen und fehlende Steuerquellen bleiben gesperrt. Fehlende Messwerte werden nicht als Null ausgegeben. Qualitätsfehler erhalten kurze fachliche Hinweise. Bestehende Regeln ohne historische Fragevorlagen behalten ihr Verhalten. Vor-Ort-Abnahme und PV-Ersatzquelle bleiben offen.
 
 ## Testlabor
 

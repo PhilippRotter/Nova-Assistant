@@ -8,7 +8,11 @@ from .const import DEFAULTS
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_clauses, confirmation_answer, explicit_control, knowledge_safe
 from .confirmation import question
 from .feedback import failure_outcome
-from .executor import eligible, execute, msg
+from .executor import eligible, execute, msg, quality_failure
+from .history_query import match_history
+from .history_access import read_history
+from homeassistant.util import dt as dt_util
+from .data_quality import QualityError
 from .knowledge import answer_knowledge
 _LOGGER=logging.getLogger(__name__)
 
@@ -61,6 +65,33 @@ class NovaConversation(ConversationEntity):
                     answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
+            elif (historical:=match_history(user_input.text,rules,dt_util.now())) is not None:
+                stage="execution"
+                timings["source"]="history"
+                timings["routing_seconds"]=0
+                if historical.window is None:
+                    answer=msg(language,"Bitte nenne einen eindeutigen historischen Zeitraum von höchstens 366 Tagen.","Please specify an unambiguous historical period of at most 366 days.")
+                else:
+                    rule=rules[historical.route]
+                    plan=[(rule.id,None)]
+                    try:
+                        result=await read_history(self.hass,self.entry,user_input.context,rule,historical.window,historical.aggregation,self.options)
+                        if result["value"] is None:
+                            raise QualityError("statistics_unavailable")
+                        a=dt_util.as_local(historical.window.start).strftime("%d.%m.%Y %H:%M")
+                        b=dt_util.as_local(historical.window.end).strftime("%d.%m.%Y %H:%M")
+                        number=f'{result["value"]:.{rule.decimals if result["unit"]!="kWh" else 3}f}'
+                        if language.startswith("de"):
+                            number=number.replace(".",",")
+                        kind={"energy":msg(language,"Energie","Energy"),"mean":msg(language,"Mittelwert","Mean"),"min":msg(language,"Minimum","Minimum"),"max":msg(language,"Maximum","Maximum")}[historical.aggregation]
+                        answer=f'{rule.label}, {kind}, {a} – {b}: {number} {result["unit"]}.'
+                        if result["status"]!="complete":
+                            answer+=" "+msg(language,f'Teilwert: {result["coverage"]*100:.0f} Prozent Statistikabdeckung; nicht hochgerechnet.',f'Partial value: {result["coverage"]*100:.0f} percent statistics coverage; not extrapolated.')
+                        success=True
+                        outcome="success"
+                    except (Invalid,QualityError):
+                        outcome="data_unavailable"
+                        answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
             else:
                 history=[]
                 if self.options["history"]:
@@ -109,7 +140,7 @@ class NovaConversation(ConversationEntity):
                             except Exception as err:
                                 success=False
                                 outcome=failure_outcome(err,"execution")
-                                answers.append(msg(language,"Diese Abfrage oder Aktion war nicht verfügbar.","This request or action was unavailable."))
+                                answers.append(quality_failure(rules[rid],err,quality_details,language) or msg(language,"Diese Abfrage oder Aktion war nicht verfügbar.","This request or action was unavailable."))
                                 if writing:
                                     break
                                 continue
