@@ -8,8 +8,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
-from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve
+from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
+from .feedback import rules_digest, propose_read_alias
 
 async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
@@ -23,11 +24,13 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
     websocket_api.async_register_command(hass,ws_review_diagnostic)
+    websocket_api.async_register_command(hass,ws_preview_learning)
     websocket_api.async_register_command(hass,ws_profiles)
     websocket_api.async_register_command(hass,ws_profile_save)
     websocket_api.async_register_command(hass,ws_profile_export)
     websocket_api.async_register_command(hass,ws_profile_import)
     websocket_api.async_register_command(hass,ws_profile_activate)
+    websocket_api.async_register_command(hass,ws_profile_status)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -54,9 +57,9 @@ async def ws_get(hass,connection,message):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
-    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
+    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"rules_sha256":rules_digest(profile_options(entry)["rules"]),"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
-@websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list})
+@websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list,vol.Optional("expected_rules_sha256"):str})
 @websocket_api.async_response
 async def ws_save(hass,connection,message):
     if not connection.user.is_admin:
@@ -70,7 +73,11 @@ async def ws_save(hass,connection,message):
         rules=parse_rules(message["rules"])
         if any(hass.states.get(e) is None for r in rules for e in r.entities):
             raise ValueError("Missing entity")
-        options={**DEFAULTS,**entry.data,**entry.options,"rules":message["rules"]}
+        current=profile_options(entry)
+        if "expected_rules_sha256" in message and rules_digest(current["rules"])!=message["expected_rules_sha256"]:
+            connection.send_error(message["id"],"conflict","Rules changed; reload and review")
+            return
+        options={**current,"rules":message["rules"]}
         previous=dict(entry.options)
         hass.config_entries.async_update_entry(entry,options=options)
         if not await hass.config_entries.async_reload(entry.entry_id):
@@ -80,7 +87,7 @@ async def ws_save(hass,connection,message):
     except Exception:
         connection.send_error(message["id"],"invalid_config","Invalid rules or reload failed")
         return
-    connection.send_result(message["id"],{})
+    connection.send_result(message["id"],{"rules_sha256":rules_digest(message["rules"])})
 
 @websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("repetitions",default=1):vol.All(int,vol.Range(min=1,max=3)),vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80))})
 @websocket_api.async_response
@@ -233,7 +240,7 @@ def profile_options(entry):
     return {**DEFAULTS,**entry.data,**entry.options}
 
 def profile_response(options):
-    return {"active":options["router_prompt"],"profiles":profile_catalog(options["prompt_profiles"])}
+    return {"active":options["router_prompt"],"profiles":profile_catalog(options["prompt_profiles"]),"revision_heads":revision_heads(options["prompt_profiles"])}
 
 def commit_profile_options(hass,entry,options):
     # HA owns persistent config-entry storage. No .storage access, no HA restart.
@@ -317,3 +324,43 @@ async def ws_profile_activate(hass,connection,message):
         connection.send_result(message["id"],profile_response(options))
     except Exception as err:
         profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_status",vol.Required("profile"):str,vol.Required("action"):vol.In(["protect","unprotect","archive","restore","delete"]),vol.Required("expected_active"):str,vol.Required("expected_sha"):str,vol.Required("expected_archived"):bool,vol.Required("expected_protected"):bool,vol.Optional("confirm_delete",default=""):str})
+@websocket_api.async_response
+async def ws_profile_status(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    try:
+        options=profile_options(entry)
+        if options["router_prompt"]!=message["expected_active"]:
+            raise Invalid("Profile revision conflict")
+        options["prompt_profiles"]=change_status(options["prompt_profiles"],message["profile"],options["router_prompt"],
+            message["action"],message["expected_sha"],message["expected_archived"],message["expected_protected"],message["confirm_delete"])
+        commit_profile_options(hass,entry,options)
+        connection.send_result(message["id"],profile_response(options))
+    except Exception as err:
+        profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/preview_learning",vol.Required("record_id"):vol.All(str,vol.Length(min=32,max=32)),vol.Required("phrase"):vol.All(str,vol.Length(min=1,max=100))})
+@websocket_api.async_response
+async def ws_preview_learning(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from homeassistant.core import Context
+    from .executor import eligible
+    from .core import CONTROL_OPS
+    try:
+        options=profile_options(entry)
+        rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
+        if profile_options(entry)!=options:
+            raise Invalid("Rules changed; reload and review")
+        row=next((r for r in entry.runtime_data.diagnostics.snapshot() if r.get("id")==message["record_id"]),None)
+        if row is None:
+            raise Invalid("Diagnostic record expired or missing")
+        ids={rid for rid,rule in rules.items() if rule.operation not in CONTROL_OPS}
+        result=propose_read_alias(options["rules"],row,message["phrase"],ids)
+        connection.send_result(message["id"],result)
+    except Invalid:
+        connection.send_error(message["id"],"invalid_learning","Review or candidate rejected; check phrase, read target and duplicates")

@@ -22,7 +22,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.9','Local voice assistant · 0.1.9'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.10','Local voice assistant · 0.1.10'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
@@ -64,7 +64,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       this.field(advanced,t('Erlaubte HA-Benutzer-IDs (optional, je Zeile)','Allowed HA user IDs (optional, one per line)'),(r.users||[]).join('\n'),v=>r.users=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       const remove=this.button(t('Regel entfernen','Remove rule'),()=>{if(confirm(t('Regel wirklich entfernen?','Remove this rule?'))){this.rules.splice(index,1);this.render();}});remove.className='danger';advanced.append(remove);cards.append(card);
     }}
-    const save=this.button(t('Regeln speichern','Save rules'),async()=>{try{if(invalidExpert)throw Error(t('Ungültige JSON-Regeln','Invalid JSON rules'));save.disabled=true;await this._hass.callWS({type:'nova_assistant/save',rules:this.rules});status.textContent=t('Gespeichert','Saved');}catch(e){status.textContent=e.message||'Error';}finally{save.disabled=false;}});
+    const save=this.button(t('Regeln speichern','Save rules'),async()=>{try{if(invalidExpert)throw Error(t('Ungültige JSON-Regeln','Invalid JSON rules'));save.disabled=true;const result=await this._hass.callWS({type:'nova_assistant/save',rules:this.rules,...(this.data.rules_sha256?{expected_rules_sha256:this.data.rules_sha256}:{})});this.data.options.rules=structuredClone(this.rules);this.data.rules_sha256=result?.rules_sha256||this.data.rules_sha256;status.textContent=t('Gespeichert','Saved');}catch(e){status.textContent=e.message||'Error';}finally{save.disabled=false;}});
     const exportBtn=this.button(t('Regeln exportieren','Export rules'),()=>{const blob=new Blob([JSON.stringify({version:1,rules:this.rules},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=this.node('a');a.href=url;a.download='nova-rules.json';a.click();URL.revokeObjectURL(url);});
     const importBtn=this.node('input');importBtn.type='file';importBtn.accept='.json,application/json';importBtn.onchange=async()=>{try{const f=importBtn.files[0];if(!f||f.size>200000)throw Error('Invalid file');const obj=JSON.parse(await f.text());if(obj.version!==1||!Array.isArray(obj.rules))throw Error('Invalid version');this.rules=obj.rules;this.render();}catch(e){status.textContent=e.message;}};
     save.className='primary';const savebar=this.node('div');savebar.className='savebar';savebar.append(save,status);const backup=this.node('details');backup.append(this.node('summary',t('Import / Export','Import / Export')),exportBtn,importBtn);sec.append(backup,savebar);pages.intents.append(sec);
@@ -75,17 +75,18 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const modelB=this.node('input');modelB.placeholder=t('Zweites Modell für Vergleich','Second model for comparison');
     const expected=this.node('textarea');expected.placeholder=t('Erwartete Intent-IDs je Zeile, mehrere mit Komma; leer = nur Laufzeit','Expected intent IDs per line, comma-separated; blank = latency only');
     const results=[];const benchmarkRuns=[];
-    const profileLabel=r=>r.name+(r.builtin?' · '+t('Fest eingebaut','Built in'):' · r'+r.revision)+(r.id===this.library.active?' · '+t('Aktiv','Active'):'');
-    const profiles=this.library.profiles.map(r=>[r.id,profileLabel(r)]);
+    const profileLabel=r=>r.name+(r.builtin?' · '+t('Fest eingebaut','Built in'):' · r'+r.revision)+(r.id===this.library.active?' · '+t('Aktiv','Active'):'')+(r.protected?' · '+t('Geschützt','Protected'):'')+(r.archived?' · '+t('Archiv','Archived'):'');
+    const profiles=this.library.profiles.filter(r=>!r.archived).map(r=>[r.id,profileLabel(r)]);
     const profileBlock=this.node('div');const profileA=this.pick(profileBlock,t('Prompt-Profil A','Prompt profile A'),profiles,this.library.active,()=>{});const profileB=this.pick(profileBlock,t('Prompt-Profil B','Prompt profile B'),profiles,this.library.active,()=>{});
     profileA.setAttribute('aria-label',t('Prompt-Profil A','Prompt profile A'));profileB.setAttribute('aria-label',t('Prompt-Profil B','Prompt profile B'));
-    const updateTestProfiles=()=>{for(const select of [profileA,profileB]){const value=select.value;select.replaceChildren();for(const r of this.library.profiles){const option=this.node('option',profileLabel(r));option.value=r.id;select.append(option);}select.value=this.library.profiles.some(r=>r.id===value)?value:this.library.active;}};
+    const updateTestProfiles=()=>{for(const select of [profileA,profileB]){const value=select.value;select.replaceChildren();for(const r of this.library.profiles.filter(r=>!r.archived)){const option=this.node('option',profileLabel(r));option.value=r.id;select.append(option);}select.value=this.library.profiles.some(r=>r.id===value&&!r.archived)?value:this.library.active;}};
     const promptSection=this.node('section');pages.profiles.append(promptSection);
     const renderLibrary=(selected=this.library.active,message='')=>{
       promptSection.replaceChildren(this.node('h2',t('Prompt-Profile','Prompt profiles')));
       const note=this.node('p',t('Profile werden lokal gespeichert. Speichern oder Importieren aktiviert nichts. Alte Revisionen bleiben unverändert.','Profiles are stored locally. Saving or importing does not activate anything. Old revisions remain immutable.'));note.className='notice';promptSection.append(note);
       promptSection.append(this.node('p',t('Aktiv: ','Active: ')+this.library.active));
-      const available=[['',t('Neues Profil','New profile')],...this.library.profiles.map(r=>[r.id,profileLabel(r)])];
+      this.field(promptSection,t('Archivierte Revisionen anzeigen','Show archived revisions'),!!this.showArchived,v=>{this.showArchived=v;renderLibrary(v?selected:this.library.active);},'checkbox');
+      const available=[['',t('Neues Profil','New profile')],...this.library.profiles.filter(r=>this.showArchived||!r.archived).map(r=>[r.id,profileLabel(r)])];
       const pick=this.pick(promptSection,t('Profil / Revision','Profile / revision'),available,selected,v=>renderLibrary(v));
       const row=this.library.profiles.find(r=>r.id===selected);
       const slug=this.field(promptSection,t('Profil-ID (a–z, 0–9, _)','Profile ID (a–z, 0–9, _)'),row?.slug||'',()=>{});
@@ -97,10 +98,10 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       const hint=this.node('p',t('Intent-Katalog, JSON-Schema und Ausführungsvalidierung werden weiterhin von Nova vorgegeben.','The intent catalog, JSON schema and execution validation are still supplied by Nova.'));hint.className='muted';promptSection.append(hint);
       const status=this.node('p',message);status.setAttribute('role','status');
       const actions=this.node('div');actions.className='actions';
-      const latest=s=>Math.max(0,...this.library.profiles.filter(r=>r.slug===s).map(r=>r.revision));
+      const latest=s=>this.library.revision_heads?.[s]??Math.max(0,...this.library.profiles.filter(r=>r.slug===s).map(r=>r.revision));
       let busy=false;let changed=false;for(const el of [slug,name,instructions])el.addEventListener('input',()=>{changed=true;});
       const run=async fn=>{if(busy)return;busy=true;const controls=[...promptSection.querySelectorAll('button,input,select,textarea')].map(b=>[b,b.disabled]);for(const [b] of controls)b.disabled=true;try{await fn();}catch(e){status.textContent=e.code==='conflict'?t('Konflikt: Seite neu laden und erneut prüfen.','Conflict: refresh and review again.'):t('Profilvorgang fehlgeschlagen: ','Profile operation failed: ')+(e.message||e.code||'Error');}finally{busy=false;for(const [b,was] of controls)b.disabled=was;}};
-      const accept=(result,msg)=>{this.library={active:result.active,profiles:result.profiles};this.data.options.router_prompt=result.active;updateTestProfiles();renderLibrary(result.saved||selected,msg);};
+      const accept=(result,msg)=>{this.library={active:result.active,profiles:result.profiles,revision_heads:result.revision_heads};this.data.options.router_prompt=result.active;updateTestProfiles();renderLibrary(result.saved||(result.profiles.some(r=>r.id===selected&&(this.showArchived||!r.archived))?selected:result.active),msg);};
       const save=this.button(t('Als neue Revision speichern','Save as new revision'),()=>run(async()=>{
         const key=slug.value.trim();if(!key||!name.value.trim()||!instructions.value.trim())throw Error(t('Alle Felder ausfüllen.','Complete all fields.'));
         const revision=latest(key);
@@ -109,10 +110,22 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
         accept(result,t('Revision gespeichert – nicht aktiviert.','Revision saved – not activated.'));
       }));save.className='primary';save.dataset.profileSave='true';save.disabled=!!row?.builtin;actions.append(save);
       if(row){
-        actions.append(this.button(t('Duplizieren','Duplicate'),()=>{renderLibrary('');const inputs=promptSection.querySelectorAll('input');inputs[0].value=(row.slug||row.id).slice(0,27)+'_copy';inputs[1].value=row.name+' (Kopie)';promptSection.querySelector('textarea').value=row.instructions;}));
+        actions.append(this.button(t('Duplizieren','Duplicate'),()=>{renderLibrary('');const inputs=promptSection.querySelectorAll('input:not([type=checkbox])');inputs[0].value=(row.slug||row.id).slice(0,27)+'_copy';inputs[1].value=row.name+' (Kopie)';promptSection.querySelector('textarea').value=row.instructions;}));
         actions.append(this.button(t('JSON exportieren','Export JSON'),()=>run(async()=>{if(changed&&!confirm(t('Nur die gespeicherte Revision exportieren?','Export the saved revision only?')))return;const payload=await this._hass.callWS({type:'nova_assistant/profile_export',profile:row.id});const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-prompt-'+(row.slug||row.id)+'-r'+(row.revision||0)+'.json';a.click();URL.revokeObjectURL(url);})));
-        if(row.id!==this.library.active)actions.append(this.button(t('Diese Revision aktivieren','Activate this revision'),()=>run(async()=>{if(!confirm(t('Gespeicherte Revision jetzt aktivieren? Nur nach erfolgreichem Test empfohlen.','Activate saved revision now? Recommended only after successful testing.')))return;const result=await this._hass.callWS({type:'nova_assistant/profile_activate',profile:row.id,expected_active:this.library.active});accept(result,t('Aktiviert – kein HA-Neustart.','Activated – no HA restart.'));})));
-        actions.append(this.button(t('Im Testlabor auswählen','Select in test lab'),()=>{profileB.value=row.id;showTab('test');}));
+        if(row.id!==this.library.active&&!row.archived)actions.append(this.button(t('Diese Revision aktivieren','Activate this revision'),()=>run(async()=>{if(!confirm(t('Gespeicherte Revision jetzt aktivieren? Nur nach erfolgreichem Test empfohlen.','Activate saved revision now? Recommended only after successful testing.')))return;const result=await this._hass.callWS({type:'nova_assistant/profile_activate',profile:row.id,expected_active:this.library.active});accept(result,t('Aktiviert – kein HA-Neustart.','Activated – no HA restart.'));})));
+        if(!row.archived)actions.append(this.button(t('Im Testlabor auswählen','Select in test lab'),()=>{profileB.value=row.id;showTab('test');}));
+        if(!row.builtin){
+          const change=(action,confirmDelete='')=>run(async()=>{
+            if(changed&&!confirm(t('Ungespeicherte Eingaben verwerfen?','Discard unsaved edits?')))return;
+            const result=await this._hass.callWS({type:'nova_assistant/profile_status',profile:row.id,action,expected_active:this.library.active,expected_sha:row.sha256,expected_archived:!!row.archived,expected_protected:!!row.protected,confirm_delete:confirmDelete});
+            accept(result,t('Bibliothek aktualisiert – aktiver Prompt unverändert.','Library updated – active prompt unchanged.'));
+          });
+          if(!row.archived)actions.append(this.button(row.protected?t('Schutz aufheben','Unprotect'):t('Als Backup schützen','Protect as backup'),()=>{if(!row.protected||confirm(t('Backup-Schutz wirklich aufheben?','Remove backup protection?')))change(row.protected?'unprotect':'protect');}));
+          if(row.archived){
+            actions.append(this.button(t('Wiederherstellen','Restore'),()=>change('restore')));
+            const remove=this.button(t('Endgültig löschen','Permanently delete'),()=>{const typed=prompt(t('Zuerst JSON exportieren und sicher aufbewahren. Zum endgültigen Löschen die Profil-ID eingeben: ','Export JSON and store it safely first. To permanently delete, type the profile ID: ')+row.id);if(typed===row.id)change('delete',typed);});remove.className='danger';actions.append(remove);
+          }else if(!row.protected&&row.id!==this.library.active)actions.append(this.button(t('Archivieren','Archive'),()=>{if(confirm(t('Inaktive Revision archivieren? Sie kann später wiederhergestellt werden.','Archive inactive revision? It can be restored later.')))change('archive');}));
+        }
       }
       promptSection.append(actions);
       const importBox=this.node('details');importBox.append(this.node('summary',t('JSON importieren','Import JSON')));
@@ -176,6 +189,17 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
         const result=this.node('p',r.review?reviewLabels[r.review]:t('Noch nicht bewertet','Not reviewed'));
         const save=this.button(t('Bewertung speichern','Save review'),async()=>{save.disabled=true;try{await this._hass.callWS({type:'nova_assistant/review_diagnostic',record_id:r.id,verdict,expected_route:verdict==='incorrect'?(expected||null):null});result.textContent=t('Gespeichert – keine Regeländerung','Saved – no rule change');}catch(e){result.textContent=e.message||'Error';}finally{save.disabled=false;}});
         row.append(save,result);
+        if(r.review==='incorrect'&&r.expected_route){
+          const learn=this.node('details');learn.append(this.node('summary',t('Lesephrase lernen','Learn read phrase')));
+          learn.append(this.node('p',t('Nur eine eigenständige, eindeutig gemeinte Leseanfrage übernehmen. Das Speichern der Bewertung allein ändert nichts.','Only use one standalone, unambiguous read request. Saving the review alone changes nothing.')));
+          const phrase=this.field(learn,t('Bestätigte genaue Lesephrase','Confirmed exact read phrase'),r.utterance||'',()=>{});phrase.maxLength=100;
+          const proposalStatus=this.node('p');let proposal=null;
+          const stage=this.button(t('In Regelentwurf übernehmen','Stage in rule draft'),()=>{if(!proposal)return;if(JSON.stringify(this.rules)!==JSON.stringify(this.data.options.rules)||this.data.rules_sha256!==proposal.base_sha256){proposalStatus.textContent=t('Regeln geändert – erst speichern oder neu laden.','Rules changed – save or reload first.');return;}if(!confirm(t('Geprüften Alias nur als Entwurf übernehmen? Anschließend Regeln bewusst speichern.','Stage verified alias only? Explicitly save the rules afterwards.')))return;this.rules=structuredClone(proposal.rules);this.tab='intents';this.openRules.add(r.expected_route);this.render();});stage.disabled=true;
+          const exportCase=this.button(t('Testfall exportieren','Export test case'),()=>{if(!proposal)return;const url=URL.createObjectURL(new Blob([JSON.stringify({cases:[proposal.case]},null,2)],{type:'application/json'}));const a=this.node('a');a.href=url;a.download='nova-local-regression.json';a.click();URL.revokeObjectURL(url);});exportCase.disabled=true;
+          phrase.oninput=()=>{proposal=null;stage.disabled=true;exportCase.disabled=true;proposalStatus.textContent='';};
+          const preview=this.button(t('Vorschlag prüfen','Check proposal'),async()=>{preview.disabled=true;const original=phrase.value;try{const candidate=await this._hass.callWS({type:'nova_assistant/preview_learning',record_id:r.id,phrase:original});if(phrase.value!==original)return;proposal=candidate;proposalStatus.textContent=t('Schnellpfad-Simulation: ','Fast-path simulation: ')+candidate.case.text+' → '+candidate.case.expected.join(', ')+t(' · noch nicht gespeichert',' · not saved');stage.disabled=false;exportCase.disabled=false;}catch(e){proposal=null;stage.disabled=true;exportCase.disabled=true;proposalStatus.textContent=e.message||'Error';}finally{preview.disabled=false;}});
+          learn.append(preview,proposalStatus,stage,exportCase);row.append(learn);
+        }
       }
       details.append(row);
     }

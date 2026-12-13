@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.10 – Phase 3: kontrollierte Lernvorschläge und Prompt-Verwaltung
+
+- Manuell bestätigte Lesephrase aus einer expliziten Diagnosekorrektur als geprüfter Schnellpfad-Alias-Entwurf; keine automatische Übernahme.
+- Lokaler Regressionstestfall-Export und Konfliktprüfung beim Speichern des Regelentwurfs.
+- Archivierung, Wiederherstellung und Schutz von Backup-Revisionen; endgültige Löschung ausschließlich archivierter, ungeschützter, inaktiver Revisionen mit ID-Bestätigung.
+- Unveränderte fortlaufende Revisionsnummern durch Platzhalter; kein automatischer Eingriff in bestehende Bibliotheken oder Gerätesteuerung.
+- Regressionstests für Vorschläge, Duplikate, veraltete Regelstände und die Bibliotheksverwaltung.
+
 ## 0.1.9 – Phase 3: differenzierte Diagnose und Feedback
 
 - Technische Verarbeitungsergebnisse getrennt von manueller semantischer Bewertung; keine rückwirkende Annahme der Korrektheit.

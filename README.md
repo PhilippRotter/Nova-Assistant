@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.9 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.10 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -35,6 +35,12 @@ Die lokale Diagnose zeigt p50/p95 getrennt für Schnellpfad, Cache und Ollama so
 ## Diagnose und Feedback (0.1.9)
 
 Die lokale Diagnose unterscheidet technische Verarbeitungsergebnisse (u. a. Daten nicht verfügbar, unbekannte Zuordnung, ungültige Modellantwort, Timeout, Bestätigung und teilweise erfolgreiche Verarbeitung). Eine erfolgreiche Verarbeitung ist kein Nachweis der inhaltlichen Korrektheit. Administratoren können neue Diagnoseeinträge ausdrücklich als korrekt, falsch oder unklar bewerten und bei einer falschen Zuordnung optional einen freigegebenen Lese-Intent als Korrektur markieren. Bewertungen sind lokale Annotationen, verändern keine Regeln und führen keine Aktionen aus. Alte Einträge ohne Kategorie werden nicht rückwirkend klassifiziert. Die Aufbewahrungsfrist und die Löschfunktion gelten auch für Bewertungen. Gesprächsinhalte bleiben standardmäßig deaktiviert; ohne Text nur bekannte konkrete Anfragen bewerten. Exportierbare HA-Diagnose enthält ausschließlich aggregierte Zähler und Laufzeiten, keine Einzelbewertungen, Intent-IDs oder Gesprächsinhalte.
+
+## Kontrollierte Lernvorschläge und Prompt-Archiv (0.1.10)
+
+Eine als falsch bewertete Anfrage mit zugeordnetem erwartetem Lese-Intent kann als konkrete, vom Administrator bestätigte eigenständige Lesephrase geprüft werden. Der Vorschlag wird gegen alle vorhandenen Aliasnamen und den berechtigten Regelkatalog geprüft. Die Simulation führt keine Aktionen aus. Erst die bewusste Übernahme in den Regelentwurf und das separate Speichern aktivieren den neuen Schnellpfad-Alias. Der Editor schützt den zugrunde liegenden Regelstand per SHA-256 vor veralteten Entwürfen. Ein lokaler Regressionstestfall kann exportiert werden; der Export ist keine vollständige Modellabnahme. Keine automatische Speicherung von Gesprächsinhalten oder selbsttätige Korrektur aus Modellantworten.
+
+Im Prompt-Tab können inaktive Revisionen archiviert, wiederhergestellt und nach vorherigem JSON-Export sowie ausdrücklicher ID-Bestätigung endgültig gelöscht werden. Aktive und als Backup geschützte Revisionen sind vom Archivieren/Löschen ausgeschlossen; mindestens eine auswählbare benutzerdefinierte Rückfallrevision bleibt erhalten, wenn eine Archivierung erfolgt. Beim Löschen bleibt nur die Revisions-ID als Platzhalter bestehen, damit Nummern nicht wiederverwendet werden. Archivierte Profile sind standardmäßig ausgeblendet und nicht im Testlabor auswählbar. Das Limit von 100 Revisionsnummern einschließlich gelöschter Platzhalter bleibt bestehen. Export/Import stellt Inhalte als neue Revision wieder her. Sobald Archiv-/Schutzstatus oder Löschplatzhalter gespeichert wurden, ist ein Downgrade auf ältere Versionen ohne Wiederherstellung des vorherigen Bibliotheksstands nicht kompatibel.
 
 ## Testlabor
 

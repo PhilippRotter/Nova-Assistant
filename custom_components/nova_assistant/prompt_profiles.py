@@ -29,13 +29,20 @@ def validate_library(records):
     seen=set()
     latest={}
     for row in records:
-        if not isinstance(row,dict) or set(row)!={"slug","revision","name","instructions"}:
+        if not isinstance(row,dict):
             raise Invalid("Invalid profile revision")
+        keys=set(row)
+        deleted=keys=={"slug","revision","deleted"} and row.get("deleted") is True
+        if not deleted and (not {"slug","revision","name","instructions"}<=keys or keys-{"slug","revision","name","instructions","archived","protected"}):
+            raise Invalid("Invalid profile revision")
+        if not deleted and (any(type(row[k]) is not bool for k in ("archived","protected") if k in row) or (row.get("archived") and row.get("protected"))):
+            raise Invalid("Invalid profile status")
         slug,rev=row["slug"],row["revision"]
         if not isinstance(slug,str) or not SLUG.fullmatch(slug) or type(rev) is not int or not 1<=rev<=MAX_REVISIONS:
             raise Invalid("Invalid profile ID")
-        validate_text(row["name"],80)
-        validate_text(row["instructions"],MAX_INSTRUCTIONS)
+        if not deleted:
+            validate_text(row["name"],80)
+            validate_text(row["instructions"],MAX_INSTRUCTIONS)
         if (slug,rev) in seen or rev!=latest.get(slug,0)+1:
             raise Invalid("Invalid revision history")
         seen.add((slug,rev))
@@ -43,7 +50,7 @@ def validate_library(records):
     return records
 
 def choices(records):
-    return (*PROFILES,*(reference(r["slug"],r["revision"]) for r in validate_library(records)))
+    return (*PROFILES,*(reference(r["slug"],r["revision"]) for r in validate_library(records) if not r.get("deleted") and not r.get("archived")))
 
 def create_revision(records,slug,name,instructions,expected_revision):
     validate_library(records)
@@ -61,6 +68,8 @@ def catalog(records):
         text=build_prompt({},profile).rsplit("\n",1)[0]
         result.append({"id":profile,"name":profile,"builtin":True,"instructions":text,"sha256":digest(text)})
     for r in validate_library(records):
+        if r.get("deleted"):
+            continue
         result.append({**r,"id":reference(r["slug"],r["revision"]),"builtin":False,"sha256":digest(r["instructions"])})
     return result
 
@@ -70,8 +79,8 @@ def resolve(records,profile,rules):
         instructions=prompt.rsplit("\n",1)[0]
     else:
         row=next((r for r in validate_library(records) if reference(r["slug"],r["revision"])==profile),None)
-        if row is None:
-            raise Invalid("Unknown prompt profile")
+        if row is None or row.get("deleted") or row.get("archived"):
+            raise Invalid("Unknown or archived prompt profile")
         instructions=row["instructions"]
         # The catalog is generated from authorized rules, never from imported data.
         prompt= instructions+"\n"+build_prompt(rules,"legacy").rsplit("\n",1)[1]
@@ -92,3 +101,49 @@ def import_profile(records,payload,slug,expected_revision):
     if type(payload["source_revision"]) is not int or not 0<=payload["source_revision"]<=MAX_REVISIONS or not isinstance(payload["slug"],str) or not SLUG.fullmatch(payload["slug"]):
         raise Invalid("Invalid profile export")
     return create_revision(records,slug,payload["name"],instructions,expected_revision)
+
+def revision_heads(records):
+    """Retain monotonically increasing IDs even after permanent deletion."""
+    heads={}
+    for row in validate_library(records):
+        heads[row["slug"]]=row["revision"]
+    return heads
+
+def change_status(records,profile,active,action,expected_sha,expected_archived,expected_protected,confirm_delete=""):
+    """Atomic pure transformation; never edit instructions or remove revision IDs."""
+    validate_library(records)
+    if action not in {"protect","unprotect","archive","restore","delete"}:
+        raise Invalid("Invalid profile status action")
+    index=next((i for i,r in enumerate(records) if reference(r["slug"],r["revision"])==profile and not r.get("deleted")),None)
+    if index is None:
+        raise Invalid("Unknown or built-in prompt profile")
+    row=records[index]
+    if (digest(row["instructions"])!=expected_sha or
+            bool(row.get("archived"))!=expected_archived or
+            bool(row.get("protected"))!=expected_protected):
+        raise Invalid("Profile revision conflict")
+    changed=dict(row)
+    if action=="protect":
+        if row.get("archived"):
+            raise Invalid("Restore before protecting")
+        changed["protected"]=True
+    elif action=="unprotect":
+        changed.pop("protected",None)
+    elif action=="archive":
+        if profile==active or row.get("protected"):
+            raise Invalid("Active or protected profile")
+        # Always leave a custom rollback choice if one exists.
+        alternatives=[r for r in records if r is not row and not r.get("deleted") and not r.get("archived")
+                      and reference(r["slug"],r["revision"])!=active]
+        if not alternatives:
+            raise Invalid("Keep at least one selectable custom rollback revision")
+        changed["archived"]=True
+    elif action=="restore":
+        changed.pop("archived",None)
+    else:
+        if profile==active or row.get("protected") or not row.get("archived") or confirm_delete!=profile:
+            raise Invalid("Archive and explicitly confirm deletion first")
+        changed={"slug":row["slug"],"revision":row["revision"],"deleted":True}
+    updated=list(records)
+    updated[index]=changed
+    return validate_library(updated)
