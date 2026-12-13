@@ -22,7 +22,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.13','Local voice assistant · 0.1.13'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.14','Local voice assistant · 0.1.14'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
@@ -33,7 +33,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const shortcuts=this.node('div');shortcuts.className='actions';shortcuts.append(this.button(t('Intents verwalten','Manage intents'),()=>showTab('intents')),this.button(t('Modelle testen','Test models'),()=>showTab('test')));overview.append(shortcuts);pages.overview.append(overview);
     const sec=this.node('section');sec.append(this.node('h2',t('Intents','Intents')));
     const status=this.node('p');let invalidExpert=false;const catalog=this.data.entities.filter(e=>e.exposed||this.data.options.exposure==='nova');
-    const choices=catalog.map(e=>[e.id,e.label+' · '+e.id]);
+    const choices=catalog.map(e=>[e.id,e.label+(e.missing_state?' · '+t('Kein aktueller Zustand','No live state'):'')+' · '+e.id]);
     const search=this.field(sec,t('Entität suchen','Search entities'),'',()=>{});
     const entitySelect=this.pick(sec,t('Entität als Vorschlag','Entity suggestion'),[['','—'],...choices],'',()=>{});
     search.oninput=()=>{const q=search.value.toLowerCase();entitySelect.replaceChildren();for(const [v,n] of [['','—'],...choices.filter(([id,label])=>(id+' '+label).toLowerCase().includes(q)).slice(0,300)]){const o=this.node('option',n);o.value=v;entitySelect.append(o);}};
