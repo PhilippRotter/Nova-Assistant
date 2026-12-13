@@ -43,6 +43,7 @@ class Source:
     status_value: str = ""
     receipt_entity: str = ""
     receipt_max_age: int = 0
+    status_max_age: int = 0
 
 @dataclass(frozen=True)
 class Quality:
@@ -51,6 +52,7 @@ class Quality:
     maximum: float
     tolerance: float
     sources: tuple[Source,...]
+    conflict_policy: str = "prefer"
 
 @dataclass(frozen=True)
 class Sample:
@@ -61,6 +63,7 @@ class Sample:
     captured: datetime | None = None
     status: str | None = None
     receipt: datetime | None = None
+    status_reported: datetime | None = None
 
 @dataclass(frozen=True)
 class Result:
@@ -75,8 +78,12 @@ class Result:
 def parse_quality(raw,primary):
     if raw is None:
         return None
-    if not isinstance(raw,dict) or set(raw)!={"unit","minimum","maximum","tolerance","sources"}:
+    required_fields={"unit","minimum","maximum","tolerance","sources"}
+    if not isinstance(raw,dict) or not required_fields<=set(raw) or set(raw)-required_fields-{"conflict_policy"}:
         raise QualityError("invalid_quality_config")
+    policy=raw.get("conflict_policy","prefer")
+    if policy not in ("prefer","reject"):
+        raise QualityError("invalid_conflict_policy")
     unit=raw["unit"]
     if not isinstance(unit,str) or unit not in UNITS:
         raise QualityError("invalid_quality_unit")
@@ -91,7 +98,7 @@ def parse_quality(raw,primary):
     sources=[]
     for row in rows:
         required={"entity_id","max_age","kind","clock"}
-        if not isinstance(row,dict) or not required<=set(row) or set(row)-required-{"status_entity","status_value","receipt_entity","receipt_max_age"}:
+        if not isinstance(row,dict) or not required<=set(row) or set(row)-required-{"status_entity","status_value","receipt_entity","receipt_max_age","status_max_age"}:
             raise QualityError("invalid_quality_source")
         eid,age,kind,clock=(row[k] for k in ("entity_id","max_age","kind","clock"))
         if (not isinstance(eid,str) or not ENTITY.fullmatch(eid) or
@@ -102,6 +109,9 @@ def parse_quality(raw,primary):
         status_value=row.get("status_value","")
         receipt_entity=row.get("receipt_entity","")
         receipt_max_age=row.get("receipt_max_age",0)
+        status_max_age=row.get("status_max_age",0)
+        if type(status_max_age) is not int or not 0<=status_max_age<=604800 or (status_max_age and not status_entity):
+            raise QualityError("invalid_quality_guard")
         if (not isinstance(status_entity,str) or not isinstance(status_value,str) or
             bool(status_entity)!=bool(status_value) or
             (status_entity and (not ENTITY.fullmatch(status_entity) or not status_entity.startswith("sensor.") or
@@ -113,10 +123,10 @@ def parse_quality(raw,primary):
             raise QualityError("invalid_quality_guard")
         if (status_entity and status_entity==eid) or (receipt_entity and receipt_entity in (eid,status_entity)):
             raise QualityError("invalid_quality_guard")
-        sources.append(Source(eid,age,kind,clock,status_entity,status_value,receipt_entity,receipt_max_age))
+        sources.append(Source(eid,age,kind,clock,status_entity,status_value,receipt_entity,receipt_max_age,status_max_age))
     if sources[0].entity_id!=primary or len({s.entity_id for s in sources})!=len(sources):
         raise QualityError("invalid_quality_primary")
-    return Quality(unit,low,high,tolerance,tuple(sources))
+    return Quality(unit,low,high,tolerance,tuple(sources),policy)
 
 def quality_entities(config):
     """Include explicit validation inputs in the same read authorization boundary."""
@@ -153,6 +163,11 @@ def select_quality(config,samples,now):
         if source.status_entity and sample.status!=source.status_value:
             statuses.append((source.entity_id,"invalid_source_status"))
             continue
+        if source.status_max_age:
+            status_age=age_seconds(now,sample.status_reported)
+            if status_age is None or not 0<=status_age<=source.status_max_age:
+                statuses.append((source.entity_id,"stale_source_status"))
+                continue
         if source.receipt_entity:
             receipt_age=age_seconds(now,sample.receipt)
             if receipt_age is None or not 0<=receipt_age<=source.receipt_max_age:
@@ -183,5 +198,7 @@ def select_quality(config,samples,now):
         return Result(None,None,None,None,"unavailable",tuple(statuses))
     source,value,age=valid[0]
     conflict=any(abs(value-other)>config.tolerance for _,other,_ in valid[1:])
+    if conflict and config.conflict_policy=="reject":
+        return Result(None,None,None,None,"conflict_unresolved",tuple(statuses))
     status="conflict" if conflict else "fallback" if source!=config.sources[0] else "ok"
     return Result(value,source.entity_id,source.kind,age,status,tuple(statuses),source.clock)
