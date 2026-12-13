@@ -53,6 +53,7 @@ class Quality:
     tolerance: float
     sources: tuple[Source,...]
     conflict_policy: str = "prefer"
+    pv_missing_zero: bool = False
 
 @dataclass(frozen=True)
 class Sample:
@@ -79,7 +80,7 @@ def parse_quality(raw,primary):
     if raw is None:
         return None
     required_fields={"unit","minimum","maximum","tolerance","sources"}
-    if not isinstance(raw,dict) or not required_fields<=set(raw) or set(raw)-required_fields-{"conflict_policy"}:
+    if not isinstance(raw,dict) or not required_fields<=set(raw) or set(raw)-required_fields-{"conflict_policy","pv_missing_zero"}:
         raise QualityError("invalid_quality_config")
     policy=raw.get("conflict_policy","prefer")
     if policy not in ("prefer","reject"):
@@ -92,6 +93,9 @@ def parse_quality(raw,primary):
         raise QualityError("invalid_quality_bounds")
     if UNITS[unit][0]=="percent" and (low<0 or high>100):
         raise QualityError("invalid_percent_bounds")
+    pv_zero=raw.get("pv_missing_zero",False)
+    if type(pv_zero) is not bool or (pv_zero and (UNITS[unit][0]!="power" or low!=0)):
+        raise QualityError("invalid_pv_zero_policy")
     rows=raw["sources"]
     if not isinstance(rows,list) or not 1<=len(rows)<=5:
         raise QualityError("invalid_quality_sources")
@@ -126,7 +130,7 @@ def parse_quality(raw,primary):
         sources.append(Source(eid,age,kind,clock,status_entity,status_value,receipt_entity,receipt_max_age,status_max_age))
     if sources[0].entity_id!=primary or len({s.entity_id for s in sources})!=len(sources):
         raise QualityError("invalid_quality_primary")
-    return Quality(unit,low,high,tolerance,tuple(sources),policy)
+    return Quality(unit,low,high,tolerance,tuple(sources),policy,pv_zero)
 
 def quality_entities(config):
     """Include explicit validation inputs in the same read authorization boundary."""
@@ -195,6 +199,9 @@ def select_quality(config,samples,now):
         statuses.append((source.entity_id,"valid"))
         valid.append((source,n,age))
     if not valid:
+        if config.pv_missing_zero:
+            # Explicit installation policy, not a measured zero or a historical sample.
+            return Result(0.0,None,"estimated",None,"pv_zero_assumed",tuple(statuses))
         return Result(None,None,None,None,"unavailable",tuple(statuses))
     source,value,age=valid[0]
     conflict=any(abs(value-other)>config.tolerance for _,other,_ in valid[1:])
