@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.14 – Phase 2: historische Sprachabfragen und robuste Lesequellen
+
+- Explizite historische Fragevorlagen für bestehende freigegebene Lese-Intents, deterministische Kalenderzeiträume und gemeinsamer Recorder-Zugriff mit Rechteprüfung.
+- Ungültige und mehrdeutige Zeiträume ablehnen; Teilwerte mit Statistikabdeckung kennzeichnen.
+- Registrierte, vorübergehend fehlende Lesequellen im Regel-Editor zulassen; unbekannte, deaktivierte und fehlende Steuerquellen weiterhin ablehnen.
+- Konkretere Meldungen zu fehlenden, veralteten und zeitlich nicht vergleichbaren Messwerten.
+- Gezielte Tests für Kalendergrenzen, DST, historische Modellumgehung und Quellenvalidierung. Keine neuen Entitätsfreigaben.
+
 ## 0.1.13 – Phase 2: Quellenherkunft und Energiebilanzen
 
 - Tatsächlicher Messzeitpunkt getrennt vom HA-Zeitstempel und optionalem Empfangszeitpunkt, explizite Gültigkeitsprüfung von Quellen.
