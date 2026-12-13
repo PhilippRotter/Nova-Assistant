@@ -4,7 +4,7 @@ from collections import deque, OrderedDict
 from contextvars import ContextVar
 import hashlib
 import time
-from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan, CONTROL_OPS, looks_like_control
+from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan, CONTROL_OPS, looks_like_read_command
 from .prompt_profiles import resolve
 
 CACHE_LIMIT = 128
@@ -111,7 +111,7 @@ class Ollama:
             raise Invalid("Intent catalog exceeds the configured context budget")
         key = None
         # Context-dependent requests, benchmark calls and command-like input bypass the cache.
-        if not force_model and not history and 0 < len(text) <= 2000 and not looks_like_control(text):
+        if not force_model and not history and 0 < len(text) <= 2000 and not looks_like_read_command(text):
             key = self._cache_key(text,rules,prompt,profile)
             cached = self._cached(key)
             if cached and all(rid in rules and rules[rid].operation not in CONTROL_OPS and value is None
