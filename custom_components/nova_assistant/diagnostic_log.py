@@ -1,6 +1,10 @@
 """Bounded local statistics; transcript retention explicitly opt-in."""
 import time
 import math
+from collections import Counter
+from uuid import uuid4
+from .core import Invalid
+from .feedback import OUTCOMES, review_record
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
@@ -23,10 +27,10 @@ class DiagnosticLog:
     def snapshot(self):
         self.prune()
         return [dict(r) for r in self.records]
-    def record(self,seconds,routes,success,utterance="",reply="",timings=None):
+    def record(self,seconds,routes,success,utterance="",reply="",timings=None,outcome=None):
         if not self.days:
             return
-        row={"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":bool(success)}
+        row={"id":uuid4().hex,"outcome":outcome if outcome in OUTCOMES else ("success" if success else "legacy_unknown"),"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":bool(success)}
         if timings:
             source=timings.get("source")
             if source in {"exact_read","intent_cache","ollama","confirmation","unknown"}:
@@ -40,6 +44,14 @@ class DiagnosticLog:
         self.records.append(row)
         self.prune()
         self.store.async_delay_save(lambda:{"records":self.snapshot()},5)
+    async def review(self,record_id,verdict,expected_route,valid_read_ids):
+        self.prune()
+        for i,row in enumerate(self.records):
+            if row.get("id")==record_id:
+                self.records[i]=review_record(row,verdict,expected_route,valid_read_ids)
+                await self.flush()
+                return
+        raise Invalid("Diagnostic record expired or missing")
     async def flush(self):
         await self.store.async_save({"records":self.snapshot()})
     async def clear(self):
@@ -56,4 +68,6 @@ class DiagnosticLog:
             values=sorted(r["routing_seconds"] for r in rows if r.get("source")==source and "routing_seconds" in r)
             if values:
                 by_source[source]={"count":len(values),"p50_seconds":percentile(values,.5),"p95_seconds":percentile(values,.95)}
-        return {"p50_seconds":percentile(durations,.5),"p95_seconds":percentile(durations,.95),"routing_p50_seconds":percentile(routing,.5),"routing_p95_seconds":percentile(routing,.95),"routing_by_source":by_source,"requests":len(rows),"successful":sum(r["success"] for r in rows),"mean_seconds":round(sum(r["seconds"] for r in rows)/len(rows),3) if rows else None,"retention_days":self.days,"transcript_enabled":self.include_text}
+        outcomes=Counter(r.get("outcome","legacy_unknown") if r.get("outcome") in OUTCOMES else "legacy_unknown" for r in rows)
+        reviews=Counter(r["review"] for r in rows if r.get("review") in {"correct","incorrect","uncertain"})
+        return {"outcomes":dict(outcomes),"reviews":dict(reviews),"p50_seconds":percentile(durations,.5),"p95_seconds":percentile(durations,.95),"routing_p50_seconds":percentile(routing,.5),"routing_p95_seconds":percentile(routing,.95),"routing_by_source":by_source,"requests":len(rows),"successful":sum(r["success"] for r in rows),"mean_seconds":round(sum(r["seconds"] for r in rows)/len(rows),3) if rows else None,"retention_days":self.days,"transcript_enabled":self.include_text}
