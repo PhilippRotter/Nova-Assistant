@@ -9,7 +9,7 @@ import math
 import re
 from urllib.parse import urlsplit
 from .data_quality import Quality, QualityError, parse_quality, quality_entities, UNITS
-from .history_query import HistoryPhrase, parse_phrases
+from .history_query import HistoryPhrase, parse_phrases, parse_topics
 
 MAX_RULES = 60
 MAX_SOURCES = 5
@@ -49,6 +49,7 @@ class Rule:
     max_skew_seconds: int = 0
     history_sources: tuple[str,...] = ()
     history_phrases: tuple[HistoryPhrase,...] = ()
+    history_topics: tuple[tuple[str,...],...] = ()
 
     @property
     def required_entities(self):
@@ -216,6 +217,9 @@ def parse_rules(raw):
             raise Invalid("History sources require one numeric read or three balance operands")
         try:
             phrases=parse_phrases(item.get("history_phrases",[]))
+            topics=parse_topics(item.get("history_topics",[]))
+            if topics and not phrases:
+                raise QualityError("history_topics_require_phrases")
         except QualityError as err:
             raise Invalid("Invalid historical question patterns") from err
         if phrases and (op not in {"read","balance"} or attribute or
@@ -224,7 +228,7 @@ def parse_rules(raw):
                     (p.aggregation!="energy" and (op!="read" or not entities[0].startswith("sensor.")))
                     for p in phrases)):
             raise Invalid("Historical questions require approved read sources")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases))
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics))
     return output
 
 def schema(ids, limit):
