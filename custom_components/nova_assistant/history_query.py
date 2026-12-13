@@ -154,7 +154,7 @@ def flexible_history(text,rules,now):
     if not maximal:
         bag=set(words(text))
         joined=" "+" ".join(words(text))+" "
-        if bag&{"gestern","vorgestern","letzte","letzten","letztes","letzter","seit","damals","yesterday","last","ago"}:
+        if bag&{"gestern","vorgestern","letzte","letzten","letztes","letzter","seit","damals","morgen","yesterday","last","ago"}:
             if any(all(" "+term+" " in joined for term in group) for rule in rules.values() for group in rule.history_topics):
                 return HistoryRequest("","",None)
         return None
