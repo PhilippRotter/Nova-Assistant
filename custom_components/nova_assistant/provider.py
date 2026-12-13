@@ -1,9 +1,14 @@
 """Ollama adapter; no tool calling and no model-controlled URLs."""
 import asyncio
-from collections import deque
+from collections import deque, OrderedDict
+from contextvars import ContextVar
+import hashlib
 import time
-from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan
+from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan, CONTROL_OPS, looks_like_control
 from .prompt_profiles import resolve
+
+CACHE_LIMIT = 128
+CACHE_TTL = 300  # seconds; in memory only, no sensor values or writes
 
 class Ollama:
     def __init__(self, session, options):
@@ -14,7 +19,41 @@ class Ollama:
         self.diagnostics = None
         from .confirmation import Pending
         self.pending = Pending()
+        self._metrics = ContextVar('nova_metrics', default=None)
         self.last_metrics = {}
+        self._read_cache = OrderedDict()
+
+    @property
+    def last_metrics(self):
+        metrics = self._metrics.get()
+        return metrics if metrics is not None else {}
+
+    @last_metrics.setter
+    def last_metrics(self, metrics):
+        self._metrics.set(metrics)
+
+    def clear_cache(self):
+        self._read_cache.clear()
+
+    def _cache_key(self, text, rules, prompt, profile):
+        # Include the complete eligible rule set, model and prompt, not live states.
+        # Hash exact utterances; no raw query retained by the cache.
+        data = (text, tuple(rules.items()), prompt, profile, self.options['router_model'],
+                self.options['context'], self.options['max_routes'], self.url)
+        return hashlib.sha256(repr(data).encode('utf-8')).digest()
+
+    def _cached(self, key):
+        item = self._read_cache.pop(key, None)
+        if item and item[0] > time.monotonic():
+            self._read_cache[key] = item
+            return list(item[1])
+        return None
+
+    def _remember(self, key, plan):
+        self._read_cache[key] = (time.monotonic()+CACHE_TTL, tuple(plan))
+        self._read_cache.move_to_end(key)
+        while len(self._read_cache)>CACHE_LIMIT:
+            self._read_cache.popitem(last=False)
 
     def record(self,seconds,routes,success,utterance="",reply=""):
         if self.diagnostics is not None:
@@ -70,9 +109,23 @@ class Ollama:
         self.last_metrics["prompt_chars"]=len(prompt)
         if len(prompt)+len(text)+sum(len(m["content"]) for m in history)>self.options["context"]*3:
             raise Invalid("Intent catalog exceeds the configured context budget")
+        key = None
+        # Context-dependent requests, benchmark calls and command-like input bypass the cache.
+        if not force_model and not history and 0 < len(text) <= 2000 and not looks_like_control(text):
+            key = self._cache_key(text,rules,prompt,profile)
+            cached = self._cached(key)
+            if cached and all(rid in rules and rules[rid].operation not in CONTROL_OPS and value is None
+                              for rid,value in cached):
+                self.last_metrics["source"]="intent_cache"
+                return guard_plan(text,cached,rules)
         messages=[{"role":"system","content":prompt},*history,{"role":"user","content":text[:2000]}]
         raw=await self._chat(self.options["router_model"],messages,schema(list(rules),self.options["max_routes"]))
-        return guard_plan(text,parse_plan(raw,rules,self.options["max_routes"]),rules)
+        plan = guard_plan(text,parse_plan(raw,rules,self.options["max_routes"]),rules)
+        # Cache only validated, single read mappings; never fallbacks or multi-action plans.
+        if key is not None and len(plan)==1 and all(rid in rules and rules[rid].operation not in CONTROL_OPS
+                                                   and value is None for rid,value in plan):
+            self._remember(key,plan)
+        return plan
 
     async def knowledge(self,text,language):
         return (await self._chat(self.options["knowledge_model"],[
