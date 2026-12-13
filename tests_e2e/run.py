@@ -267,13 +267,6 @@ template:
                             await ws.send_json({"id":2,"type":"nova_assistant/history_preview","route":"not_configured","start":"2026-01-01T00:00:00+00:00","end":"2026-01-02T00:00:00+00:00","aggregation":"mean"})
                             assert not (await ws.receive_json())["success"]
                         await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
-                        measured=await say("PV now")
-                        assert "123.4 W" in measured["response"]["speech"]["plain"]["speech"],measured
-                        assert "assumed" not in measured["response"]["speech"]["plain"]["speech"],measured
-                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"unavailable","attributes":{"unit_of_measurement":"W","device_class":"power"}})
-                        assumed=await say("PV now")
-                        assert "0.0 W" in assumed["response"]["speech"]["plain"]["speech"] and "assumed, not measured" in assumed["response"]["speech"]["plain"]["speech"],assumed
-                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
                         assert flow["type"]=="form",flow
                         options={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":True,"exposure":"nova","rules":rules,"diagnostic_days":7,"diagnostic_text":False,"allow_routines":False,"frigate_url":"http://127.0.0.1:11434","knowledge_agent":"","confirm_semantic_writes":True}
@@ -296,6 +289,13 @@ template:
                             if conversation_id:
                                 payload["conversation_id"]=conversation_id
                             return await req("POST","/api/conversation/process",headers=headers,json=payload)
+                        measured=await say("PV now")
+                        assert "123.4 W" in measured["response"]["speech"]["plain"]["speech"],measured
+                        assert "assumed" not in measured["response"]["speech"]["plain"]["speech"],measured
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"unavailable","attributes":{"unit_of_measurement":"W","device_class":"power"}})
+                        assumed=await say("PV now")
+                        assert "0.0 W" in assumed["response"]["speech"]["plain"]["speech"] and "assumed, not measured" in assumed["response"]["speech"]["plain"]["speech"],assumed
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         calls=len(CALLS)
                         historical=await say("What was the test power yesterday?")
                         assert len(CALLS)==calls,"Historical request called the model"
