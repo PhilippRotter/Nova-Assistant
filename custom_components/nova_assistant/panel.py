@@ -72,7 +72,7 @@ async def ws_save(hass,connection,message):
         return
     try:
         rules=parse_rules(message["rules"])
-        if any(hass.states.get(e) is None for r in rules for e in (*r.entities,*(s.entity_id for s in (r.quality.sources if r.quality else ())))):
+        if any(hass.states.get(e) is None for r in rules for e in r.required_entities):
             raise ValueError("Missing entity")
         current=profile_options(entry)
         if "expected_rules_sha256" in message and rules_digest(current["rules"])!=message["expected_rules_sha256"]:
@@ -379,42 +379,53 @@ async def ws_history_preview(hass,connection,message):
     from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
     from datetime import timedelta
     from .executor import eligible
-    from .history_quality import parse_window, aggregate_hours
+    from .history_quality import parse_window, aggregate_hours, aggregate_energy_balance
     from .data_quality import UNITS, QualityError
     try:
         options=profile_options(entry)
         context=Context(user_id=connection.user.id)
         rules=await eligible(hass,context,parse_rules(options["rules"]),options)
         rule=rules.get(message["route"])
-        if not rule or rule.operation!="read" or rule.attribute or len(rule.entities)!=1 or not rule.entities[0].startswith("sensor."):
-            raise Invalid("History requires an approved numeric sensor read")
+        if not rule or rule.attribute or rule.operation not in {"read","balance"}:
+            raise Invalid("History requires an approved numeric read or balance")
         window=parse_window(message["start"],message["end"],dt_util.utcnow())
-        eid=rule.entities[0]
         recorder=get_instance(hass)
         op=message["aggregation"]
+        if rule.operation=="balance":
+            if op!="energy" or len(rule.history_sources)!=3:
+                raise Invalid("Historical balance requires three approved energy counters")
+            ids=rule.history_sources
+        elif op=="energy" and rule.history_sources:
+            ids=rule.history_sources
+        else:
+            ids=rule.entities
+        if any(not eid.startswith("sensor.") for eid in ids):
+            raise Invalid("History requires approved sensors")
         def fetch():
-            metadata=next((m for m in list_statistic_ids(hass,{eid}) if m["statistic_id"]==eid),None)
-            if not metadata or metadata.get("source")!="recorder":
-                raise QualityError("statistics_unavailable")
-            # Core returns display units by default when units is None.
-            unit=metadata.get("display_unit_of_measurement")
-            if unit not in UNITS:
-                raise QualityError("unit_mismatch")
-            if op=="energy":
-                if not metadata.get("has_sum") or UNITS[unit][0]!="energy":
+            by_id={m["statistic_id"]:m for m in list_statistic_ids(hass,set(ids))}
+            series=[]
+            for eid in ids:
+                metadata=by_id.get(eid)
+                if not metadata or metadata.get("source")!="recorder":
+                    raise QualityError("statistics_unavailable")
+                unit=metadata.get("display_unit_of_measurement")
+                if unit not in UNITS:
+                    raise QualityError("unit_mismatch")
+                if op=="energy":
+                    if not metadata.get("has_sum") or UNITS[unit][0]!="energy":
+                        raise QualityError("unsupported_aggregation")
+                elif int(metadata.get("mean_type") or 0)!=1:
                     raise QualityError("unsupported_aggregation")
-                target="kWh"
-            else:
-                if int(metadata.get("mean_type") or 0)!=1:
-                    raise QualityError("unsupported_aggregation")
-                target=unit
-            rows=statistics_during_period(hass,window.start-timedelta(hours=1),window.end,{eid},"hour",None,{"sum"} if op=="energy" else {op}).get(eid,[])
-            return aggregate_hours(rows,window,op,unit,target)
+                series.append(unit)
+            rows=statistics_during_period(hass,window.start-timedelta(hours=1),window.end,set(ids),"hour",None,{"sum"} if op=="energy" else {op})
+            if rule.operation=="balance":
+                return aggregate_energy_balance([(rows.get(eid,[]),unit) for eid,unit in zip(ids,series)],window)
+            return aggregate_hours(rows.get(ids[0],[]),window,op,series[0],"kWh" if op=="energy" else series[0])
         result=await recorder.async_add_executor_job(fetch)
         # Revalidate config and rights after the DB query, before returning values.
         if profile_options(entry)!=options or rule!= (await eligible(hass,context,parse_rules(options["rules"]),options)).get(rule.id):
             raise Invalid("Permission or configuration changed")
-        connection.send_result(message["id"],{"route":rule.id,"start":window.start.isoformat(),"end":window.end.isoformat(),"aggregation":op,**result})
+        connection.send_result(message["id"],{"route":rule.id,"start":window.start.isoformat(),"end":window.end.isoformat(),"aggregation":op,"sources":list(ids),**result})
     except (Invalid,QualityError):
         connection.send_error(message["id"],"invalid_history","Invalid period, source, permission or statistics")
     except Exception:
