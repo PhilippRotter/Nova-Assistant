@@ -76,7 +76,7 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((r["value"],r["missing_hour_count"],r["status"]),(10,2,"partial"))
     def test_chunk_energy_no_double_count(self):
         from nova_history_test.history_quality import CHUNK_HOURS
-        w=self.window(0,CHUNK_HOURS+2)
+        w=parse_window(self.start.isoformat(),(self.start+timedelta(hours=CHUNK_HOURS+2)).isoformat(),self.now+timedelta(days=100))
         pieces=list(split_window(w))
         rows=[self.row(i,sum=i+1) for i in range(-1,CHUNK_HOURS+2)]
         results=[aggregate_hours(rows,p,"energy","kWh","kWh") for p in pieces]
