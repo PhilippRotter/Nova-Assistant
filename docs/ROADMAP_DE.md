@@ -1,6 +1,6 @@
 # Nova Assistant – Entwicklungsfahrplan
 
-Stand: 12.12.2026. Dieser Fahrplan ist für die automatische Wartungsaufgabe verbindlich. Qwen3.5:4B bleibt Standardmodell; möglichst gemeinsames multimodales Modell mit Frigate. Kontext 4096 als Referenz, kein Modellwechsel ohne Auftrag. Native Assist-Intents bevorzugen. Alle Hauswerte werden deterministisch gelesen und berechnet; das LLM klassifiziert, erfindet keine Messwerte und erhält keinen beliebigen Servicezugriff. Keine privaten Systemdaten im öffentlichen Repository.
+Stand: 13.12.2026. Dieser Fahrplan ist für die automatische Wartungsaufgabe verbindlich. Qwen3.5:4B bleibt Standardmodell; möglichst gemeinsames multimodales Modell mit Frigate. Kontext 4096 als Referenz, kein Modellwechsel ohne Auftrag. Native Assist-Intents bevorzugen. Alle Hauswerte werden deterministisch gelesen und berechnet; das LLM klassifiziert, erfindet keine Messwerte und erhält keinen beliebigen Servicezugriff. Keine privaten Systemdaten im öffentlichen Repository.
 
 | Priorität | Aufgabe | Abnahme |
 |---|---|---|
@@ -17,6 +17,7 @@ Neue Branches vom aktuellen main, offene PRs zuerst prüfen, keine parallelen Ä
 
 ## Fortschritt
 - 1: Reale Erstvergleichsmessung in 0.1.5 abgeschlossen: `legacy` 84/100, `qwen_de_v1` 56/100. Deutsches v1-Profil nicht empfohlen. In 0.1.6 werden zwei inkrementelle Kandidaten mit unveränderter Referenz getestet. 98-%-Ziel nicht erreicht; Kandidaten nicht aktivieren, bevor reale Abnahme bestanden. Details: [Prompt-Benchmark](PROMPT_BENCHMARK_DE.md).
-- 2–7: offen, Grundlagen teilweise vorhanden. Nach Priorität 1 jeweils konkretisieren und Fortschritt hier dokumentieren.
+- 2: 0.1.8-Kandidat implementiert flüchtigen Lese-Intent-Cache, separate Schnellpfad-Aliasse und Latenzdiagnose. Reale Abnahme: warmen 100-Fragen-Vergleich mit/ohne Schnellpfad wiederholen, p50/p95 und Fehlerraten messen; Assist-STT/TTS-Traces sowie Ollama-/GPU-Modellkonkurrenz vor Ort prüfen. Keine automatische Migration vorhandener Aliasse und keine produktive Installation durch Wartungsaufgabe.
+- 3–7: offen, Grundlagen teilweise vorhanden.
 
 - Ergänzung zu Priorität 1 (0.1.7): lokale Prompt-Bibliothek mit unveränderlichen Revisionen und Import/Export, um weitere Kandidaten ohne Installations-/Neustartzyklen zu testen. Reale Modellabnahme unverändert offen.
