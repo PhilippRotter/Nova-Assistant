@@ -71,3 +71,47 @@ jobs:
       - run: npm install --no-save playwright@1.51.1
       - run: npx playwright install --with-deps chromium
       - run: node tests_browser/run.cjs
+
+  publish-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, ha-runtime, ha-end-to-end, marketplace-layout, hassfest, hacs-custom-repository, browser]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: nova-publish-release
+      cancel-in-progress: false
+    steps:
+      - name: Publish tested manifest version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          manifest=custom_components/nova_assistant/manifest.json
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Newer main commit exists; skip outdated release."
+            exit 0
+          fi
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/$manifest?ref=$GITHUB_SHA" --jq '.content' | base64 -d | jq -er .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq .sha)
+            old_version=$(gh api "repos/$GITHUB_REPOSITORY/contents/$manifest?ref=$PREVIOUS_SHA" --jq '.content' | base64 -d | jq -er .version)
+            if [[ "$tag_sha" == "$GITHUB_SHA" || "$old_version" == "$version" ]]; then
+              echo "Release $version already exists; no republishing."
+              exit 0
+            fi
+            echo "::error::Version $version is already published at a different commit."
+            exit 1
+          fi
+          if tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq .sha 2>/dev/null); then
+            [[ "$tag_sha" == "$GITHUB_SHA" ]] || { echo "::error::Existing tag points elsewhere."; exit 1; }
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$GITHUB_SHA" --jq '.content' | base64 -d > "$RUNNER_TEMP/nova-changelog.md"
+          awk -v version="$version" '/^## / { if (printing) exit; if ($2 == version) printing=1 } printing { print }' "$RUNNER_TEMP/nova-changelog.md" > "$RUNNER_TEMP/nova-release.md"
+          test -s "$RUNNER_TEMP/nova-release.md"
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Nova Assistant $version" --notes-file "$RUNNER_TEMP/nova-release.md" --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$version" --jq .sha)" = "$GITHUB_SHA"
