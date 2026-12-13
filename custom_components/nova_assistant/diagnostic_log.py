@@ -72,5 +72,5 @@ class DiagnosticLog:
                 by_source[source]={"count":len(values),"p50_seconds":percentile(values,.5),"p95_seconds":percentile(values,.95)}
         outcomes=Counter(r.get("outcome","legacy_unknown") if r.get("outcome") in OUTCOMES else "legacy_unknown" for r in rows)
         reviews=Counter(r["review"] for r in rows if r.get("review") in {"correct","incorrect","uncertain"})
-        quality=Counter(d["status"] for r in rows for d in r.get("data_quality",[]) if d.get("status") in {"ok","fallback","conflict","unavailable","time_skew"})
+        quality=Counter(d["status"] for r in rows for d in r.get("data_quality",[]) if d.get("status") in {"ok","fallback","conflict","unavailable","time_skew","history_complete","history_partial","history_unavailable"})
         return {"data_quality":dict(quality),"outcomes":dict(outcomes),"reviews":dict(reviews),"p50_seconds":percentile(durations,.5),"p95_seconds":percentile(durations,.95),"routing_p50_seconds":percentile(routing,.5),"routing_p95_seconds":percentile(routing,.95),"routing_by_source":by_source,"requests":len(rows),"successful":sum(r["success"] for r in rows),"mean_seconds":round(sum(r["seconds"] for r in rows)/len(rows),3) if rows else None,"retention_days":self.days,"transcript_enabled":self.include_text}
