@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 package=types.ModuleType("nova_history_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_history_test.history_quality import parse_window,aggregate_hours,aggregate_energy_balance
+from nova_history_test.history_quality import parse_window,aggregate_hours,aggregate_energy_balance,split_window,merge_chunks
 from nova_history_test.data_quality import QualityError
 
 class HistoryTests(unittest.TestCase):
@@ -42,7 +42,7 @@ class HistoryTests(unittest.TestCase):
             rows=[{"start":w.start.timestamp()+i*3600,"end":w.start.timestamp()+(i+1)*3600,"mean":20} for i in range(hours)]
             self.assertEqual(aggregate_hours(rows,w,"mean","°C","°C")["coverage"],1)
         with self.assertRaises(QualityError): parse_window("2026-01-01","2026-01-02",self.now)
-        with self.assertRaises(QualityError): parse_window("2024-01-01T00:00:00+00:00","2026-01-01T00:00:00+00:00",self.now)
+        with self.assertRaises(QualityError): parse_window("2020-01-01T00:00:00+00:00","2026-01-01T00:00:00+00:00",self.now)
         with self.assertRaises(QualityError): aggregate_hours([],self.window(),"energy","W","kWh")
 
     def test_energy_balance_intersection(self):
@@ -55,3 +55,30 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual((r["value"],r["missing_hour_count"],r["status"]),(3.5,2,"partial"))
         r=aggregate_energy_balance([(imports,"kWh"),([],"Wh"),(exports,"kWh")],self.window())
         self.assertIsNone(r["value"])
+
+    def test_chunk_boundaries_and_weighted_mean(self):
+        w=parse_window("2025-01-01T00:30:00+00:00","2026-01-01T00:15:00+00:00",self.now)
+        pieces=list(split_window(w))
+        self.assertGreater(len(pieces),1)
+        self.assertEqual(pieces[0].start,w.start)
+        self.assertEqual(pieces[-1].end,w.end)
+        for a,b in zip(pieces,pieces[1:]):
+            self.assertEqual(a.end,b.start)
+            self.assertEqual(a.end.timestamp()%3600,0)
+        self.assertEqual(sum(p.seconds for p in pieces),w.seconds)
+        a,b=self.window(0,1),self.window(1,3)
+        p=aggregate_hours([self.row(0,mean=10)],a,"mean","°C","°C")
+        q=aggregate_hours([self.row(1,mean=25),self.row(2,mean=25)],b,"mean","°C","°C")
+        r=merge_chunks([p,q],self.window(),"mean")
+        self.assertEqual((r["value"],r["coverage"]),(20,1))
+        empty=aggregate_hours([],b,"mean","°C","°C")
+        r=merge_chunks([p,empty],self.window(),"mean")
+        self.assertEqual((r["value"],r["missing_hour_count"],r["status"]),(10,2,"partial"))
+    def test_chunk_energy_no_double_count(self):
+        from nova_history_test.history_quality import CHUNK_HOURS
+        w=self.window(0,CHUNK_HOURS+2)
+        pieces=list(split_window(w))
+        rows=[self.row(i,sum=i+1) for i in range(-1,CHUNK_HOURS+2)]
+        results=[aggregate_hours(rows,p,"energy","kWh","kWh") for p in pieces]
+        merged=merge_chunks(results,w,"energy")
+        self.assertEqual((merged["value"],merged["coverage"]),(CHUNK_HOURS+2,1))
