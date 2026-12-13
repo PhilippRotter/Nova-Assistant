@@ -7,7 +7,7 @@ from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
-from .data_quality import Sample, select_quality
+from .data_quality import Sample, select_quality, timestamp
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -23,7 +23,7 @@ async def allowed(hass, context, rule, options):
         return False
     if rule.operation=="frigate_events" and (not options["frigate_url"] or (not user.is_admin and not rule.users)):
         return False
-    entities=tuple(dict.fromkeys((*rule.entities,*(s.entity_id for s in rule.quality.sources)))) if rule.quality else rule.entities
+    entities=rule.required_entities
     for index,entity in enumerate(entities):
         if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
             return False
@@ -39,36 +39,61 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         raise Invalid("Permission denied")
     op = rule.operation
     eid = rule.entities[0]
-    if rule.quality:
-        samples={}
-        for source in rule.quality.sources:
-            state=hass.states.get(source.entity_id)
-            if state is not None:
-                samples[source.entity_id]=Sample(state.state,state.attributes.get("unit_of_measurement",""),getattr(state,"last_reported",None),state.last_updated)
-        result=select_quality(rule.quality,samples,dt_util.utcnow())
-        if quality_details is not None:
-            quality_details.append({"route":rule.id,"status":result.status,"source":result.source,"kind":result.kind,
-                                    "age_seconds":result.age_seconds,"sources":[{"entity":eid,"status":status} for eid,status in result.sources]})
-        if result.value is None:
+    profiles=(rule.quality,) if rule.quality else rule.operand_quality
+    if profiles:
+        now=dt_util.utcnow()
+        results=[]
+        notes=[]
+        for index,profile in enumerate(profiles):
+            samples={}
+            for source in profile.sources:
+                state=hass.states.get(source.entity_id)
+                status=hass.states.get(source.status_entity) if source.status_entity else None
+                receipt=hass.states.get(source.receipt_entity) if source.receipt_entity else None
+                if state is not None:
+                    samples[source.entity_id]=Sample(state.state,state.attributes.get("unit_of_measurement",""),
+                        getattr(state,"last_reported",None),state.last_updated,
+                        timestamp(state.attributes.get("data_captured_at")),
+                        status.state if status else None,timestamp(receipt.state) if receipt else None)
+            result=select_quality(profile,samples,now)
+            results.append(result)
+            if quality_details is not None:
+                quality_details.append({"route":rule.id,"operand":index,"status":result.status,"source":result.source,
+                    "kind":result.kind,"clock":result.clock,"age_seconds":result.age_seconds,
+                    "sources":[{"entity":sid,"status":status} for sid,status in result.sources]})
+            if result.value is None:
+                continue
+            if result.status!="ok" or result.kind!="measured":
+                source_state=hass.states.get(result.source)
+                name=source_state.name if source_state else result.source
+                details=[msg(language,"Quelle: ","Source: ")+name]
+                details.append((msg(language,"Messung vor ","Measured ") if result.clock=="captured" else
+                    msg(language,"HA-Datenstand vor ","HA timestamp age "))+str(round(result.age_seconds/60,1))+msg(language," Minuten"," minutes"))
+                if result.kind=="estimated":
+                    details.append(msg(language,"geschätzt, keine bestätigte aktuelle Messung","estimated, current measurement not confirmed"))
+                elif result.kind=="reported" and result.clock!="captured":
+                    details.append(msg(language,"zuletzt gemeldet, Messzeit nicht bestätigt","last reported, measurement time unverified"))
+                if result.status=="conflict":
+                    details.append(msg(language,"Quellen widersprechen sich; bevorzugte Quelle","sources disagree; preferred source"))
+                if result.source!=profile.sources[0].entity_id:
+                    details.append(msg(language,"Ersatzquelle","fallback source"))
+                notes.append(", ".join(details))
+        if any(r.value is None for r in results):
             raise Invalid("Unavailable data")
-        value_text=f"{result.value:.{rule.decimals}f}"
+        if rule.operand_quality:
+            ages=[r.age_seconds for r in results]
+            if max(ages)-min(ages)>rule.max_skew_seconds:
+                if quality_details is not None:
+                    for d in quality_details:
+                        if d["route"]==rule.id:
+                            d["status"]="time_skew"
+                raise Invalid("Source timestamps differ")
+            value_text=calculate(rule,[r.value for r in results])
+        else:
+            value_text=f"{results[0].value:.{rule.decimals}f}"
         if language.startswith("de"):
             value_text=value_text.replace(".",",")
-        details=[]
-        if result.status!="ok" or result.kind!="measured":
-            source_state=hass.states.get(result.source)
-            source_name=source_state.name if source_state else result.source
-            details.append(msg(language,"Quelle: ","Source: ")+source_name)
-            details.append(msg(language,"HA-Datenstand vor ","HA timestamp age ")+str(round(result.age_seconds/60,1))+msg(language," Minuten"," minutes"))
-        if result.kind=="estimated":
-            details.append(msg(language,"geschätzt","estimated"))
-        elif result.kind=="reported":
-            details.append(msg(language,"zuletzt gemeldet, Messzeit nicht bestätigt","last reported, measurement time unverified"))
-        if result.status=="conflict":
-            details.append(msg(language,"Quellen widersprechen sich; bevorzugte Quelle","sources disagree; preferred source"))
-        elif result.status=="fallback":
-            details.append(msg(language,"Ersatzquelle","fallback source"))
-        return f"{rule.label}: {value_text} {rule.quality.unit}"+("; "+", ".join(details) if details else "")+"."
+        return f"{rule.label}: {value_text} {profiles[0].unit}"+("; "+"; ".join(notes) if notes else "")+"."
     states = [hass.states.get(e) for e in rule.entities]
     if any(s is None or s.state=="unavailable" or (s.state=="unknown" and not (op=="routine" and i==0 and eid.startswith("scene."))) for i,s in enumerate(states)):
         raise Invalid("Unavailable entity")
