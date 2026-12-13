@@ -52,6 +52,13 @@ def period_window(text,now):
         y,m=divmod(day.year*12+day.month-1-n,12)
         return date(y,m+1,min(day.day,calendar.monthrange(y,m+1)[1]))
     end=now
+    # Spoken small numbers and common grammatical variants.
+    numbers={"eine":1,"einer":1,"einen":1,"ein":1,"eins":1,"zwei":2,"drei":3,"vier":4,"fünf":5,"sechs":6,"sieben":7,"acht":8,"neun":9,"zehn":10,"elf":11,"zwölf":12}
+    text=re.sub(r"\b("+"|".join(numbers)+r")\b",lambda m:str(numbers[m[0]]),text)
+    text=text.replace("in der letzten woche","letzte woche").replace("im letzten monat","letzten monat").replace("im letzten jahr","letztes jahr").replace("in dieser woche","diese woche").replace("in diesem monat","diesen monat").replace("in diesem jahr","dieses jahr")
+    if text.startswith("seit "):
+        base=period_window(text[5:],now)
+        return parse_window(base.start.isoformat(),now.isoformat(),now)
     if text in ("heute","today"):
         start=midnight(d)
     elif text in ("gestern","yesterday","vorgestern"):
@@ -83,6 +90,9 @@ def period_window(text,now):
         else:
             day=months_back(d,n*(12 if unit in ("jahren","jahre","years") else 1))
             start=now.replace(year=day.year,month=day.month,day=day.day)
+    elif m:=re.fullmatch(r"(?:im jahr|jahr|in) (20\d{2})",text):
+        year=int(m[1])
+        start=midnight(date(year,1,1));end=min(now,midnight(date(year+1,1,1)))
     elif m:=re.fullmatch(r"(?:am|on) (\d{1,2}\.\d{1,2}\.\d{4})",text):
         day=datetime.strptime(m[1],"%d.%m.%Y").date()
         start=midnight(day);end=min(now,midnight(day+timedelta(days=1)))
@@ -93,6 +103,82 @@ def period_window(text,now):
     else:
         raise QualityError("invalid_period")
     return parse_window(start.isoformat(),end.isoformat(),now)
+
+# Flexible but closed vocabulary: topic groups and aggregation choices are admin authored.
+# No fuzzy matching or model-generated time/target; unmatched modifiers are rejected.
+_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total".split())
+_METRIC={
+    "mean":set("durchschnitt durchschnittlich mittelwert average mean".split()),
+    "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste min".split()),
+    "max":set("maximum maximal höchstens höchste höchsten max".split()),
+}
+def words(text):
+    return re.findall(r"[\w]+(?:-[\w]+)*",text.casefold())
+
+def parse_topics(raw):
+    if not isinstance(raw,list) or len(raw)>12:
+        raise QualityError("invalid_history_topics")
+    result=[]
+    for group in raw:
+        if not isinstance(group,list) or not 1<=len(group)<=4:
+            raise QualityError("invalid_history_topic")
+        row=[]
+        for phrase in group:
+            if not isinstance(phrase,str) or not 1<=len(phrase)<=60 or not re.fullmatch(r"[\w]+(?:[ -][\w]+)*",phrase):
+                raise QualityError("invalid_history_topic")
+            row.append(" ".join(words(phrase)))
+        if len(set(row))!=len(row):
+            raise QualityError("duplicate_history_topic")
+        result.append(tuple(row))
+    if len(set(result))!=len(result):
+        raise QualityError("duplicate_history_topic")
+    return tuple(result)
+
+def flexible_history(text,rules,now):
+    # Extract the longest complete valid period, not individual date fragments.
+    tokens=text.split()
+    if len(tokens)>45:
+        return None
+    periods=[]
+    for i in range(len(tokens)):
+        for j in range(i+1,min(len(tokens),i+9)+1):
+            candidate=" ".join(tokens[i:j]).rstrip(",?")
+            try:
+                window=period_window(candidate,now)
+            except (QualityError,ValueError,OverflowError):
+                continue
+            periods.append((i,j,window))
+    maximal=[p for p in periods if not any(q[0]<=p[0] and q[1]>=p[1] and q[:2]!=p[:2] for q in periods)]
+    if not maximal:
+        return None
+    found=[]
+    for i,j,window in maximal:
+        rest=words(" ".join(tokens[:i]+tokens[j:]))
+        bag=set(rest)
+        joined=" "+" ".join(rest)+" "
+        metrics={op for op,terms in _METRIC.items() if bag&terms}
+        for rule in rules.values():
+            if not rule.history_topics:
+                continue
+            operations={p.aggregation for p in rule.history_phrases}
+            for group in rule.history_topics:
+                if not all(" "+term+" " in joined for term in group):
+                    continue
+                remaining=bag-set(" ".join(group).split())
+                if remaining-_FILLER or "und" in remaining:
+                    found.append(HistoryRequest("","",None))
+                    continue
+                choices=metrics or ({"energy"} if "energy" in operations else {"mean"})
+                if len(choices)!=1 or not choices<=operations:
+                    found.append(HistoryRequest("","",None))
+                else:
+                    found.append(HistoryRequest(rule.id,next(iter(choices)),window))
+    if not found:
+        return None
+    unique=set(found)
+    if len(maximal)!=1 or len(unique)!=1:
+        return HistoryRequest("","",None)
+    return found[0]
 
 def match_history(text,rules,now):
     if not isinstance(text,str) or len(text)>300 or not all(c.isprintable() for c in text):
@@ -114,4 +200,4 @@ def match_history(text,rules,now):
         return matches[0]
     if matches:
         return HistoryRequest("","",None)
-    return None
+    return flexible_history(text,rules,now)
