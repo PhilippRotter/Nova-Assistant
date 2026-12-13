@@ -110,9 +110,8 @@ def match_history(text,rules,now):
                     window=None
                 matches.append(HistoryRequest(rule.id,item.aggregation,window))
     unique=set(matches)
-    valid={x for x in unique if x.window is not None}
-    if len(valid)==1:
-        return next(iter(valid))
+    if len(unique)==1 and matches[0].window is not None:
+        return matches[0]
     if matches:
         return HistoryRequest("","",None)
     return None
