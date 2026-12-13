@@ -10,7 +10,8 @@ import math
 from .data_quality import QualityError, convert, number, UNITS
 
 HOUR=3600
-MAX_HOURS=24*366
+MAX_HOURS=24*1830
+CHUNK_HOURS=24*90
 
 @dataclass(frozen=True)
 class Window:
@@ -34,6 +35,41 @@ def parse_window(start,end,now):
     if a>=b or b>now or (b-a).total_seconds()>MAX_HOURS*HOUR:
         raise QualityError("invalid_period")
     return Window(a,b)
+
+def split_window(window):
+    """UTC-hour aligned internal boundaries; no duplicated or lost buckets."""
+    start=window.start
+    while start<window.end:
+        boundary=(math.floor(start.timestamp()/HOUR)+CHUNK_HOURS)*HOUR
+        end=min(window.end,datetime.fromtimestamp(boundary,timezone.utc))
+        yield Window(start,end)
+        start=end
+
+def merge_chunks(chunks,window,operation):
+    """Combine nonoverlapping statistics, weighting means by covered seconds."""
+    if not chunks:
+        raise QualityError("statistics_unavailable")
+    unit=chunks[0]["unit"]
+    if any(c["unit"]!=unit for c in chunks):
+        raise QualityError("unit_mismatch")
+    valid=[c for c in chunks if c["value"] is not None]
+    covered=sum(c["covered_seconds"] for c in chunks)
+    if not valid:
+        value=None
+    elif operation=="energy":
+        value=math.fsum(c["value"] for c in valid)
+    elif operation=="mean":
+        value=math.fsum(c["value"]*c["covered_seconds"] for c in valid)/covered
+    else:
+        value=(min if operation=="min" else max)(c["value"] for c in valid)
+    result={"value":value,"unit":unit,"status":"unavailable" if value is None else "complete" if covered==window.seconds else "partial",
+            "coverage":covered/window.seconds,"covered_seconds":covered,"requested_seconds":window.seconds,
+            "missing_hour_count":sum(c["missing_hour_count"] for c in chunks),
+            "excluded_boundary_seconds":math.fsum(c["excluded_boundary_seconds"] for c in chunks),
+            "coverage_kind":"recorder_hourly_buckets"}
+    if all("source_coverage" in c for c in chunks):
+        result["source_coverage"]=[math.fsum(c["source_coverage"][i]*c["requested_seconds"] for c in chunks)/window.seconds for i in range(len(chunks[0]["source_coverage"]))]
+    return result
 
 def hour_values(rows,window,operation,source_unit,target_unit):
     """Only exact, complete UTC hourly buckets. Negative energy changes rejected."""
