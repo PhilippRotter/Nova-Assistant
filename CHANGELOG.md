@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.11 – Sicherheitskorrektur und versionierte Releases
+
+- Zusätzliche konservative Sperre für umgangssprachliche deutsche Stellbefehle und höflich formulierte Steueranfragen im Lernvorschlag, Schnellpfad und Lese-Cache.
+- Keine Erweiterung der Schreibberechtigungen oder der bisherigen Befehlsfreigabe.
+- Regressionstests für die neu erkannten Formulierungen.
+- GitHub-Releases nach erfolgreicher CI auf main; Release-Tag entspricht der Manifest-Version, Versionshinweise stammen aus dem Changelog.
+
 ## 0.1.10 – Phase 3: kontrollierte Lernvorschläge und Prompt-Verwaltung
 
 - Manuell bestätigte Lesephrase aus einer expliziten Diagnosekorrektur als geprüfter Schnellpfad-Alias-Entwurf; keine automatische Übernahme.

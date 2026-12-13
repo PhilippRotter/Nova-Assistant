@@ -236,6 +236,20 @@ def looks_like_control(text):
     t=text.casefold().strip()
     return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
 
+def looks_like_read_command(text):
+    """Conservative read/learning guard, not a grant of write permission."""
+    t=text.casefold().strip()
+    if looks_like_control(text):
+        return True
+    # Colloquial German imperatives omitted by the original write grammar.
+    verbs=r"(?:stell(?:e)?|schalt(?:e)?|setz(?:e)?|dimm(?:e)?|änder(?:e)?|füg(?:e)?|pack(?:e)?|start(?:e)?|pausier(?:e)?|stopp(?:e)?|beend(?:e)?|erhöh(?:e)?|senk(?:e)?|öffn(?:e)?|schließ(?:e)?|lösch(?:e)?|aktivier(?:e)?|deaktivier(?:e)?|regel(?:e)?|fahr(?:e)?|dreh(?:e)?|häng(?:e)?|leg(?:e)?|entfern(?:e)?|reset|open|close|increase|decrease|delete|enable|disable)"
+    if re.match(r"^(?:(?:bitte|please)\s+)*"+verbs+r"\b",t):
+        return True
+    # Polite requests can be phrased as questions. Do not treat them as reads.
+    if re.match(r"^(?:(?:bitte|please)\s+)?(?:kannst|könntest|würdest|können|could|can|would)\s+(?:du|sie|you)\b",t):
+        return bool(re.search(r"\b(?:"+verbs+r"|stellen|schalten|setzen|dimmen|ändern|hinzufügen|starten|stoppen|pausieren|beenden|erhöhen|senken|öffnen|schließen|löschen|aktivieren|deaktivieren|einschalten|ausschalten|entfernen|turn|set|switch|add|play)\b",t))
+    return False
+
 def explicit_control(text):
     """Conservative guard, not a proof of semantic correctness."""
     t = text.casefold().strip()
@@ -314,7 +328,7 @@ def exact_read(text,rules):
     def norm(s):
         return " ".join(s.casefold().strip().rstrip(".?!").split())
     utterance=norm(text)
-    if not utterance or looks_like_control(text):
+    if not utterance or looks_like_read_command(text):
         return None
     matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
              and utterance in {norm(s) for s in (r.label,*r.aliases,*r.fast_aliases)}]
@@ -324,7 +338,7 @@ def exact_read(text,rules):
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
-    if looks_like_control(text) and not explicit_control(text):
+    if looks_like_read_command(text) and not explicit_control(text):
         return [("unknown",None)]
     if plan==[("knowledge",None)] and not knowledge_safe(text):
         return [("unknown",None)]

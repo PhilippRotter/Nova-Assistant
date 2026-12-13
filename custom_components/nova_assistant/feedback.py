@@ -1,7 +1,7 @@
 """Allowlisted diagnostic outcomes and administrator review, without raw errors."""
 import hashlib
 import json
-from .core import Invalid, parse_rules, CONTROL_OPS, exact_read, looks_like_control, confirmation_answer
+from .core import Invalid, parse_rules, CONTROL_OPS, exact_read, looks_like_read_command, confirmation_answer
 
 OUTCOMES = frozenset({
     "success", "unresolved", "policy_rejected", "data_unavailable",
@@ -66,7 +66,7 @@ def propose_read_alias(raw_rules, row, phrase, eligible_read_ids):
     if not isinstance(phrase,str) or not 1<=len(phrase.strip())<=100 or any(not c.isprintable() for c in phrase):
         raise Invalid("Use one explicit standalone phrase of at most 100 characters")
     phrase=phrase.strip()
-    if looks_like_control(phrase) or confirmation_answer(phrase) is not None or ";" in phrase:
+    if looks_like_read_command(phrase) or confirmation_answer(phrase) is not None or ";" in phrase:
         raise Invalid("Only standalone read phrases are allowed")
     parsed=parse_rules(raw_rules)
     def norm(text):

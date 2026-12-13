@@ -8,7 +8,7 @@ ROOT=pathlib.Path(__file__).parents[1]
 package=types.ModuleType("nova_feedback_test")
 package.__path__=[str(ROOT/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_feedback_test.core import Invalid
+from nova_feedback_test.core import Invalid, looks_like_read_command, explicit_control, exact_read, parse_rules, guard_plan
 from nova_feedback_test.feedback import failure_outcome, review_record, propose_read_alias, rules_digest
 
 class FeedbackTests(unittest.TestCase):
@@ -59,3 +59,21 @@ class FeedbackTests(unittest.TestCase):
         with self.assertRaises(Invalid):
             propose_read_alias(rules,{"review":"correct","expected_route":"power"},"new phrase",{"power"})
         self.assertNotEqual(rules_digest(rules),rules_digest(candidate["rules"]))
+
+    def test_colloquial_commands_cannot_be_learned_as_reads(self):
+        raw=[{"id":"power","label":"Power","entities":["sensor.power"]}]
+        row={"review":"incorrect","expected_route":"power"}
+        phrases=["Stell die Wohnzimmerheizung auf 24 Grad.","Schalt das Licht an!",
+                 "Bitte senk die Temperatur.","Kannst du die Heizung höher stellen?",
+                 "Könntest du das Licht ausschalten?", "Could you turn the light on?"]
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertTrue(looks_like_read_command(phrase))
+                with self.assertRaises(Invalid):
+                    propose_read_alias(raw,row,phrase,{"power"})
+                rules={r.id:r for r in parse_rules([{**raw[0],"fast_aliases":[phrase]}])}
+                self.assertIsNone(exact_read(phrase,rules))
+                self.assertEqual(guard_plan(phrase,[("power",None)],rules),[("unknown",None)])
+        self.assertFalse(explicit_control(phrases[0]))  # no new write authority
+        self.assertFalse(looks_like_read_command("Kannst du mir die Temperatur sagen?"))
+        self.assertFalse(looks_like_read_command("Was bedeutet es, wenn ich sage, stell die Heizung auf 20 Grad?"))
