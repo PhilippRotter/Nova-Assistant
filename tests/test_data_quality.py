@@ -79,3 +79,22 @@ class QualityTests(unittest.TestCase):
                       {"history_sources":["sensor.import_energy","sensor.import_energy","sensor.export_energy"]},
                       {"history_sources":["lock.test","sensor.a","sensor.b"]}):
             with self.subTest(extra=extra),self.assertRaises(Invalid): parse_rules([{**raw,**extra}])
+
+    def test_strict_conflict_and_recovery(self):
+        cfg=parse_quality({**self.raw,"conflict_policy":"reject"},"sensor.primary")
+        samples={"sensor.primary":self.sample(1000),"sensor.backup":self.sample(2000)}
+        r=select_quality(cfg,samples,self.now)
+        self.assertIsNone(r.value)
+        self.assertEqual(r.status,"conflict_unresolved")
+        samples["sensor.primary"]=self.sample("unavailable")
+        self.assertEqual(select_quality(cfg,samples,self.now).source,"sensor.backup")
+        samples["sensor.primary"]=self.sample(2000)
+        self.assertEqual(select_quality(cfg,samples,self.now).source,"sensor.primary")
+    def test_status_age_validation(self):
+        raw={**self.raw,"sources":[{**self.raw["sources"][0],"status_entity":"sensor.health","status_value":"VALID","status_max_age":60},self.raw["sources"][1]]}
+        cfg=parse_quality(raw,"sensor.primary")
+        for age,expected in [(59,"sensor.primary"),(61,"sensor.backup")]:
+            p=Sample(2000,"W",self.now,self.now,status="VALID",status_reported=self.now-timedelta(seconds=age))
+            r=select_quality(cfg,{"sensor.primary":p,"sensor.backup":self.sample(2000)},self.now)
+            self.assertEqual(r.source,expected)
+        with self.assertRaises(QualityError): parse_quality({**self.raw,"conflict_policy":"average"},"sensor.primary")
