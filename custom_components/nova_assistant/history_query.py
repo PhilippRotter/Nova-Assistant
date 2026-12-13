@@ -51,10 +51,21 @@ def period_window(text,now):
     def months_back(day,n):
         y,m=divmod(day.year*12+day.month-1-n,12)
         return date(y,m+1,min(day.day,calendar.monthrange(y,m+1)[1]))
+    def local_clock(value):
+        naive=datetime.strptime(value,"%d.%m.%Y %H:%M")
+        candidates=[]
+        for fold in (0,1):
+            t=naive.replace(tzinfo=now.tzinfo,fold=fold)
+            if t.astimezone(timezone.utc).astimezone(now.tzinfo).replace(tzinfo=None)==naive:
+                candidates.append(t)
+        if len({t.timestamp() for t in candidates})!=1:
+            raise QualityError("ambiguous_local_time")
+        return candidates[0]
     end=now
     # Spoken small numbers and common grammatical variants.
     numbers={"eine":1,"einer":1,"einen":1,"ein":1,"eins":1,"zwei":2,"drei":3,"vier":4,"fünf":5,"sechs":6,"sieben":7,"acht":8,"neun":9,"zehn":10,"elf":11,"zwölf":12}
     text=re.sub(r"\b("+"|".join(numbers)+r")\b",lambda m:str(numbers[m[0]]),text)
+    text=text.replace("in den vergangenen ","in den letzten ").replace("vergangene woche","letzte woche").replace("vergangenen monat","letzten monat").replace("vergangenes jahr","letztes jahr")
     text=text.replace("in der letzten woche","letzte woche").replace("im letzten monat","letzten monat").replace("im letzten jahr","letztes jahr").replace("in dieser woche","diese woche").replace("in diesem monat","diesen monat").replace("in diesem jahr","dieses jahr")
     if text.startswith("seit "):
         base=period_window(text[5:],now)
@@ -90,6 +101,15 @@ def period_window(text,now):
         else:
             day=months_back(d,n*(12 if unit in ("jahren","jahre","years") else 1))
             start=now.replace(year=day.year,month=day.month,day=day.day)
+    elif m:=re.fullmatch(r"(?:im|in) (januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)(?: (20\d{2}))?",text):
+        month=("januar","februar","märz","april","mai","juni","juli","august","september","oktober","november","dezember").index(m[1])+1
+        year=int(m[2]) if m[2] else d.year-(month>d.month)
+        start=midnight(date(year,month,1))
+        y,next_month=divmod(year*12+month,12)
+        end=min(now,midnight(date(y,next_month+1,1)))
+    elif m:=re.fullmatch(r"(?:vom|von|from) (\d{1,2}\.\d{1,2}\.\d{4}) (?:um )?(\d{1,2}:\d{2})(?: uhr)? (?:bis|to) (\d{1,2}\.\d{1,2}\.\d{4}) (?:um )?(\d{1,2}:\d{2})(?: uhr)?",text):
+        start=local_clock(m[1]+" "+m[2])
+        end=local_clock(m[3]+" "+m[4])
     elif m:=re.fullmatch(r"(?:im jahr|jahr|in) (20\d{2})",text):
         year=int(m[1])
         start=midnight(date(year,1,1));end=min(now,midnight(date(year+1,1,1)))
@@ -106,7 +126,7 @@ def period_window(text,now):
 
 # Flexible but closed vocabulary: topic groups and aggregation choices are admin authored.
 # No fuzzy matching or model-generated time/target; unmatched modifiers are rejected.
-_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total".split())
+_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total".split())
 _METRIC={
     "mean":set("durchschnitt durchschnittlich mittelwert average mean".split()),
     "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste min".split()),
@@ -143,7 +163,7 @@ def flexible_history(text,rules,now):
         return None
     periods=[]
     for i in range(len(tokens)):
-        for j in range(i+1,min(len(tokens),i+9)+1):
+        for j in range(i+1,min(len(tokens),i+12)+1):
             candidate=" ".join(tokens[i:j]).rstrip(",?")
             try:
                 window=period_window(candidate,now)
@@ -176,6 +196,9 @@ def flexible_history(text,rules,now):
                     found.append(HistoryRequest("","",None))
                     continue
                 choices=metrics or ({"energy"} if "energy" in operations else {"mean"})
+                if choices=={"mean"} and not metrics and bag&{"ist","sind","is"} and tokens[i:j] in (["heute"],["today"]):
+                    found.append(HistoryRequest("","",None))
+                    continue
                 if len(choices)!=1 or not choices<=operations:
                     found.append(HistoryRequest("","",None))
                 else:
