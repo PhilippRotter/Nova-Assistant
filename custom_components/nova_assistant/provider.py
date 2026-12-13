@@ -55,10 +55,10 @@ class Ollama:
         while len(self._read_cache)>CACHE_LIMIT:
             self._read_cache.popitem(last=False)
 
-    def record(self,seconds,routes,success,utterance="",reply="",timings=None):
+    def record(self,seconds,routes,success,utterance="",reply="",timings=None,outcome=None):
         if self.diagnostics is not None:
             try:
-                self.diagnostics.record(seconds,routes,success,utterance,reply,timings=timings)
+                self.diagnostics.record(seconds,routes,success,utterance,reply,timings=timings,outcome=outcome)
             except Exception:
                 # Diagnostics are best effort and must not break a completed request.
                 pass
