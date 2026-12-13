@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.15 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.16 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -71,6 +71,10 @@ Historische Lese-Regeln können zusätzlich bis zu zwölf `history_topics`-Grupp
 Die lokale Datenqualitätsdiagnose bietet eine momentane Prüfung aller freigegebenen Qualitätsprofile ohne Modellanfrage und ohne Geräteaktion. Pro Quelle erscheinen Auswahlstatus, Datenalter, konfigurierte Gültigkeitsgrenze und Konflikte. Historische Antworten speichern zusätzlich Statistikabdeckung und fehlende Stunden im begrenzten lokalen Diagnoseprotokoll. Optional lehnt `conflict_policy: "reject"` eine widersprüchliche Quellenlage ohne Zahl ab; Standard `"prefer"` erhält bestehende explizite Priorität. Ein `status_max_age` kann die Aktualität eines zuvor genehmigten Statussensors separat begrenzen.
 
 Eine fehlende PV-Leistungsmessung bleibt nicht verfügbar, wenn keine fachlich gleichwertige und aktuelle Ersatzquelle zugelassen ist. Weder Einspeisung noch ein unveränderter Energiezähler, prognostizierte Erzeugung oder ein unbekannter Wechselrichterstatus beweisen momentane Nullleistung. Keine automatische Entitätsfreigabe. Die vollständige lokale Abnahme setzt Nutzerinstallation und Prüfung der hausbezogenen Quellen voraus.
+
+## Optionale PV-Nullannahme (0.1.16)
+
+Ein Administrator kann bei einer Anlage, deren Wechselrichter bei fehlender Produktion keine Leistung meldet, im PV-Qualitätsprofil ausdrücklich `"pv_missing_zero":true` setzen. Diese Option nimmt bei fehlendem gültigem Mess- oder Ersatzwert 0 W an – unabhängig vom Sonnenstand. Sie ist standardmäßig deaktiviert und gilt nur für nichtnegative Leistungsprofile; innerhalb einer Bilanz ausschließlich für den Erzeugungsoperand. Die Annahme kann einen Kommunikationsausfall tagsüber nicht von tatsächlicher Nullerzeugung unterscheiden. Antworten und Diagnose kennzeichnen sie als angenommen, nicht gemessen. Keine Änderung der Recorder-Energiewerte, keine Geräteaktion, keine zusätzlichen Entitäten. Bei widersprüchlichen gültigen Quellen bleibt die konfigurierte Konfliktpolitik maßgeblich.
 
 ## Testlabor
 
