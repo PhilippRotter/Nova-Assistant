@@ -102,6 +102,7 @@ template:
                         token=await req("POST","/auth/token",data={"grant_type":"authorization_code","code":owner["auth_code"],"client_id":BASE+"/"})
                         headers={"Authorization":"Bearer "+token["access_token"]}
                         await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
+                        await req("POST","/api/states/sensor.nova_test_backup",headers=headers,json={"state":"0.1234","attributes":{"unit_of_measurement":"kW","device_class":"power","friendly_name":"CI backup"}})
                         flow=await req("POST","/api/config/config_entries/flow",headers=headers,json={"handler":"nova_assistant"})
                         assert flow["type"]=="form",flow
                         discovered=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={"url":"http://127.0.0.1:11434"})
@@ -139,7 +140,7 @@ template:
                             result=await ws.receive_json()
                             assert result["success"],result
                             assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
-                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1},
+                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
                                    {"id":"light_on","label":"Test light on","operation":"on","entities":[light],"commands":["turn test light on"]},
                                    {"id":"light_off","label":"Test light off","operation":"off","entities":[light],"commands":["turn test light off"]},
                                    {"id":"camera_events","label":"Test camera","operation":"frigate_events","entities":["camera.nova_ci_camera"],"camera_name":"ci_camera","event_label":"person","period":"last24h"}]
@@ -250,6 +251,20 @@ template:
                             assert (await ws.receive_json())["success"]
                             await ws.send_json({"id":49,"type":"nova_assistant/get"})
                             assert (await ws.receive_json())["result"]["stats"]==[]
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"unavailable","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
+                        fallback=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"What is our power?"})
+                        speech=fallback["response"]["speech"]["plain"]["speech"]
+                        assert "123.4 W" in speech and "fallback source" in speech,speech
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            await ws.receive_json()
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":1,"type":"nova_assistant/get"})
+                            quality=(await ws.receive_json())["result"]["stats"][-1]["data_quality"][0]
+                            assert quality["status"]=="fallback" and quality["source"]=="sensor.nova_test_backup",quality
+                            await ws.send_json({"id":2,"type":"nova_assistant/history_preview","route":"not_configured","start":"2026-01-01T00:00:00+00:00","end":"2026-01-02T00:00:00+00:00","aggregation":"mean"})
+                            assert not (await ws.receive_json())["success"]
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
                         assert flow["type"]=="form",flow
                         options={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":True,"exposure":"nova","rules":rules,"diagnostic_days":7,"diagnostic_text":False,"allow_routines":False,"frigate_url":"http://127.0.0.1:11434","knowledge_agent":"","confirm_semantic_writes":True}
