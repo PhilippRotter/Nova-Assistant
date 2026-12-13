@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.9 – Phase 3: differenzierte Diagnose und Feedback
+
+- Technische Verarbeitungsergebnisse getrennt von manueller semantischer Bewertung; keine rückwirkende Annahme der Korrektheit.
+- Admin-only lokale Bewertung neuer Diagnoseeinträge mit optionaler erwarteter Lese-Intent-ID; keine selbsttätigen Regeländerungen.
+- Kategorien und Bewertungen in der mobilen Diagnose, aggregierte Zähler in HA-Diagnose, bestehende Aufbewahrung und Löschung unverändert.
+- Erste Grundlage für später kontrolliert übernommene Alias- und Regressionstestvorschläge.
+
 ## 0.1.8 – Phase 2: Latenz und flüchtiger Intent-Cache
 
 - Begrenzter RAM-Cache für einzelne kontextfreie Lesezuordnungen; Schlüssel umfasst freigegebenen Regelbestand, Prompt und Modell, keine Sensorwerte.

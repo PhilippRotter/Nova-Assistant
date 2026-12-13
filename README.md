@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.8 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.9 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -31,6 +31,10 @@ Im Tab **Prompts** können Administratoren fest eingebaute Profile duplizieren, 
 Der direkte Schnellpfad verwendet ganze, eindeutige Lesephrasen. Zusätzliche `fast_aliases` können im Intent-Editor gepflegt werden; sie erscheinen nicht im Modellkatalog. Bestehende `aliases` behalten ihr bisheriges Verhalten. Der flüchtige Intent-Cache speichert höchstens 128 einzelne validierte Lesezuordnungen für fünf Minuten. Bei Folgefragen mit Gesprächskontext, Schreibaktionen, Fallbacks, Mehrfachanfragen und erzwungenen Modelltests wird er nicht benutzt. Regeln, Modell und Prompt gehören zum Cache-Schlüssel; Berechtigungen und tatsächliche Messwerte werden weiterhin frisch geprüft. Keine Sensorwerte, Antworten oder Klartext-Anfragen im Cache. Ein formal gültiger, aber semantisch falscher Modell-Intent kann bis zum Ablauf wiederholt werden; deshalb bleibt die reale Abnahme erforderlich.
 
 Die lokale Diagnose zeigt p50/p95 getrennt für Schnellpfad, Cache und Ollama sowie Rechteprüfung, Prompt-Verarbeitung, Generierung und Antwortverarbeitung. Der Test-WebSocket akzeptiert optional `repetitions: 2` oder `3` zusammen mit `force_model: false`, um einen temporären Cache isoliert zu prüfen; der produktive Cache bleibt unangetastet. Whisper und Piper liegen außerhalb der Nova-Konversationsintegration und müssen separat über Assist-Pipeline-Traces gemessen werden.
+
+## Diagnose und Feedback (0.1.9)
+
+Die lokale Diagnose unterscheidet technische Verarbeitungsergebnisse (u. a. Daten nicht verfügbar, unbekannte Zuordnung, ungültige Modellantwort, Timeout, Bestätigung und teilweise erfolgreiche Verarbeitung). Eine erfolgreiche Verarbeitung ist kein Nachweis der inhaltlichen Korrektheit. Administratoren können neue Diagnoseeinträge ausdrücklich als korrekt, falsch oder unklar bewerten und bei einer falschen Zuordnung optional einen freigegebenen Lese-Intent als Korrektur markieren. Bewertungen sind lokale Annotationen, verändern keine Regeln und führen keine Aktionen aus. Alte Einträge ohne Kategorie werden nicht rückwirkend klassifiziert. Die Aufbewahrungsfrist und die Löschfunktion gelten auch für Bewertungen. Gesprächsinhalte bleiben standardmäßig deaktiviert; ohne Text nur bekannte konkrete Anfragen bewerten. Exportierbare HA-Diagnose enthält ausschließlich aggregierte Zähler und Laufzeiten, keine Einzelbewertungen, Intent-IDs oder Gesprächsinhalte.
 
 ## Testlabor
 

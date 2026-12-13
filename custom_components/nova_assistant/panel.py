@@ -22,6 +22,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
+    websocket_api.async_register_command(hass,ws_review_diagnostic)
     websocket_api.async_register_command(hass,ws_profiles)
     websocket_api.async_register_command(hass,ws_profile_save)
     websocket_api.async_register_command(hass,ws_profile_export)
@@ -164,6 +165,29 @@ async def ws_models(hass,connection,message):
         connection.send_result(message["id"],{"models":models})
     except Exception:
         connection.send_error(message["id"],"models_unavailable","Model discovery failed")
+
+@websocket_api.websocket_command({"type":"nova_assistant/review_diagnostic",vol.Required("record_id"):vol.All(str,vol.Length(min=32,max=32)),vol.Required("verdict"):vol.In(["correct","incorrect","uncertain","clear"]),vol.Optional("expected_route"):vol.Any(None,str)})
+@websocket_api.async_response
+async def ws_review_diagnostic(hass,connection,message):
+    if not connection.user.is_admin:
+        connection.send_error(message["id"],"unauthorized","Admin required")
+        return
+    entry=entry_for(hass)
+    if not entry or not getattr(entry,"runtime_data",None):
+        connection.send_error(message["id"],"not_loaded","Configure integration first")
+        return
+    from homeassistant.core import Context
+    from .executor import eligible
+    from .core import CONTROL_OPS
+    try:
+        options={**DEFAULTS,**entry.data,**entry.options}
+        rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
+        read_ids={rid for rid,rule in rules.items() if rule.operation not in CONTROL_OPS}
+        await entry.runtime_data.diagnostics.review(message["record_id"],message["verdict"],message.get("expected_route"),read_ids)
+    except Invalid:
+        connection.send_error(message["id"],"invalid_review","Record missing or invalid correction")
+        return
+    connection.send_result(message["id"],{})
 
 @websocket_api.websocket_command({"type":"nova_assistant/clear_diagnostics"})
 @websocket_api.async_response
