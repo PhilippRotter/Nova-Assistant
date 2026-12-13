@@ -1,5 +1,7 @@
 """Allowlisted diagnostic outcomes and administrator review, without raw errors."""
-from .core import Invalid
+import hashlib
+import json
+from .core import Invalid, parse_rules, CONTROL_OPS, exact_read, looks_like_control, confirmation_answer
 
 OUTCOMES = frozenset({
     "success", "unresolved", "policy_rejected", "data_unavailable",
@@ -52,3 +54,35 @@ def review_record(row, verdict, expected_route, valid_read_ids):
         if expected_route is not None:
             result["expected_route"]=expected_route
     return result
+
+def rules_digest(raw_rules):
+    return hashlib.sha256(json.dumps(raw_rules,sort_keys=True,ensure_ascii=True,separators=(",",":")).encode("utf-8")).hexdigest()
+
+def propose_read_alias(raw_rules, row, phrase, eligible_read_ids):
+    """Build a reviewable draft, never save it or execute any device action."""
+    if row.get("review")!="incorrect" or row.get("expected_route") not in eligible_read_ids:
+        raise Invalid("Review with an eligible read correction required")
+    target=row["expected_route"]
+    if not isinstance(phrase,str) or not 1<=len(phrase.strip())<=100 or any(not c.isprintable() for c in phrase):
+        raise Invalid("Use one explicit standalone phrase of at most 100 characters")
+    phrase=phrase.strip()
+    if looks_like_control(phrase) or confirmation_answer(phrase) is not None or ";" in phrase:
+        raise Invalid("Only standalone read phrases are allowed")
+    parsed=parse_rules(raw_rules)
+    def norm(text):
+        return " ".join(text.casefold().strip().rstrip(".?!").split())
+    normalized=norm(phrase)
+    if not normalized:
+        raise Invalid("Empty read phrase")
+    # Reject collisions including disabled rules, so enabling them later cannot introduce ambiguity.
+    if any(normalized in {norm(s) for s in (r.label,*r.aliases,*r.fast_aliases,*r.commands)} for r in parsed):
+        raise Invalid("Phrase already exists or conflicts")
+    selected=next((r for r in parsed if r.id==target and r.enabled and r.operation not in CONTROL_OPS),None)
+    if not selected or len(selected.fast_aliases)>=24:
+        raise Invalid("Read rule unavailable or alias limit reached")
+    draft=[{**r,"fast_aliases":[*r.get("fast_aliases",[]),phrase]} if r["id"]==target else dict(r) for r in raw_rules]
+    candidate={r.id:r for r in parse_rules(draft) if r.enabled and r.id in eligible_read_ids}
+    if exact_read(phrase,candidate)!=[(target,None)]:
+        raise Invalid("Candidate is not an unambiguous exact read")
+    return {"rules":draft,"base_sha256":rules_digest(raw_rules),"case":{"text":phrase,"expected":[target]},
+            "simulation":True,"source":"exact_read"}
