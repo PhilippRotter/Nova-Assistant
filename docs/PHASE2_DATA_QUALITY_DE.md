@@ -44,4 +44,8 @@ E. Regression, lokale Abnahme, offene Blocker dokumentieren, erst danach Phase 3
 - Fachliche Quellenbewertung bleibt lokal; ein zweiter Sensor ist nur bei gleichwertiger Messgröße und nachgewiesenem Nutzen als Fallback geeignet. Unbekannter Betriebsstatus, fehlender Messwert, Einspeiseleistung, Prognose oder unveränderter Zählerstand rechtfertigen keine momentane PV-Null.
 - Abnahme nach Nutzerinstallation: bestehende Lesekonfiguration unverändert, historische Begriffsgruppen ergänzen, aktuelle und historische Quellenprüfung, Quellenkonflikt-/Datenlückentests, Referenzbenchmark und dokumentierte verbleibende fachliche Blocker. Kein Übergang zu Phase 3 vor vollständiger Abnahme.
 
+## Ergänzende ausdrückliche Entscheidung zur PV-Leistung (0.1.16)
+
+Der Auftraggeber wünscht für die betreffende Anlage einen gültigen PV-Leistungswert oder 0 W, auch wenn der Wechselrichter nicht erreichbar ist. Damit wird Kriterium 10 für diese ausdrücklich konfigurierte Anlage um eine **gekennzeichnete Nullannahme** ergänzt, nicht um eine Messung oder einen Nachweis fehlender Produktion. Bei gültigen Messwerten haben diese Vorrang; historische Daten, andere Bilanzoperanden und Anlagensteuerungen bleiben unverändert. Kein automatischer Einsatz dieser Ausnahme in anderen Profilen. Der Sonnenstand ist für die ausdrücklich gewünschte bedingungslose Annahme nicht erforderlich. Das Risiko einer unterschätzten Erzeugung und eines unterschätzten Hausverbrauchs bei Kommunikationsfehlern am Tag bleibt bestehen.
+
 Status: Implementierung erweitert; automatische Prüfung und lokale Abnahme noch offen.
