@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.11 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.12 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -45,6 +45,12 @@ Im Prompt-Tab können inaktive Revisionen archiviert, wiederhergestellt und nach
 ## Releases
 
 Seit 0.1.11 veröffentlicht die CI nach erfolgreichem Testlauf auf dem Hauptbranch eine GitHub-Release mit dem exakten Versionswert aus `manifest.json` als Tag und dem zugehörigen Changelog-Abschnitt. Bereits veröffentlichte Tags werden nicht verschoben. Dadurch soll der Marketplace die Versionsnummer statt einer Commit-ID anzeigen. Pull Requests und fehlgeschlagene Prüfungen veröffentlichen keine Releases.
+
+## Datenqualität (0.1.12 – erstes Umsetzungspaket Phase 2)
+
+Optionale numerische Lese-Qualitätsprofile definieren eine geordnete Liste ausdrücklich freigegebener Quellen, Gültigkeitsdauer und HA-Zeitstempelart je Quelle, Mess-/Melde-/Schätzherkunft, Ziel-Einheit, Wertebereich und Abweichungstoleranz. Gleichwertigkeit und Reihenfolge sind vorab fachlich zu prüfen; der Router erfindet keine Ersatzquellen. Alle konfigurierten Quellen benötigen Leserechte. Unveränderte, erneut gemeldete Werte können mit last_reported geprüft werden; dies belegt nicht zwingend das Alter einer physischen Messung. Ausfall und fehlende Einheit sind kein Nullwert. Bei Widerspruch wird die priorisierte gültige Quelle mit Hinweis ausgegeben. Vorhandene Regeln ohne Qualitätsprofil behalten ihr Verhalten. Keine automatische Entitätsfreigabe. Konfiguration zunächst über den JSON-Experteneditor. Qualitätsprofile unterstützen in diesem Paket nur einzelne numerische Lese-Intents ohne alte Konvertierungsfaktoren, Attribute oder Antworttemplate.
+
+Die Diagnose enthält Quellenstatus, ausgewählte Quelle, HA-Datenalter und Konflikt-/Fallback-Kennzeichnung. Die historische Vorschau im lokalen Admin-Panel verwendet ausschließlich bereits freigegebene Einzel-Sensor-Intents, Recorder-Stunden und explizite Zeitgrenzen mit Zeitzone. Maximal 366 Tage pro Abfrage. Energieänderungen werden nur aus unmittelbar benachbarten reset-normalisierten Recorder-Summen berechnet; Lücken und unvollständige Randstunden werden nicht hochgerechnet. Abdeckung bezieht sich auf verfügbare Statistikintervalle, nicht zwingend lückenlose Rohmessung. Noch keine freie Sprachabfrage historischer Werte, keine automatische historische Quellensubstitution und keine Fallbacks pro Bilanzoperand. Vollständige Phase 2 bleibt offen; siehe [Abnahmekriterien](docs/PHASE2_DATA_QUALITY_DE.md).
 
 ## Testlabor
 
