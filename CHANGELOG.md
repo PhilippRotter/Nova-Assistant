@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.13 – Phase 2: Quellenherkunft und Energiebilanzen
+
+- Tatsächlicher Messzeitpunkt getrennt vom HA-Zeitstempel und optionalem Empfangszeitpunkt, explizite Gültigkeitsprüfung von Quellen.
+- Qualitätsprofile je Bilanzoperand, Einheiten- und Zeitabgleich, keine stillen Nullwerte.
+- Historische Energiequellen explizit pro Regel zuordnen; Verbrauchsbilanz nur über gemeinsame gültige Recorder-Stunden.
+- Lokale Diagnose und Rechteprüfung einschließlich aller zusätzlich konfigurierten Lesequellen.
+- Keine automatische Entitätsfreigabe oder neue Geräteaktionen. Historische Sprachabfragen und lokale Abnahme bleiben offen.
+
 ## 0.1.12 – Phase 2: erste Datenschicht und historische Vorschau
 
 - Opt-in-Qualitätsprofile für einzelne numerische Lese-Intents: freigegebene Quellen, individuelle Aktualität, dimensionssichere Konvertierung, Grenzen, Konflikt- und Fallback-Hinweise.
