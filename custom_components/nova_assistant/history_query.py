@@ -136,6 +136,8 @@ def parse_topics(raw):
 
 def flexible_history(text,rules,now):
     # Extract the longest complete valid period, not individual date fragments.
+    if not any(r.history_topics for r in rules.values()):
+        return None
     tokens=text.split()
     if len(tokens)>45:
         return None
@@ -150,6 +152,11 @@ def flexible_history(text,rules,now):
             periods.append((i,j,window))
     maximal=[p for p in periods if not any(q[0]<=p[0] and q[1]>=p[1] and q[:2]!=p[:2] for q in periods)]
     if not maximal:
+        bag=set(words(text))
+        joined=" "+" ".join(words(text))+" "
+        if bag&{"gestern","vorgestern","letzte","letzten","letztes","letzter","seit","damals","yesterday","last","ago"}:
+            if any(all(" "+term+" " in joined for term in group) for rule in rules.values() for group in rule.history_topics):
+                return HistoryRequest("","",None)
         return None
     found=[]
     for i,j,window in maximal:
