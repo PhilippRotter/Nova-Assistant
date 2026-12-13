@@ -64,6 +64,7 @@ async def main():
 config:
 api:
 conversation:
+recorder:
 http:
   server_host: 127.0.0.1
 input_boolean:
@@ -140,7 +141,7 @@ template:
                             result=await ws.receive_json()
                             assert result["success"],result
                             assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
-                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
+                            rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"history_phrases":[{"phrase":"What was the test power {period}","aggregation":"mean"}],"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
                                    {"id":"light_on","label":"Test light on","operation":"on","entities":[light],"commands":["turn test light on"]},
                                    {"id":"light_off","label":"Test light off","operation":"off","entities":[light],"commands":["turn test light off"]},
                                    {"id":"camera_events","label":"Test camera","operation":"frigate_events","entities":["camera.nova_ci_camera"],"camera_name":"ci_camera","event_label":"person","period":"last24h"}]
@@ -287,6 +288,13 @@ template:
                             if conversation_id:
                                 payload["conversation_id"]=conversation_id
                             return await req("POST","/api/conversation/process",headers=headers,json=payload)
+                        calls=len(CALLS)
+                        historical=await say("What was the test power yesterday?")
+                        assert len(CALLS)==calls,"Historical request called the model"
+                        assert "historical statistics" in historical["response"]["speech"]["plain"]["speech"],historical
+                        ambiguous=await say("What was the test power tomorrow?")
+                        assert len(CALLS)==calls,"Invalid historical period called the model"
+                        assert "historical period" in ambiguous["response"]["speech"]["plain"]["speech"],ambiguous
                         async def light_state():
                             return (await req("GET","/api/states/"+light,headers=headers))["state"]
                         assert await light_state()=="off"
