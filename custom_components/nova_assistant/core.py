@@ -204,6 +204,8 @@ def parse_rules(raw):
             source_ids=[s.entity_id for q in operands for s in q.sources]
             if len(set(source_ids))!=len(source_ids):
                 raise Invalid("Duplicate calculation sources")
+            if any(q.pv_missing_zero and (op!="balance" or i!=1) for i,q in enumerate(operands)):
+                raise Invalid("PV zero policy only allowed for production operand")
             if op=="balance" and any(q.minimum<0 for q in operands):
                 raise Invalid("Power balance operands must be nonnegative")
         elif skew:

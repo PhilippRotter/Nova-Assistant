@@ -142,6 +142,7 @@ template:
                             assert result["success"],result
                             assert any(x["id"]=="sensor.nova_test_power" for x in result["result"]["entities"])
                             rules=[{"id":"power","label":"Power","aliases":["What is our power?"],"operation":"read","entities":["sensor.nova_test_power"],"decimals":1,"history_phrases":[{"phrase":"What was the test power {period}","aggregation":"mean"}],"history_topics":[["test power"]],"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"},{"entity_id":"sensor.nova_test_backup","max_age":3600,"kind":"measured","clock":"reported"}]}},
+                                   {"id":"pv_test","label":"PV","operation":"read","entities":["sensor.nova_test_power"],"fast_aliases":["PV now"],"decimals":1,"quality":{"unit":"W","minimum":0,"maximum":20000,"tolerance":100,"pv_missing_zero":True,"sources":[{"entity_id":"sensor.nova_test_power","max_age":3600,"kind":"measured","clock":"reported"}]}},
                                    {"id":"light_on","label":"Test light on","operation":"on","entities":[light],"commands":["turn test light on"]},
                                    {"id":"light_off","label":"Test light off","operation":"off","entities":[light],"commands":["turn test light off"]},
                                    {"id":"camera_events","label":"Test camera","operation":"frigate_events","entities":["camera.nova_ci_camera"],"camera_name":"ci_camera","event_label":"person","period":"last24h"}]
@@ -288,6 +289,13 @@ template:
                             if conversation_id:
                                 payload["conversation_id"]=conversation_id
                             return await req("POST","/api/conversation/process",headers=headers,json=payload)
+                        measured=await say("PV now")
+                        assert "123.4 W" in measured["response"]["speech"]["plain"]["speech"],measured
+                        assert "assumed" not in measured["response"]["speech"]["plain"]["speech"],measured
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"unavailable","attributes":{"unit_of_measurement":"W","device_class":"power"}})
+                        assumed=await say("PV now")
+                        assert "0.0 W" in assumed["response"]["speech"]["plain"]["speech"] and "assumed, not measured" in assumed["response"]["speech"]["plain"]["speech"],assumed
+                        await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         calls=len(CALLS)
                         historical=await say("What was the test power yesterday?")
                         assert len(CALLS)==calls,"Historical request called the model"

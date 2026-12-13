@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.16 – Phase 2: optionale PV-Nullannahme
+
+- Explizit konfigurierbare `pv_missing_zero`-Option für nichtnegative Leistungsprofile. Gültige Messwerte und fachlich konfigurierte Ersatzquellen haben immer Vorrang.
+- Bei fehlender gültiger PV-Leistung wird nur nach administrativer Aktivierung 0 W angenommen, auch tagsüber. Keine Behauptung einer gemessenen Null; Diagnose und Antwort kennzeichnen die Annahme.
+- Für Leistungsbilanzen ausschließlich auf dem Erzeugungsoperand zulässig; Netzbezug/Einspeisung bleiben unverändert geprüft. Historische Energieauswertungen werden nicht verändert oder mit Null aufgefüllt.
+- Standard deaktiviert; keine automatische Entitätsfreigabe. Lokale Aktivierung nach Installation.
+
 ## 0.1.15 – Phase 2: flexible Historie und vollständigerer Qualitätsstatus
 
 - Administratorgeprüfte historische Begriffsgruppen, variable Wortreihenfolge, gesprochene kleine Zahlen, Monatsnamen, Kalenderjahre und explizite Uhrzeitbereiche.
