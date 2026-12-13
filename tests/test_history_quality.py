@@ -1,0 +1,46 @@
+"""Historical coverage, boundary and DST tests without HA."""
+import pathlib
+import sys
+import types
+import unittest
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
+package=types.ModuleType("nova_history_test")
+package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
+sys.modules[package.__name__]=package
+from nova_history_test.history_quality import parse_window,aggregate_hours
+from nova_history_test.data_quality import QualityError
+
+class HistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.now=datetime(2026,12,31,tzinfo=timezone.utc)
+        self.start=datetime(2026,12,1,tzinfo=timezone.utc)
+    def row(self,h,**values):
+        ts=(self.start+timedelta(hours=h)).timestamp()
+        return {"start":ts,"end":ts+3600,**values}
+    def window(self,a=0,b=3):
+        return parse_window((self.start+timedelta(hours=a)).isoformat(),(self.start+timedelta(hours=b)).isoformat(),self.now)
+    def test_energy_requires_contiguous_baseline(self):
+        rows=[self.row(-1,sum=1000),self.row(0,sum=1500),self.row(1,sum=2000),self.row(2,sum=2200)]
+        result=aggregate_hours(rows,self.window(),"energy","Wh","kWh")
+        self.assertAlmostEqual(result["value"],1.2)
+        self.assertEqual(result["status"],"complete")
+        gap=aggregate_hours([rows[0],rows[1],rows[3]],self.window(),"energy","Wh","kWh")
+        self.assertEqual((gap["value"],gap["status"],gap["missing_hour_count"]),(.5,"partial",2))
+        self.assertIsNone(aggregate_hours(rows[3:],self.window(),"energy","Wh","kWh")["value"])
+        self.assertIsNone(aggregate_hours([self.row(-1,sum=100),self.row(0,sum=1)],self.window(0,1),"energy","kWh","kWh")["value"])
+    def test_edges_and_mean(self):
+        rows=[self.row(0,mean=10),self.row(1,mean=20),self.row(2,mean=30)]
+        result=aggregate_hours(rows,self.window(.5,2.5),"mean","°C","°C")
+        self.assertEqual((result["value"],result["coverage"],result["excluded_boundary_seconds"]),(20,.5,3600))
+        self.assertIsNone(aggregate_hours(rows,self.window(.1,.2),"mean","°C","°C")["value"])
+        self.assertEqual(aggregate_hours(rows+[rows[1]],self.window(),"mean","°C","°C")["missing_hour_count"],1)
+    def test_timezone_and_dst(self):
+        for start,end,hours in [("2026-03-29T00:00:00+01:00","2026-03-30T00:00:00+02:00",23),("2026-10-25T00:00:00+02:00","2026-10-26T00:00:00+01:00",25)]:
+            w=parse_window(start,end,self.now)
+            self.assertEqual(w.seconds,hours*3600)
+            rows=[{"start":w.start.timestamp()+i*3600,"end":w.start.timestamp()+(i+1)*3600,"mean":20} for i in range(hours)]
+            self.assertEqual(aggregate_hours(rows,w,"mean","°C","°C")["coverage"],1)
+        with self.assertRaises(QualityError): parse_window("2026-01-01","2026-01-02",self.now)
+        with self.assertRaises(QualityError): parse_window("2024-01-01T00:00:00+00:00","2026-01-01T00:00:00+00:00",self.now)
+        with self.assertRaises(QualityError): aggregate_hours([],self.window(),"energy","W","kWh")
