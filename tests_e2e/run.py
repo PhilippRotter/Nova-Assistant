@@ -188,6 +188,26 @@ template:
                             reset=await command("profile_activate",profile="legacy",expected_active=first)
                             assert reset["success"],reset
                             assert len(reset["result"]["profiles"])==7
+                            async def profile_status(ref,action,library,confirm=""):
+                                row=next(p for p in library["profiles"] if p["id"]==ref)
+                                return await command("profile_status",profile=ref,action=action,expected_active=library["active"],expected_sha=row["sha256"],expected_archived=row.get("archived",False),expected_protected=row.get("protected",False),confirm_delete=confirm)
+                            pinned=await profile_status(first,"protect",reset["result"])
+                            assert pinned["success"],pinned
+                            rejected=await profile_status(first,"archive",pinned["result"])
+                            assert not rejected["success"],rejected
+                            archived=await profile_status(second,"archive",pinned["result"])
+                            assert archived["success"],archived
+                            assert not (await command("test",text="CI power test",prompt_profile=second))["success"]
+                            assert not (await profile_status(second,"delete",archived["result"]))["success"]
+                            assert (await command("profile_export",profile=second))["success"]
+                            restored=await profile_status(second,"restore",archived["result"])
+                            assert restored["success"],restored
+                            archived=await profile_status(second,"archive",restored["result"])
+                            deleted=await profile_status(second,"delete",archived["result"],second)
+                            assert deleted["success"] and deleted["result"]["revision_heads"]["ci_trial"]==2,deleted
+                            assert all(p["id"]!=second for p in deleted["result"]["profiles"])
+                            new=await command("profile_save",slug="ci_trial",name="CI revision after deletion",instructions="CI instructions v3",expected_revision=2)
+                            assert new["success"] and new["result"]["saved"]=="custom:ci_trial:3",new
                             print("PASS: live prompt revisions, checksum import, conflict guard, activation and rollback without restart")
                         result=await req("POST","/api/conversation/process",headers=headers,json={"agent_id":agent,"language":"en","text":"What is our power?"})
                         speech=result["response"]["speech"]["plain"]["speech"]
@@ -212,15 +232,23 @@ template:
                             reviewed=(await ws.receive_json())["result"]
                             assert reviewed["stats"][-1]["review"]=="incorrect" and reviewed["stats"][-1]["expected_route"]=="power",reviewed["stats"][-1]
                             assert reviewed["options"]["rules"]==result["result"]["options"]["rules"],"Feedback must not alter rules"
-                            await ws.send_json({"id":42,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"incorrect","expected_route":"not_configured"})
+                            await ws.send_json({"id":42,"type":"nova_assistant/preview_learning","record_id":record_id,"phrase":"CI confirmed new power question?"})
+                            preview=await ws.receive_json()
+                            assert preview["success"] and preview["result"]["case"]["expected"]==["power"],preview
+                            assert preview["result"]["base_sha256"]==reviewed["rules_sha256"]
+                            await ws.send_json({"id":43,"type":"nova_assistant/save","rules":preview["result"]["rules"],"expected_rules_sha256":"stale"})
                             assert not (await ws.receive_json())["success"]
-                            await ws.send_json({"id":43,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"clear"})
-                            assert (await ws.receive_json())["success"]
                             await ws.send_json({"id":44,"type":"nova_assistant/get"})
-                            assert "review" not in (await ws.receive_json())["result"]["stats"][-1]
-                            await ws.send_json({"id":45,"type":"nova_assistant/clear_diagnostics"})
+                            assert (await ws.receive_json())["result"]["options"]["rules"]==reviewed["options"]["rules"]
+                            await ws.send_json({"id":45,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"incorrect","expected_route":"not_configured"})
+                            assert not (await ws.receive_json())["success"]
+                            await ws.send_json({"id":46,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"clear"})
                             assert (await ws.receive_json())["success"]
-                            await ws.send_json({"id":46,"type":"nova_assistant/get"})
+                            await ws.send_json({"id":47,"type":"nova_assistant/get"})
+                            assert "review" not in (await ws.receive_json())["result"]["stats"][-1]
+                            await ws.send_json({"id":48,"type":"nova_assistant/clear_diagnostics"})
+                            assert (await ws.receive_json())["success"]
+                            await ws.send_json({"id":49,"type":"nova_assistant/get"})
                             assert (await ws.receive_json())["result"]["stats"]==[]
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
                         assert flow["type"]=="form",flow
