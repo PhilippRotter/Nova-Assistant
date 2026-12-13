@@ -25,12 +25,12 @@ def quality_failure(rule,err,details,language):
     parts=[]
     labels=(msg(language,"Netzbezug","Grid import"),msg(language,"PV-Erzeugung","PV generation"),msg(language,"Einspeisung","Grid export"))
     for d in details:
-        if d.get("route")!=rule.id or d.get("status")!="unavailable":
+        if d.get("route")!=rule.id or d.get("status") not in {"unavailable","conflict_unresolved"}:
             continue
         index=d.get("operand",0)
         label=labels[index] if rule.operation=="balance" and 0<=index<3 else rule.label
         statuses={x.get("status") for x in d.get("sources",[])}
-        reason=msg(language,"Daten veraltet","Data stale") if statuses=={"stale"} else msg(language,"keine gültige Datenquelle verfügbar","no valid data source available")
+        reason=msg(language,"Quellen widersprechen sich; kein sicherer Wert","Sources disagree; no reliable value") if d["status"]=="conflict_unresolved" else msg(language,"Daten veraltet","Data stale") if statuses=={"stale"} else msg(language,"keine gültige Datenquelle verfügbar","no valid data source available")
         parts.append(label+": "+reason)
     if not parts:
         return None
@@ -78,7 +78,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
                     samples[source.entity_id]=Sample(state.state,state.attributes.get("unit_of_measurement",""),
                         getattr(state,"last_reported",None),state.last_updated,
                         timestamp(state.attributes.get("data_captured_at")),
-                        status.state if status else None,timestamp(receipt.state) if receipt else None)
+                        status.state if status else None,timestamp(receipt.state) if receipt else None,
+                        getattr(status,"last_reported",None) if status else None)
             result=select_quality(profile,samples,now)
             results.append(result)
             if quality_details is not None:
