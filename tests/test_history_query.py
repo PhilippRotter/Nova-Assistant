@@ -55,3 +55,10 @@ class HistoryQueryTests(unittest.TestCase):
     def test_topic_validation(self):
         with self.assertRaises(Invalid): parse_rules([{**self.rule,"history_phrases":[],"history_topics":[["stromverbrauch"]]}])
         with self.assertRaises(Invalid): parse_rules([{**self.rule,"history_topics":[["sensor.unapproved"]]}])
+
+    def test_named_month_and_clock_bounds(self):
+        self.assertEqual(period_window("im november",self.now).seconds,720*3600)
+        self.assertEqual(period_window("im februar 2024",self.now).seconds,29*86400)
+        self.assertEqual(period_window("von 01.12.2026 10:00 bis 01.12.2026 14:30",self.now).seconds,4.5*3600)
+        for text in ("von 25.10.2026 02:30 bis 25.10.2026 04:00","von 29.03.2026 02:30 bis 29.03.2026 04:00"):
+            with self.assertRaises(QualityError): period_window(text,self.now)
