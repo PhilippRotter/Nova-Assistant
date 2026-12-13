@@ -98,3 +98,28 @@ class QualityTests(unittest.TestCase):
             r=select_quality(cfg,{"sensor.primary":p,"sensor.backup":self.sample(2000)},self.now)
             self.assertEqual(r.source,expected)
         with self.assertRaises(QualityError): parse_quality({**self.raw,"conflict_policy":"average"},"sensor.primary")
+
+    def test_explicit_pv_zero_policy(self):
+        cfg=parse_quality({**self.raw,"pv_missing_zero":True},"sensor.primary")
+        for sample in (None,self.sample("unavailable"),self.sample("unknown"),self.sample(500,age=61),self.sample(500,"kWh"),self.sample(-1),self.sample("bad")):
+            r=select_quality(cfg,{"sensor.primary":sample},self.now)
+            self.assertEqual((r.value,r.status,r.kind,r.source,r.age_seconds),(0,"pv_zero_assumed","estimated",None,None))
+        for value in (0,500):
+            r=select_quality(cfg,{"sensor.primary":self.sample(value)},self.now)
+            self.assertEqual((r.value,r.status,r.kind),(value,"ok","measured"))
+        r=select_quality(cfg,{"sensor.backup":self.sample(400)},self.now)
+        self.assertEqual((r.value,r.status),(400,"fallback"))
+        self.assertIsNone(self.select(None,None).value)
+        for extra in ({"unit":"kWh"},{"minimum":-1},{"pv_missing_zero":"yes"}):
+            with self.assertRaises(QualityError): parse_quality({**self.raw,"pv_missing_zero":True,**extra},"sensor.primary")
+    def test_pv_zero_only_on_production_operand(self):
+        entities=["sensor.import_power","sensor.production_power","sensor.export_power"]
+        def q(e,zero=False):
+            return {**self.raw,"pv_missing_zero":zero,"sources":[{"entity_id":e,"kind":"measured","clock":"reported","max_age":60}]}
+        raw={"id":"balance","label":"House power","operation":"balance","entities":entities,"max_skew_seconds":20}
+        for index in range(3):
+            config={**raw,"operand_quality":[q(e,i==index) for i,e in enumerate(entities)]}
+            if index==1:
+                self.assertTrue(parse_rules([config])[0].operand_quality[1].pv_missing_zero)
+            else:
+                with self.assertRaises(Invalid): parse_rules([config])
