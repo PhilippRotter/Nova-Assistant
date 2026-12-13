@@ -48,4 +48,22 @@ E. Regression, lokale Abnahme, offene Blocker dokumentieren, erst danach Phase 3
 
 Der Auftraggeber wünscht für die betreffende Anlage einen gültigen PV-Leistungswert oder 0 W, auch wenn der Wechselrichter nicht erreichbar ist. Damit wird Kriterium 10 für diese ausdrücklich konfigurierte Anlage um eine **gekennzeichnete Nullannahme** ergänzt, nicht um eine Messung oder einen Nachweis fehlender Produktion. Bei gültigen Messwerten haben diese Vorrang; historische Daten, andere Bilanzoperanden und Anlagensteuerungen bleiben unverändert. Kein automatischer Einsatz dieser Ausnahme in anderen Profilen. Der Sonnenstand ist für die ausdrücklich gewünschte bedingungslose Annahme nicht erforderlich. Das Risiko einer unterschätzten Erzeugung und eines unterschätzten Hausverbrauchs bei Kommunikationsfehlern am Tag bleibt bestehen.
 
-Status: Implementierung erweitert; automatische Prüfung und lokale Abnahme noch offen.
+## Abschlussabnahme – 13.12.2026, Version 0.1.16
+
+**Phase 2 abgenommen für den vereinbarten, begrenzten Funktionsumfang.** Die lokale Installation und der Neustart erfolgten durch den Auftraggeber. Die nachfolgenden Ergebnisse beziehen sich auf die tatsächlich geladene Version, nicht auf eine reine CI-Simulation.
+
+| Kriterien | Nachweis |
+|---|---|
+| 1–2: Inventar und Quellenwahl | Systemweite Domänenübersicht, vollständige Sensorbestandsaufnahme und fachlicher Vergleich relevanter bereits zugelassener Quellen; hausbezogene Details bleiben lokal. |
+| 3–5: Fallback, Aktualität, Konflikte | Individuelle Profile, Einheitenumrechnung, geprüfte Priorität, getrennte Mess-/Empfangszeit, Konfliktdiagnose und optionale Ablehnung. Ausfall und Rückkehr in automatisierten Tests; lokaler SoC-Fallback und aktuelle Netzbezugsquellen geprüft. |
+| 6–8: Historie und Berechnung | Tatsächliche Tages-, Wochen-, Monats-, mehrjährige und individuelle Zeitabfragen; Teilabdeckung, gemeinsame Intervalle, deterministische Energiebilanz, Zeitzone und Reset-/Einheitstests. |
+| 9–10: SoC und PV | Lokaler SoC-Fallback bei veralteter API-Messung real geprüft. PV-Nullannahme ausdrücklich lokal aktiviert, reale Nachtabfrage und daraus berechneter Hausverbrauch erfolgreich. Rückkehr gültiger PV-Messungen automatisiert getestet; keine künstliche Manipulation produktiver Messwerte. |
+| 11–12: Antwort und Diagnose | Echte Assist-Textabfragen, Quellenalter, Schätzung, Nullannahme, Teilwerte und Live-Qualitätssnapshot geprüft. |
+| 13: Freigabegrenzen | 13 bestehende Lese-Intents, 12 ursprüngliche und genau 7 zusätzlich genehmigte Entitäten; keine Steueroperationen, keine Änderung der allgemeinen Assist-Exposition oder Anlagensteuerung. |
+| 14–15: Release und Regression | 0.1.16: 60/60 Python-Tests, 8/8 CI vor und nach Merge, veröffentlichter Release, lokal installiert. Vollständiger lokaler Referenzdurchlauf nach Korrekturen 100/100, Mittelwert Routing 1,98 s; zusätzliche Steuerbefehle in Simulation abgelehnt. |
+
+Regressionserwartung: Der unveränderte generische Benchmark v1 ohne konfigurierte historische Intents behält seine ursprüngliche Erwartung. Für die lokal aktivierte Phase-2-Konfiguration gilt die versionierte Überlagerung [router_de_phase2.json](../benchmarks/router_de_phase2.json): ausschließlich die historische Verbrauchsfrage erhält aufgrund der neuen Funktion eine andere erwartete Route. Die erste lokale Regression ergab 98/100 (historische Erkennung fing PV-Prognosen ab), die zweite 99/100 (Solltemperatur-Frage). Nach eingegrenzten historischen Begriffsgruppen und einer eindeutigen lesenden Alias-Ergänzung ergab der vollständige dritte Durchlauf 100/100. Kein unabhängiger Sprachtrainings- oder Audio-Benchmark; keine Aussage über beliebige neue Formulierungen. Qwen3.5:4B, aktive Revision 15 und geschützte Revision 8 unverändert.
+
+Bewusst verbleibende Grenzen: vollständige Recorder-Stunden sind keine lückenlose Rohmessung; maximal 1.830 Tage je Abfrage, begrenzte Begriffsgruppen, keine Hochrechnung fehlender Historie. Die ausdrücklich genehmigte PV-Nullannahme kann bei einem Kommunikationsfehler tatsächliche Erzeugung unterschätzen; tagsüber ist die Rückkehr echter PV-Werte noch nicht in dieser lokalen Nachtabnahme beobachtet worden. Kein zusätzlicher Sonnenstandsensor erforderlich. Diese dokumentierten Grenzen gehören zum akzeptierten Phase-2-Umfang; sie sind keine Zusage beliebiger Datenverfügbarkeit. Erweiterte semantische Zuordnung, vollständige Geräteauswahl, Steuerrechte und Audio-Alltagstests bleiben den nachfolgenden Phasen vorbehalten.
+
+Status: **Phase 2 abgeschlossen; Phase 3 als nächster Arbeitsschritt vorgesehen, noch nicht begonnen.**

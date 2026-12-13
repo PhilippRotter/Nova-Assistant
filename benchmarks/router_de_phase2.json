@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "base": "router_de.json",
+  "base_version": 1,
+  "scope": "Configured Phase 2 history-enabled local regression on Nova 0.1.16; not the default unconfigured catalog",
+  "overrides": [
+    {
+      "text": "Wie viel Strom haben wir gestern verbraucht?",
+      "expected": [
+        "house_power"
+      ],
+      "source": "history",
+      "reason": "Explicitly configured historical energy query; the generic baseline without history remains unknown."
+    }
+  ]
+}
