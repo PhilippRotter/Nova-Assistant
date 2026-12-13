@@ -1,5 +1,6 @@
 """Bounded local statistics; transcript retention explicitly opt-in."""
 import time
+import math
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
@@ -22,10 +23,18 @@ class DiagnosticLog:
     def snapshot(self):
         self.prune()
         return [dict(r) for r in self.records]
-    def record(self,seconds,routes,success,utterance="",reply=""):
+    def record(self,seconds,routes,success,utterance="",reply="",timings=None):
         if not self.days:
             return
         row={"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":bool(success)}
+        if timings:
+            source=timings.get("source")
+            if source in {"exact_read","intent_cache","ollama","confirmation","unknown"}:
+                row["source"]=source
+            for key in ("eligibility_seconds","routing_seconds","response_seconds","load_seconds","prompt_eval_seconds","eval_seconds"):
+                value=timings.get(key)
+                if type(value) in {int,float} and math.isfinite(value) and value>=0:
+                    row[key]=round(value,6)
         if self.include_text:
             row.update(utterance=utterance[:1000],reply=reply[:1000])
         self.records.append(row)
@@ -38,4 +47,13 @@ class DiagnosticLog:
         await self.flush()
     def summary(self):
         rows=self.snapshot()
-        return {"requests":len(rows),"successful":sum(r["success"] for r in rows),"mean_seconds":round(sum(r["seconds"] for r in rows)/len(rows),3) if rows else None,"retention_days":self.days,"transcript_enabled":self.include_text}
+        durations=sorted(r["seconds"] for r in rows)
+        def percentile(values,p):
+            return values[max(0,math.ceil(p*len(values))-1)] if values else None
+        routing=sorted(r["routing_seconds"] for r in rows if "routing_seconds" in r)
+        by_source={}
+        for source in ("exact_read","intent_cache","ollama","confirmation","unknown"):
+            values=sorted(r["routing_seconds"] for r in rows if r.get("source")==source and "routing_seconds" in r)
+            if values:
+                by_source[source]={"count":len(values),"p50_seconds":percentile(values,.5),"p95_seconds":percentile(values,.95)}
+        return {"p50_seconds":percentile(durations,.5),"p95_seconds":percentile(durations,.95),"routing_p50_seconds":percentile(routing,.5),"routing_p95_seconds":percentile(routing,.95),"routing_by_source":by_source,"requests":len(rows),"successful":sum(r["success"] for r in rows),"mean_seconds":round(sum(r["seconds"] for r in rows)/len(rows),3) if rows else None,"retention_days":self.days,"transcript_enabled":self.include_text}

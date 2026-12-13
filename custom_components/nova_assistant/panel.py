@@ -81,7 +81,7 @@ async def ws_save(hass,connection,message):
         return
     connection.send_result(message["id"],{})
 
-@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80))})
+@websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("repetitions",default=1):vol.All(int,vol.Range(min=1,max=3)),vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80))})
 @websocket_api.async_response
 async def ws_test(hass,connection,message):
     if not connection.user.is_admin:
@@ -118,9 +118,16 @@ async def ws_test(hass,connection,message):
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
         rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
-        start=time.monotonic()
-        result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
-        connection.send_result(message["id"],{"plan":result,"seconds":round(time.monotonic()-start,3),"simulation":True,"metrics":provider.last_metrics})
+        samples=[]
+        for _ in range(message.get("repetitions",1)):
+            start=time.monotonic()
+            result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
+            samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":dict(provider.last_metrics)})
+        # Same temporary provider for repetitions; never warm the live intent cache.
+        payload={**samples[-1],"simulation":True}
+        if len(samples)>1:
+            payload["samples"]=samples
+        connection.send_result(message["id"],payload)
     except Exception as err:
         code="timeout" if isinstance(err,TimeoutError) else "invalid_output" if isinstance(err,Invalid) else "connection_error" if isinstance(err,ClientError) else "test_failed"
         # Only safe error categories, never raw model text or credentials.
@@ -282,6 +289,7 @@ async def ws_profile_activate(hass,connection,message):
         # Clear outstanding confirmations when switching classification policy.
         from .confirmation import Pending
         entry.runtime_data.pending=Pending()
+        entry.runtime_data.clear_cache()
         connection.send_result(message["id"],profile_response(options))
     except Exception as err:
         profile_error(connection,message,err)

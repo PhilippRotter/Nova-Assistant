@@ -41,6 +41,7 @@ class Rule:
     camera_name: str = ""
     event_label: str = ""
     response_template: str = ""
+    fast_aliases: tuple[str, ...] = ()
 
 def finite(value):
     if isinstance(value, bool):
@@ -85,6 +86,12 @@ def parse_rules(raw):
         op = item.get("operation", "read")
         if not isinstance(op, str) or op not in OPS:
             raise Invalid("Unknown operation")
+        fast_aliases = item.get("fast_aliases", [])
+        if not isinstance(fast_aliases, list) or len(fast_aliases) > 24:
+            raise Invalid("Invalid fast aliases")
+        fast_aliases = tuple(bounded_text(a, 100, True) for a in fast_aliases)
+        if fast_aliases and op in CONTROL_OPS:
+            raise Invalid("Fast aliases are read-only")
         entities = item.get("entities")
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
             raise Invalid("Choose one to five entities")
@@ -156,7 +163,7 @@ def parse_rules(raw):
                 raise Invalid("Only fixed placeholders {label}, {value}, {unit}, {timestamp} are allowed for read templates")
             if "{value}" not in response_template:
                 raise Invalid("Read template must include the measured value")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template))
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases))
     return output
 
 def schema(ids, limit):
@@ -310,7 +317,7 @@ def exact_read(text,rules):
     if not utterance or looks_like_control(text):
         return None
     matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
-             and utterance in {norm(s) for s in (r.label,*r.aliases)}]
+             and utterance in {norm(s) for s in (r.label,*r.aliases,*r.fast_aliases)}]
     if len(matches)>1:
         return [("unknown",None)]
     return [(matches[0],None)] if len(matches)==1 else None

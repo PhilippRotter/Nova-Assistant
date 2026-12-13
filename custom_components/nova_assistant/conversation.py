@@ -32,12 +32,15 @@ class NovaConversation(ConversationEntity):
         answer=msg(language,"Ich konnte die Anfrage nicht sicher zuordnen. Was genau möchtest du wissen?","I could not identify the request safely. What do you mean?")
         plan=[]
         success=False
+        timings={}
         try:
             rules=await eligible(self.hass,user_input.context,parse_rules(self.options["rules"]),self.options)
+            timings["eligibility_seconds"]=time.monotonic()-start
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             pending=self.provider.pending.pop(key)
             decision=confirmation_answer(user_input.text)
             if decision is not None:
+                timings["source"]="confirmation"
                 if not pending:
                     answer=msg(language,"Es gibt keine offene Bestätigung.","There is no pending confirmation.")
                 elif not decision:
@@ -53,7 +56,16 @@ class NovaConversation(ConversationEntity):
                 history=[]
                 if self.options["history"]:
                     history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-self.options["history"]:]
-                plan=await self.provider.classify(user_input.text,rules,history)
+                route_start=time.monotonic()
+                try:
+                    plan=await self.provider.classify(user_input.text,rules,history)
+                finally:
+                    timings["routing_seconds"]=time.monotonic()-route_start
+                    metrics=dict(self.provider.last_metrics)
+                    timings["source"]=metrics.get("source","unknown")
+                    for field in ("load_duration","prompt_eval_duration","eval_duration"):
+                        if type(metrics.get(field)) is int:
+                            timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
                 if plan[0][0]=="knowledge" and self.options["allow_knowledge"] and knowledge_safe(user_input.text):
                     answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
                     success=True
@@ -93,6 +105,8 @@ class NovaConversation(ConversationEntity):
             # Do not log utterances, prompts, addresses or returned data.
             _LOGGER.warning("Nova request failed: %s",type(err).__name__)
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
-        self.provider.record(time.monotonic()-start,[rid for rid,_ in plan],success,user_input.text,answer)
+        elapsed=time.monotonic()-start
+        timings["response_seconds"]=max(0,elapsed-timings.get("eligibility_seconds",0)-timings.get("routing_seconds",0))
+        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)
