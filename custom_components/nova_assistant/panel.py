@@ -68,9 +68,10 @@ async def ws_get(hass,connection,message):
         connection.send_error(message["id"],"not_configured","Configure integration first")
         return
     registry=er.async_get(hass)
+    configured={eid for rule in parse_rules(profile_options(entry)["rules"]) for eid in rule.required_entities}
     entities=[]
     for state in hass.states.async_all():
-        if state.domain not in READ_DOMAINS or not connection.user.permissions.check_entity(state.entity_id,"read"):
+        if (state.domain not in READ_DOMAINS and state.entity_id not in configured) or not connection.user.permissions.check_entity(state.entity_id,"read"):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
