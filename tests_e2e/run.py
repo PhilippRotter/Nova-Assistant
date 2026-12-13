@@ -218,9 +218,9 @@ template:
                             assert (await ws.receive_json())["success"]
                             await ws.send_json({"id":44,"type":"nova_assistant/get"})
                             assert "review" not in (await ws.receive_json())["result"]["stats"][-1]
-                            await ws.send_json({"id":5,"type":"nova_assistant/clear_diagnostics"})
+                            await ws.send_json({"id":45,"type":"nova_assistant/clear_diagnostics"})
                             assert (await ws.receive_json())["success"]
-                            await ws.send_json({"id":6,"type":"nova_assistant/get"})
+                            await ws.send_json({"id":46,"type":"nova_assistant/get"})
                             assert (await ws.receive_json())["result"]["stats"]==[]
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
                         assert flow["type"]=="form",flow
