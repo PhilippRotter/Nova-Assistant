@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS
+from .core import parse_rules, READ_DOMAINS, CONTROL_OPS
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
@@ -37,6 +37,22 @@ def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
     return sorted({a for a in (row.aliases or ()) if isinstance(a,str) and a.strip()}) if row else []
 
+def validate_sources(hass,rules):
+    """Missing live state is not a typo when an enabled registry entry exists.
+
+    Do not relax the existing live-state requirement for any control rule.
+    Runtime permissions and availability checks remain mandatory.
+    """
+    registry=er.async_get(hass)
+    for rule in rules:
+        for eid in rule.required_entities:
+            row=registry.async_get(eid)
+            if row is not None and row.disabled_by is not None:
+                raise Invalid("Disabled entity")
+            if hass.states.get(eid) is None:
+                if rule.operation in CONTROL_OPS or row is None:
+                    raise Invalid("Missing entity")
+
 def entry_for(hass):
     entries=hass.config_entries.async_entries(DOMAIN)
     return entries[0] if entries else None
@@ -58,6 +74,19 @@ async def ws_get(hass,connection,message):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})
+    # Show already configured, registered sources even when they have no live state.
+    # This is admin-only metadata, not a new Assist exposure.
+    present={e["id"] for e in entities}
+    for rule in parse_rules(profile_options(entry)["rules"]):
+        for eid in rule.required_entities:
+            if eid in present or not connection.user.permissions.check_entity(eid,"read"):
+                continue
+            row=registry.async_get(eid)
+            if row is not None:
+                entities.append({"id":eid,"label":row.name or row.original_name or eid,
+                    "aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",eid),
+                    "missing_state":True,"disabled":row.disabled_by is not None})
+                present.add(eid)
     connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"rules_sha256":rules_digest(profile_options(entry)["rules"]),"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list,vol.Optional("expected_rules_sha256"):str})
@@ -72,8 +101,7 @@ async def ws_save(hass,connection,message):
         return
     try:
         rules=parse_rules(message["rules"])
-        if any(hass.states.get(e) is None for r in rules for e in r.required_entities):
-            raise ValueError("Missing entity")
+        validate_sources(hass,rules)
         current=profile_options(entry)
         if "expected_rules_sha256" in message and rules_digest(current["rules"])!=message["expected_rules_sha256"]:
             connection.send_error(message["id"],"conflict","Rules changed; reload and review")
