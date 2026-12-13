@@ -8,6 +8,7 @@ import json
 import math
 import re
 from urllib.parse import urlsplit
+from .data_quality import Quality, QualityError, parse_quality
 
 MAX_RULES = 60
 MAX_SOURCES = 5
@@ -42,6 +43,7 @@ class Rule:
     event_label: str = ""
     response_template: str = ""
     fast_aliases: tuple[str, ...] = ()
+    quality: Quality | None = None
 
 def finite(value):
     if isinstance(value, bool):
@@ -163,7 +165,15 @@ def parse_rules(raw):
                 raise Invalid("Only fixed placeholders {label}, {value}, {unit}, {timestamp} are allowed for read templates")
             if "{value}" not in response_template:
                 raise Invalid("Read template must include the measured value")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases))
+        quality=None
+        if item.get("quality") is not None:
+            if op!="read" or attribute or factor!=1 or max_age or response_template:
+                raise Invalid("Quality profiles require a numeric read without legacy conversion or timestamp template")
+            try:
+                quality=parse_quality(item["quality"],entities[0])
+            except QualityError as err:
+                raise Invalid("Invalid data quality profile") from err
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality))
     return output
 
 def schema(ids, limit):
