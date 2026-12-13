@@ -7,6 +7,7 @@ from homeassistant.components.conversation.chat_log import AssistantContent
 from .const import DEFAULTS
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_clauses, confirmation_answer, explicit_control, knowledge_safe
 from .confirmation import question
+from .feedback import failure_outcome
 from .executor import eligible, execute, msg
 from .knowledge import answer_knowledge
 _LOGGER=logging.getLogger(__name__)
@@ -33,6 +34,8 @@ class NovaConversation(ConversationEntity):
         plan=[]
         success=False
         timings={}
+        outcome='unresolved'
+        stage='eligibility'
         try:
             rules=await eligible(self.hass,user_input.context,parse_rules(self.options["rules"]),self.options)
             timings["eligibility_seconds"]=time.monotonic()-start
@@ -40,22 +43,28 @@ class NovaConversation(ConversationEntity):
             pending=self.provider.pending.pop(key)
             decision=confirmation_answer(user_input.text)
             if decision is not None:
+                stage="confirmation"
                 timings["source"]="confirmation"
                 if not pending:
+                    outcome="no_pending_confirmation"
                     answer=msg(language,"Es gibt keine offene Bestätigung.","There is no pending confirmation.")
                 elif not decision:
+                    outcome="cancelled"
                     answer=msg(language,"Abgebrochen.","Cancelled.")
                 else:
                     previous,value=pending
                     if rules.get(previous.id)!=previous:
                         raise Invalid("Confirmed target changed or is no longer allowed")
                     plan=[(previous.id,value)]
+                    stage="execution"
                     answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
+                    outcome="success" if success else "unverified"
             else:
                 history=[]
                 if self.options["history"]:
                     history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-self.options["history"]:]
+                stage="routing"
                 route_start=time.monotonic()
                 try:
                     plan=await self.provider.classify(user_input.text,rules,history)
@@ -66,9 +75,13 @@ class NovaConversation(ConversationEntity):
                     for field in ("load_duration","prompt_eval_duration","eval_duration"):
                         if type(metrics.get(field)) is int:
                             timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
+                stage="execution"
                 if plan[0][0]=="knowledge" and self.options["allow_knowledge"] and knowledge_safe(user_input.text):
                     answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
                     success=True
+                    outcome="success"
+                elif plan[0][0]=="knowledge":
+                    outcome="policy_rejected"
                 elif plan[0][0] not in {"unknown","knowledge"}:
                     writing=any(rules[rid].operation in CONTROL_OPS for rid,_ in plan)
                     confirm=False
@@ -81,16 +94,20 @@ class NovaConversation(ConversationEntity):
                             answer=question(self.hass,rule,value,language)
                             self.provider.pending.set(key,rule,value)
                             confirm=True
+                            outcome="confirmation_required"
                         else:
                             raise
                     if not confirm:
                         answers=[]
                         success=True
+                        outcome="success"
+                        completed=0
                         for clause,(rid,value) in zip(clauses,plan):
                             try:
                                 result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language)
-                            except Exception:
+                            except Exception as err:
                                 success=False
+                                outcome=failure_outcome(err,"execution")
                                 answers.append(msg(language,"Diese Abfrage oder Aktion war nicht verfügbar.","This request or action was unavailable."))
                                 if writing:
                                     break
@@ -98,15 +115,21 @@ class NovaConversation(ConversationEntity):
                             answers.append(result)
                             if writing and ("nicht bestätigt" in result or "not verified" in result):
                                 success=False
+                                outcome="unverified"
                                 break
+                            completed+=1
+                        if completed and not success:
+                            outcome="partial_success"
                         answer=" ".join(answers)
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
         except Exception as err:
+            outcome=failure_outcome(err,stage)
+            success=False
             # Do not log utterances, prompts, addresses or returned data.
             _LOGGER.warning("Nova request failed: %s",type(err).__name__)
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
         elapsed=time.monotonic()-start
         timings["response_seconds"]=max(0,elapsed-timings.get("eligibility_seconds",0)-timings.get("routing_seconds",0))
-        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings)
+        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings,outcome=outcome)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)
