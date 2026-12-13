@@ -4,7 +4,7 @@ from .const import DEFAULTS
 from .core import Invalid
 from .executor import allowed
 from .data_quality import UNITS, QualityError
-from .history_quality import aggregate_hours, aggregate_energy_balance
+from .history_quality import aggregate_hours, aggregate_energy_balance, split_window, merge_chunks
 
 async def read_history(hass,entry,context,rule,window,op,options):
     from homeassistant.components.recorder import get_instance
@@ -42,10 +42,14 @@ async def read_history(hass,entry,context,rule,window,op,options):
             elif int(metadata.get("mean_type") or 0)!=1:
                 raise QualityError("unsupported_aggregation")
             series.append(unit)
-        rows=statistics_during_period(hass,window.start-timedelta(hours=1),window.end,set(ids),"hour",None,{"sum"} if op=="energy" else {op})
-        if rule.operation=="balance":
-            return aggregate_energy_balance([(rows.get(eid,[]),unit) for eid,unit in zip(ids,series)],window)
-        return aggregate_hours(rows.get(ids[0],[]),window,op,series[0],"kWh" if op=="energy" else series[0])
+        chunks=[]
+        for part in split_window(window):
+            rows=statistics_during_period(hass,part.start-timedelta(hours=1),part.end,set(ids),"hour",None,{"sum"} if op=="energy" else {op})
+            if rule.operation=="balance":
+                chunks.append(aggregate_energy_balance([(rows.get(eid,[]),unit) for eid,unit in zip(ids,series)],part))
+            else:
+                chunks.append(aggregate_hours(rows.get(ids[0],[]),part,op,series[0],"kWh" if op=="energy" else series[0]))
+        return merge_chunks(chunks,window,op)
     result=await recorder.async_add_executor_job(fetch)
 
     if current()!=options or not await allowed(hass,context,rule,options):
