@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS
-from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve
+from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 
 async def async_setup_panel(hass):
@@ -28,6 +28,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_profile_export)
     websocket_api.async_register_command(hass,ws_profile_import)
     websocket_api.async_register_command(hass,ws_profile_activate)
+    websocket_api.async_register_command(hass,ws_profile_status)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -233,7 +234,7 @@ def profile_options(entry):
     return {**DEFAULTS,**entry.data,**entry.options}
 
 def profile_response(options):
-    return {"active":options["router_prompt"],"profiles":profile_catalog(options["prompt_profiles"])}
+    return {"active":options["router_prompt"],"profiles":profile_catalog(options["prompt_profiles"]),"revision_heads":revision_heads(options["prompt_profiles"])}
 
 def commit_profile_options(hass,entry,options):
     # HA owns persistent config-entry storage. No .storage access, no HA restart.
@@ -314,6 +315,23 @@ async def ws_profile_activate(hass,connection,message):
         from .confirmation import Pending
         entry.runtime_data.pending=Pending()
         entry.runtime_data.clear_cache()
+        connection.send_result(message["id"],profile_response(options))
+    except Exception as err:
+        profile_error(connection,message,err)
+
+@websocket_api.websocket_command({"type":"nova_assistant/profile_status",vol.Required("profile"):str,vol.Required("action"):vol.In(["protect","unprotect","archive","restore","delete"]),vol.Required("expected_active"):str,vol.Required("expected_sha"):str,vol.Required("expected_archived"):bool,vol.Required("expected_protected"):bool,vol.Optional("confirm_delete",default=""):str})
+@websocket_api.async_response
+async def ws_profile_status(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    try:
+        options=profile_options(entry)
+        if options["router_prompt"]!=message["expected_active"]:
+            raise Invalid("Profile revision conflict")
+        options["prompt_profiles"]=change_status(options["prompt_profiles"],message["profile"],options["router_prompt"],
+            message["action"],message["expected_sha"],message["expected_archived"],message["expected_protected"],message["confirm_delete"])
+        commit_profile_options(hass,entry,options)
         connection.send_result(message["id"],profile_response(options))
     except Exception as err:
         profile_error(connection,message,err)
