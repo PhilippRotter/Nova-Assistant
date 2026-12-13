@@ -156,11 +156,19 @@ async def ws_test(hass,connection,message):
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
         rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
+        from .history_query import match_history
+        from homeassistant.util import dt as dt_util
         samples=[]
         for _ in range(message.get("repetitions",1)):
             start=time.monotonic()
-            result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
-            samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":dict(provider.last_metrics)})
+            historical=None if message.get("force_model",True) else match_history(message["text"],rules,dt_util.now())
+            if historical is not None:
+                result=[(historical.route,None)] if historical.window else [("unknown",None)]
+                metrics={"source":"history"}
+            else:
+                result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
+                metrics=dict(provider.last_metrics)
+            samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":metrics})
         # Same temporary provider for repetitions; never warm the live intent cache.
         payload={**samples[-1],"simulation":True}
         if len(samples)>1:
