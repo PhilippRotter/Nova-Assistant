@@ -70,12 +70,13 @@ class NovaConversation(ConversationEntity):
                 timings["source"]="history"
                 timings["routing_seconds"]=0
                 if historical.window is None:
-                    answer=msg(language,"Bitte nenne einen eindeutigen historischen Zeitraum von höchstens 366 Tagen.","Please specify an unambiguous historical period of at most 366 days.")
+                    answer=msg(language,"Bitte nenne einen eindeutigen historischen Zeitraum von höchstens 1.830 Tagen.","Please specify an unambiguous historical period of at most 1,830 days.")
                 else:
                     rule=rules[historical.route]
                     plan=[(rule.id,None)]
                     try:
                         result=await read_history(self.hass,self.entry,user_input.context,rule,historical.window,historical.aggregation,self.options)
+                        quality_details.append({"route":rule.id,"status":"history_"+result["status"],"coverage":result["coverage"],"missing_hour_count":result["missing_hour_count"],"covered_seconds":result["covered_seconds"],"requested_seconds":result["requested_seconds"],"sources":[{"entity":eid,"status":"history_source"} for eid in result["sources"]]})
                         if result["value"] is None:
                             raise QualityError("statistics_unavailable")
                         a=dt_util.as_local(historical.window.start).strftime("%d.%m.%Y %H:%M")
@@ -86,7 +87,7 @@ class NovaConversation(ConversationEntity):
                         kind={"energy":msg(language,"Energie","Energy"),"mean":msg(language,"Mittelwert","Mean"),"min":msg(language,"Minimum","Minimum"),"max":msg(language,"Maximum","Maximum")}[historical.aggregation]
                         answer=f'{rule.label}, {kind}, {a} – {b}: {number} {result["unit"]}.'
                         if result["status"]!="complete":
-                            answer+=" "+msg(language,f'Teilwert: {result["coverage"]*100:.0f} Prozent Statistikabdeckung; nicht hochgerechnet.',f'Partial value: {result["coverage"]*100:.0f} percent statistics coverage; not extrapolated.')
+                            answer+=" "+msg(language,f'Teilwert: {result["covered_seconds"]/3600:.0f} von {result["requested_seconds"]/3600:.1f} Stunden ({result["coverage"]*100:.1f} Prozent Statistikabdeckung); nicht hochgerechnet.',f'Partial value: {result["covered_seconds"]/3600:.0f} of {result["requested_seconds"]/3600:.1f} hours ({result["coverage"]*100:.1f} percent statistics coverage); not extrapolated.')
                         success=True
                         outcome="success"
                     except (Invalid,QualityError):
