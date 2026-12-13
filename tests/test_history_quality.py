@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 package=types.ModuleType("nova_history_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_history_test.history_quality import parse_window,aggregate_hours
+from nova_history_test.history_quality import parse_window,aggregate_hours,aggregate_energy_balance
 from nova_history_test.data_quality import QualityError
 
 class HistoryTests(unittest.TestCase):
@@ -44,3 +44,14 @@ class HistoryTests(unittest.TestCase):
         with self.assertRaises(QualityError): parse_window("2026-01-01","2026-01-02",self.now)
         with self.assertRaises(QualityError): parse_window("2024-01-01T00:00:00+00:00","2026-01-01T00:00:00+00:00",self.now)
         with self.assertRaises(QualityError): aggregate_hours([],self.window(),"energy","W","kWh")
+
+    def test_energy_balance_intersection(self):
+        imports=[self.row(-1,sum=0),self.row(0,sum=3),self.row(1,sum=6),self.row(2,sum=9)]
+        solar=[self.row(-1,sum=0),self.row(0,sum=1000),self.row(1,sum=2000),self.row(2,sum=3000)]
+        exports=[self.row(-1,sum=0),self.row(0,sum=.5),self.row(1,sum=1),self.row(2,sum=1.5)]
+        r=aggregate_energy_balance([(imports,"kWh"),(solar,"Wh"),(exports,"kWh")],self.window())
+        self.assertEqual((r["value"],r["coverage"],r["status"]),(10.5,1,"complete"))
+        r=aggregate_energy_balance([(imports,"kWh"),(solar[:2]+solar[3:],"Wh"),(exports,"kWh")],self.window())
+        self.assertEqual((r["value"],r["missing_hour_count"],r["status"]),(3.5,2,"partial"))
+        r=aggregate_energy_balance([(imports,"kWh"),([],"Wh"),(exports,"kWh")],self.window())
+        self.assertIsNone(r["value"])
