@@ -8,7 +8,7 @@ import json
 import math
 import re
 from urllib.parse import urlsplit
-from .data_quality import Quality, QualityError, parse_quality
+from .data_quality import Quality, QualityError, parse_quality, quality_entities, UNITS
 
 MAX_RULES = 60
 MAX_SOURCES = 5
@@ -44,6 +44,14 @@ class Rule:
     response_template: str = ""
     fast_aliases: tuple[str, ...] = ()
     quality: Quality | None = None
+    operand_quality: tuple[Quality,...] = ()
+    max_skew_seconds: int = 0
+    history_sources: tuple[str,...] = ()
+
+    @property
+    def required_entities(self):
+        profiles=(self.quality,) if self.quality else self.operand_quality
+        return tuple(dict.fromkeys((*self.entities,*(e for q in profiles for e in quality_entities(q)),*self.history_sources)))
 
 def finite(value):
     if isinstance(value, bool):
@@ -173,7 +181,38 @@ def parse_rules(raw):
                 quality=parse_quality(item["quality"],entities[0])
             except QualityError as err:
                 raise Invalid("Invalid data quality profile") from err
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality))
+        operands=()
+        skew=item.get("max_skew_seconds",0)
+        if type(skew) is not int or not 0<=skew<=600:
+            raise Invalid("Invalid source time skew")
+        if item.get("operand_quality") is not None:
+            rows=item["operand_quality"]
+            if (op not in {"sum","balance"} or quality or attribute or factor!=1 or max_age or response_template or
+                not isinstance(rows,list) or len(rows)!=len(entities) or not skew):
+                raise Invalid("Quality operands require a bounded sum or balance")
+            try:
+                operands=tuple(parse_quality(row,eid) for row,eid in zip(rows,entities))
+            except QualityError as err:
+                raise Invalid("Invalid operand quality profile") from err
+            if any(q is None for q in operands):
+                raise Invalid("Every operand requires a quality profile")
+            if len({q.unit for q in operands})!=1 or UNITS[operands[0].unit][0] not in ({"power"} if op=="balance" else {"power","energy"}):
+                raise Invalid("Calculation requires matching additive units")
+            source_ids=[s.entity_id for q in operands for s in q.sources]
+            if len(set(source_ids))!=len(source_ids):
+                raise Invalid("Duplicate calculation sources")
+            if op=="balance" and any(q.minimum<0 for q in operands):
+                raise Invalid("Power balance operands must be nonnegative")
+        elif skew:
+            raise Invalid("Source time skew requires operand quality")
+        history=item.get("history_sources",[])
+        if (not isinstance(history,list) or len(history)>3 or
+            any(not isinstance(e,str) or not ENTITY_RE.fullmatch(e) or not e.startswith("sensor.") for e in history) or
+            len(set(history))!=len(history)):
+            raise Invalid("Invalid history sources")
+        if history and (attribute or op not in {"read","balance"} or len(history)!=(3 if op=="balance" else 1)):
+            raise Invalid("History sources require one numeric read or three balance operands")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history)))
     return output
 
 def schema(ids, limit):
