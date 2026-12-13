@@ -95,6 +95,9 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
                     "kind":result.kind,"clock":result.clock,"age_seconds":result.age_seconds,"sources":source_details})
             if result.value is None:
                 continue
+            if result.status=="pv_zero_assumed":
+                notes.append(msg(language,"PV-Erzeugung mit 0 W angenommen" if rule.operand_quality else "0 W angenommen, nicht gemessen","PV generation assumed 0 W" if rule.operand_quality else "0 W assumed, not measured"))
+                continue
             if result.status!="ok" or result.kind!="measured":
                 source_state=hass.states.get(result.source)
                 name=source_state.name if source_state else result.source
@@ -113,8 +116,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         if any(r.value is None for r in results):
             raise Invalid("Unavailable data")
         if rule.operand_quality:
-            ages=[r.age_seconds for r in results]
-            if max(ages)-min(ages)>rule.max_skew_seconds:
+            ages=[r.age_seconds for r in results if r.status!="pv_zero_assumed"]
+            if ages and max(ages)-min(ages)>rule.max_skew_seconds:
                 if quality_details is not None:
                     for d in quality_details:
                         if d["route"]==rule.id:
