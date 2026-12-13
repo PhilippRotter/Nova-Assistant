@@ -1,7 +1,7 @@
 """Shared permission-checked Recorder access for diagnostics and voice."""
 from datetime import timedelta
 from .const import DEFAULTS
-from .core import Invalid, parse_rules
+from .core import Invalid
 from .executor import allowed
 from .data_quality import UNITS, QualityError
 from .history_quality import aggregate_hours, aggregate_energy_balance
@@ -11,7 +11,7 @@ async def read_history(hass,entry,context,rule,window,op,options):
     from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
     def current():
         return {**DEFAULTS,**entry.data,**entry.options}
-    if current()!=options or not rule.enabled or not await allowed(hass,context,rule,options):
+    if not rule or current()!=options or not rule.enabled or not await allowed(hass,context,rule,options):
         raise Invalid("Permission denied")
     if not rule or rule.attribute or rule.operation not in {"read","balance"}:
         raise Invalid("History requires an approved numeric read or balance")
