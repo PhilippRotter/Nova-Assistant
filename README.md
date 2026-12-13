@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.10 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.11 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -41,6 +41,10 @@ Die lokale Diagnose unterscheidet technische Verarbeitungsergebnisse (u. a. Date
 Eine als falsch bewertete Anfrage mit zugeordnetem erwartetem Lese-Intent kann als konkrete, vom Administrator bestätigte eigenständige Lesephrase geprüft werden. Der Vorschlag wird gegen alle vorhandenen Aliasnamen und den berechtigten Regelkatalog geprüft. Die Simulation führt keine Aktionen aus. Erst die bewusste Übernahme in den Regelentwurf und das separate Speichern aktivieren den neuen Schnellpfad-Alias. Der Editor schützt den zugrunde liegenden Regelstand per SHA-256 vor veralteten Entwürfen. Ein lokaler Regressionstestfall kann exportiert werden; der Export ist keine vollständige Modellabnahme. Keine automatische Speicherung von Gesprächsinhalten oder selbsttätige Korrektur aus Modellantworten.
 
 Im Prompt-Tab können inaktive Revisionen archiviert, wiederhergestellt und nach vorherigem JSON-Export sowie ausdrücklicher ID-Bestätigung endgültig gelöscht werden. Aktive und als Backup geschützte Revisionen sind vom Archivieren/Löschen ausgeschlossen; mindestens eine auswählbare benutzerdefinierte Rückfallrevision bleibt erhalten, wenn eine Archivierung erfolgt. Beim Löschen bleibt nur die Revisions-ID als Platzhalter bestehen, damit Nummern nicht wiederverwendet werden. Archivierte Profile sind standardmäßig ausgeblendet und nicht im Testlabor auswählbar. Das Limit von 100 Revisionsnummern einschließlich gelöschter Platzhalter bleibt bestehen. Export/Import stellt Inhalte als neue Revision wieder her. Sobald Archiv-/Schutzstatus oder Löschplatzhalter gespeichert wurden, ist ein Downgrade auf ältere Versionen ohne Wiederherstellung des vorherigen Bibliotheksstands nicht kompatibel.
+
+## Releases
+
+Seit 0.1.11 veröffentlicht die CI nach erfolgreichem Testlauf auf dem Hauptbranch eine GitHub-Release mit dem exakten Versionswert aus `manifest.json` als Tag und dem zugehörigen Changelog-Abschnitt. Bereits veröffentlichte Tags werden nicht verschoben. Dadurch soll der Marketplace die Versionsnummer statt einer Commit-ID anzeigen. Pull Requests und fehlgeschlagene Prüfungen veröffentlichen keine Releases.
 
 ## Testlabor
 
