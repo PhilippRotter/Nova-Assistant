@@ -204,6 +204,20 @@ template:
                             rows=result["result"]["stats"]
                             assert len(rows)>=2 and rows[-2]["success"] and not rows[-1]["success"],result
                             assert all("utterance" not in r and "reply" not in r for r in rows),result
+                            assert rows[-2]["outcome"]=="success" and rows[-1]["outcome"]=="invalid_output",rows[-2:]
+                            record_id=rows[-1]["id"]
+                            await ws.send_json({"id":40,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"incorrect","expected_route":"power"})
+                            assert (await ws.receive_json())["success"]
+                            await ws.send_json({"id":41,"type":"nova_assistant/get"})
+                            reviewed=(await ws.receive_json())["result"]
+                            assert reviewed["stats"][-1]["review"]=="incorrect" and reviewed["stats"][-1]["expected_route"]=="power",reviewed["stats"][-1]
+                            assert reviewed["options"]["rules"]==result["result"]["options"]["rules"],"Feedback must not alter rules"
+                            await ws.send_json({"id":42,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"incorrect","expected_route":"not_configured"})
+                            assert not (await ws.receive_json())["success"]
+                            await ws.send_json({"id":43,"type":"nova_assistant/review_diagnostic","record_id":record_id,"verdict":"clear"})
+                            assert (await ws.receive_json())["success"]
+                            await ws.send_json({"id":44,"type":"nova_assistant/get"})
+                            assert "review" not in (await ws.receive_json())["result"]["stats"][-1]
                             await ws.send_json({"id":5,"type":"nova_assistant/clear_diagnostics"})
                             assert (await ws.receive_json())["success"]
                             await ws.send_json({"id":6,"type":"nova_assistant/get"})
