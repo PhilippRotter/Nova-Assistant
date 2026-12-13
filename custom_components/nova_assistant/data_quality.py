@@ -39,6 +39,10 @@ class Source:
     max_age: int
     kind: str
     clock: str
+    status_entity: str = ""
+    status_value: str = ""
+    receipt_entity: str = ""
+    receipt_max_age: int = 0
 
 @dataclass(frozen=True)
 class Quality:
@@ -54,6 +58,9 @@ class Sample:
     unit: str
     reported: datetime | None
     updated: datetime | None
+    captured: datetime | None = None
+    status: str | None = None
+    receipt: datetime | None = None
 
 @dataclass(frozen=True)
 class Result:
@@ -63,6 +70,7 @@ class Result:
     age_seconds: float | None
     status: str
     sources: tuple[tuple[str,str],...]
+    clock: str | None = None
 
 def parse_quality(raw,primary):
     if raw is None:
@@ -82,17 +90,53 @@ def parse_quality(raw,primary):
         raise QualityError("invalid_quality_sources")
     sources=[]
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={"entity_id","max_age","kind","clock"}:
+        required={"entity_id","max_age","kind","clock"}
+        if not isinstance(row,dict) or not required<=set(row) or set(row)-required-{"status_entity","status_value","receipt_entity","receipt_max_age"}:
             raise QualityError("invalid_quality_source")
         eid,age,kind,clock=(row[k] for k in ("entity_id","max_age","kind","clock"))
         if (not isinstance(eid,str) or not ENTITY.fullmatch(eid) or
             type(age) is not int or not 1<=age<=604800 or
-            not isinstance(kind,str) or kind not in KINDS or clock not in ("reported","updated")):
+            not isinstance(kind,str) or kind not in KINDS or clock not in ("reported","updated","captured")):
             raise QualityError("invalid_quality_source")
-        sources.append(Source(eid,age,kind,clock))
+        status_entity=row.get("status_entity","")
+        status_value=row.get("status_value","")
+        receipt_entity=row.get("receipt_entity","")
+        receipt_max_age=row.get("receipt_max_age",0)
+        if (not isinstance(status_entity,str) or not isinstance(status_value,str) or
+            bool(status_entity)!=bool(status_value) or
+            (status_entity and (not ENTITY.fullmatch(status_entity) or not status_entity.startswith("sensor.") or
+                                len(status_value)>40 or not re.fullmatch(r"[a-zA-Z0-9_ .-]+",status_value))) or
+            not isinstance(receipt_entity,str) or type(receipt_max_age) is not int or
+            bool(receipt_entity)!=bool(receipt_max_age) or
+            (receipt_entity and (not ENTITY.fullmatch(receipt_entity) or not receipt_entity.startswith("sensor.") or
+                                 not 1<=receipt_max_age<=604800))):
+            raise QualityError("invalid_quality_guard")
+        if (status_entity and status_entity==eid) or (receipt_entity and receipt_entity in (eid,status_entity)):
+            raise QualityError("invalid_quality_guard")
+        sources.append(Source(eid,age,kind,clock,status_entity,status_value,receipt_entity,receipt_max_age))
     if sources[0].entity_id!=primary or len({s.entity_id for s in sources})!=len(sources):
         raise QualityError("invalid_quality_primary")
     return Quality(unit,low,high,tolerance,tuple(sources))
+
+def quality_entities(config):
+    """Include explicit validation inputs in the same read authorization boundary."""
+    return tuple(dict.fromkeys(e for s in config.sources for e in (s.entity_id,s.status_entity,s.receipt_entity) if e))
+
+def timestamp(value):
+    """Only explicit timezone-aware ISO timestamps, no assumption about local time."""
+    if not isinstance(value,str) or len(value)>80:
+        return None
+    try:
+        stamp=datetime.fromisoformat(value)
+        return stamp if stamp.tzinfo is not None and stamp.utcoffset() is not None else None
+    except (ValueError,TypeError,OverflowError):
+        return None
+
+def age_seconds(now,stamp):
+    if not isinstance(stamp,datetime) or stamp.tzinfo is None or now.tzinfo is None or stamp.utcoffset() is None or now.utcoffset() is None:
+        return None
+    # Compare physical UTC instants, including both occurrences of a repeated local hour.
+    return now.timestamp()-stamp.timestamp()
 
 def select_quality(config,samples,now):
     """Sources ordered by explicitly reviewed reliability, never by LLM choice.
@@ -106,11 +150,22 @@ def select_quality(config,samples,now):
         if sample is None or sample.value in (None,"","unknown","unavailable"):
             statuses.append((source.entity_id,"unavailable"))
             continue
-        stamp=sample.reported if source.clock=="reported" else sample.updated
-        if not isinstance(stamp,datetime) or stamp.tzinfo is None or now.tzinfo is None:
+        if source.status_entity and sample.status!=source.status_value:
+            statuses.append((source.entity_id,"invalid_source_status"))
+            continue
+        if source.receipt_entity:
+            receipt_age=age_seconds(now,sample.receipt)
+            if receipt_age is None or not 0<=receipt_age<=source.receipt_max_age:
+                statuses.append((source.entity_id,"invalid_receipt"))
+                continue
+        stamp={"reported":sample.reported,"updated":sample.updated,"captured":sample.captured}[source.clock]
+        age=age_seconds(now,stamp)
+        if age is None:
             statuses.append((source.entity_id,"missing_timestamp"))
             continue
-        age=(now-stamp).total_seconds()
+        if source.clock=="captured" and source.receipt_entity and stamp.timestamp()>sample.receipt.timestamp():
+            statuses.append((source.entity_id,"invalid_receipt"))
+            continue
         if age<0 or age>source.max_age:
             statuses.append((source.entity_id,"future_timestamp" if age<0 else "stale"))
             continue
@@ -129,4 +184,4 @@ def select_quality(config,samples,now):
     source,value,age=valid[0]
     conflict=any(abs(value-other)>config.tolerance for _,other,_ in valid[1:])
     status="conflict" if conflict else "fallback" if source!=config.sources[0] else "ok"
-    return Result(value,source.entity_id,source.kind,age,status,tuple(statuses))
+    return Result(value,source.entity_id,source.kind,age,status,tuple(statuses),source.clock)
