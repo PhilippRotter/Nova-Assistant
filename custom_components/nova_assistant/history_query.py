@@ -126,7 +126,7 @@ def period_window(text,now):
 
 # Flexible but closed vocabulary: topic groups and aggregation choices are admin authored.
 # No fuzzy matching or model-generated time/target; unmatched modifiers are rejected.
-_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total".split())
+_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total min max".split())
 _METRIC={
     "mean":set("durchschnitt durchschnittlich mittelwert average mean".split()),
     "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste min".split()),
@@ -174,7 +174,7 @@ def flexible_history(text,rules,now):
     if not maximal:
         bag=set(words(text))
         joined=" "+" ".join(words(text))+" "
-        if bag&{"gestern","vorgestern","letzte","letzten","letztes","letzter","seit","damals","morgen","yesterday","last","ago"}:
+        if bag&{"gestern","vorgestern","letzte","letzten","letztes","letzter","vergangene","vergangenen","vergangenes","seit","damals","morgen","yesterday","last","ago"} or re.search(r"\b\d{1,2}\.\d{1,2}\.\d{4}\b",text):
             if any(all(" "+term+" " in joined for term in group) for rule in rules.values() for group in rule.history_topics):
                 return HistoryRequest("","",None)
         return None
@@ -188,21 +188,25 @@ def flexible_history(text,rules,now):
             if not rule.history_topics:
                 continue
             operations={p.aggregation for p in rule.history_phrases}
+            matched=False
+            valid_rule=[]
             for group in rule.history_topics:
                 if not all(" "+term+" " in joined for term in group):
                     continue
+                matched=True
                 remaining=bag-set(" ".join(group).split())
                 if remaining-_FILLER or "und" in remaining:
-                    found.append(HistoryRequest("","",None))
                     continue
                 choices=metrics or ({"energy"} if "energy" in operations else {"mean"})
                 if choices=={"mean"} and not metrics and bag&{"ist","sind","is"} and tokens[i:j] in (["heute"],["today"]):
                     found.append(HistoryRequest("","",None))
                     continue
-                if len(choices)!=1 or not choices<=operations:
-                    found.append(HistoryRequest("","",None))
-                else:
-                    found.append(HistoryRequest(rule.id,next(iter(choices)),window))
+                if len(choices)==1 and choices<=operations:
+                    valid_rule.append(HistoryRequest(rule.id,next(iter(choices)),window))
+            if valid_rule:
+                found.extend(valid_rule)
+            elif matched:
+                found.append(HistoryRequest("","",None))
     if not found:
         return None
     unique=set(found)
