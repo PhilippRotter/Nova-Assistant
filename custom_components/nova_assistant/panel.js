@@ -22,7 +22,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.7','Local voice assistant · 0.1.7'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.9','Local voice assistant · 0.1.9'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
@@ -160,7 +160,26 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     stats.append(this.node('p',t('Gesamtdauer p50 / p95','Total p50 / p95')+': '+percentile(records.map(r=>r.seconds),.5)+' / '+percentile(records.map(r=>r.seconds),.95)));
     for(const [source,label] of [['exact_read',t('Schnellpfad','Fast path')],['intent_cache',t('Intent-Cache','Intent cache')],['ollama','Ollama']]){const rows=timed.filter(r=>r.source===source);if(rows.length)stats.append(this.node('p',label+' · '+rows.length+' · p50 / p95: '+percentile(rows.map(r=>r.routing_seconds),.5)+' / '+percentile(rows.map(r=>r.routing_seconds),.95)));}
     for(const [key,label] of [['eligibility_seconds',t('Rechteprüfung','Eligibility')],['prompt_eval_seconds',t('Prompt-Verarbeitung','Prompt evaluation')],['eval_seconds',t('Generierung','Generation')],['response_seconds',t('Antwortverarbeitung','Response processing')]]){const values=records.map(r=>r[key]).filter(Number.isFinite);if(values.length)stats.append(this.node('p',label+' · p50 / p95: '+percentile(values,.5)+' / '+percentile(values,.95)));}
-    const details=this.node('details');details.append(this.node('summary',t('Letzte Aufrufe','Recent calls')));for(const r of records.slice(-30).reverse())details.append(this.node('p',new Date(r.time*1000).toLocaleString()+' · '+r.seconds+' s · '+(r.success?'✓':'×')+' · '+r.routes.join(', ')+(r.utterance?' · '+r.utterance+' → '+r.reply:'')));stats.append(details);
+    const outcomeLabels={success:t('Verarbeitet','Processed'),unresolved:t('Nicht zugeordnet','Unresolved'),policy_rejected:t('Sicherheitsgrenze','Policy rejected'),data_unavailable:t('Daten nicht verfügbar','Data unavailable'),invalid_output:t('Ungültige Modellantwort','Invalid model output'),timeout:t('Zeitüberschreitung','Timeout'),connection_error:t('Verbindungsfehler','Connection error'),execution_error:t('Ausführungsfehler','Execution error'),confirmation_required:t('Bestätigung erforderlich','Confirmation required'),cancelled:t('Abgebrochen','Cancelled'),no_pending_confirmation:t('Keine offene Bestätigung','No pending confirmation'),unverified:t('Zielzustand unbestätigt','Unverified'),partial_success:t('Teilweise verarbeitet','Partially processed'),legacy_unknown:t('Alteintrag ohne Kategorie','Legacy uncategorized')};
+    for(const [key,label] of Object.entries(outcomeLabels)){const count=records.filter(r=>(r.outcome||'legacy_unknown')===key).length;if(count)stats.append(this.node('p',label+': '+count));}
+    const reviewLabels={correct:t('Korrekt','Correct'),incorrect:t('Falsch','Incorrect'),uncertain:t('Unklar','Uncertain'),clear:t('Bewertung entfernen','Clear review')};
+    stats.append(this.node('p',t('Verarbeitet bedeutet nicht automatisch inhaltlich korrekt. Bewertungen bleiben lokal und ändern keine Regeln. Ohne gespeicherten Gesprächsinhalt nur bewerten, wenn die konkrete Anfrage bekannt ist.','Processed does not imply semantic correctness. Reviews stay local and never change rules. Without stored conversation text, review only if you know the original request.')));
+    const details=this.node('details');details.append(this.node('summary',t('Letzte Aufrufe und Bewertungen','Recent calls and reviews')));
+    for(const r of records.slice(-30).reverse()){
+      const row=this.node('div');row.className='test-row';row.append(this.node('p',new Date(r.time*1000).toLocaleString()+' · '+r.seconds+' s · '+(outcomeLabels[r.outcome]||outcomeLabels.legacy_unknown)+' · '+r.routes.join(', ')+(r.utterance?' · '+r.utterance+' → '+r.reply:'')));
+      if(r.id){
+        let verdict=r.review||'uncertain',expected=r.expected_route||'';
+        const verdictSelect=this.pick(row,t('Manuelle Bewertung','Manual review'),Object.entries(reviewLabels),verdict,v=>{verdict=v;target.disabled=v!=='incorrect';});
+        const readOps=new Set(['read','sum','balance','forecast','list','events','frigate_events']);
+        const target=this.pick(row,t('Erwarteter Lese-Intent (optional)','Expected read intent (optional)'),[['','—'],...this.data.options.rules.filter(x=>x.enabled!==false&&readOps.has(x.operation)).map(x=>[x.id,x.label])],expected,v=>expected=v);
+        target.disabled=verdict!=='incorrect';
+        const result=this.node('p',r.review?reviewLabels[r.review]:t('Noch nicht bewertet','Not reviewed'));
+        const save=this.button(t('Bewertung speichern','Save review'),async()=>{save.disabled=true;try{await this._hass.callWS({type:'nova_assistant/review_diagnostic',record_id:r.id,verdict,expected_route:verdict==='incorrect'?(expected||null):null});result.textContent=t('Gespeichert – keine Regeländerung','Saved – no rule change');}catch(e){result.textContent=e.message||'Error';}finally{save.disabled=false;}});
+        row.append(save,result);
+      }
+      details.append(row);
+    }
+    stats.append(details);
     stats.append(this.button(t('Diagnose löschen','Clear diagnostics'),async()=>{if(!confirm(t('Lokale Nova-Diagnosedaten löschen?','Clear local Nova diagnostic data?')))return;try{await this._hass.callWS({type:'nova_assistant/clear_diagnostics'});await this.load();}catch(e){stats.append(this.node('p',e.message||'Error'));}}));pages.diagnostics.append(stats);
     const info=this.node('section');info.append(this.node('h2',t('Modelle und Sicherheit','Models and safety')),this.node('p',t('Modelle und Berechtigungsmodus in den nativen Integrationseinstellungen ändern. Geräteaktionen sind standardmäßig aus und erfordern exakt erlaubte Befehle.','Change models and permissions in native integration options. Writes are off by default and require approved whole commands.')));const link=this.node('a',t('Integrationen öffnen','Open integrations'));link.href='/config/integrations';info.append(link);pages.overview.append(info);showTab(oldTab);
   }
