@@ -87,7 +87,7 @@ def coverage_result(values,window,operation,target_unit,gap_count,boundary):
     elif operation=="energy":
         value=math.fsum(values.values())
     elif operation=="mean":
-        value=math.fsum(values)/len(values)
+        value=math.fsum(values.values())/len(values)
     else:
         value=(min if operation=="min" else max)(values.values())
     return {"value":value,"unit":target_unit,"status":"unavailable" if value is None else "complete" if covered==window.seconds else "partial",
