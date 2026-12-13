@@ -1,13 +1,13 @@
 """Tests run without a HA instance."""
-import importlib.util
+import types
 import pathlib
 import sys
 import unittest
 p=pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant/core.py"
-spec=importlib.util.spec_from_file_location("nova_core",p)
-core=importlib.util.module_from_spec(spec)
-sys.modules[spec.name]=core
-spec.loader.exec_module(core)
+package=types.ModuleType("nova_core_test")
+package.__path__=[str(p.parent)]
+sys.modules[package.__name__]=package
+from nova_core_test import core
 
 def rule(**kwargs):
     return {"id":"power","label":"Power","entities":["sensor.power"],**kwargs}

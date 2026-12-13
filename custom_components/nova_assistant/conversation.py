@@ -34,6 +34,7 @@ class NovaConversation(ConversationEntity):
         plan=[]
         success=False
         timings={}
+        quality_details=[]
         outcome='unresolved'
         stage='eligibility'
         try:
@@ -57,7 +58,7 @@ class NovaConversation(ConversationEntity):
                         raise Invalid("Confirmed target changed or is no longer allowed")
                     plan=[(previous.id,value)]
                     stage="execution"
-                    answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True)
+                    answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
             else:
@@ -104,7 +105,7 @@ class NovaConversation(ConversationEntity):
                         completed=0
                         for clause,(rid,value) in zip(clauses,plan):
                             try:
-                                result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language)
+                                result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language,quality_details=quality_details)
                             except Exception as err:
                                 success=False
                                 outcome=failure_outcome(err,"execution")
@@ -130,6 +131,6 @@ class NovaConversation(ConversationEntity):
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
         elapsed=time.monotonic()-start
         timings["response_seconds"]=max(0,elapsed-timings.get("eligibility_seconds",0)-timings.get("routing_seconds",0))
-        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings,outcome=outcome)
+        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings,outcome=outcome,quality_details=quality_details)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)

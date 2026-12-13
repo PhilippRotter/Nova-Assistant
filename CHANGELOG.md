@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.12 – Phase 2: erste Datenschicht und historische Vorschau
+
+- Opt-in-Qualitätsprofile für einzelne numerische Lese-Intents: freigegebene Quellen, individuelle Aktualität, dimensionssichere Konvertierung, Grenzen, Konflikt- und Fallback-Hinweise.
+- Berechtigungsprüfung aller konfigurierten Quellen; lokale Quellenstatusdiagnose, keine automatischen Entitätsfreigaben.
+- Admin-Vorschau bereits freigegebener Recorder-Statistiken mit explizitem Zeitraum, Stundenabdeckung, fehlenden Randintervallen und reset-normalisierten Energiesummen.
+- Tests für Ausfall, Einheiten, Zeitstempel, Datenlücken und Sommerzeit. Vor-Ort-Abnahme, Bilanz-Fallbacks, vollständige Datenquellenanalyse und weitere Historienfunktionen bleiben offen.
+
 ## 0.1.11 – Sicherheitskorrektur und versionierte Releases
 
 - Zusätzliche konservative Sperre für umgangssprachliche deutsche Stellbefehle und höflich formulierte Steueranfragen im Lernvorschlag, Schnellpfad und Lese-Cache.

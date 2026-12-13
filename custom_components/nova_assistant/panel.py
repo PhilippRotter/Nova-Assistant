@@ -31,6 +31,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_profile_import)
     websocket_api.async_register_command(hass,ws_profile_activate)
     websocket_api.async_register_command(hass,ws_profile_status)
+    websocket_api.async_register_command(hass,ws_history_preview)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -71,7 +72,7 @@ async def ws_save(hass,connection,message):
         return
     try:
         rules=parse_rules(message["rules"])
-        if any(hass.states.get(e) is None for r in rules for e in r.entities):
+        if any(hass.states.get(e) is None for r in rules for e in (*r.entities,*(s.entity_id for s in (r.quality.sources if r.quality else ())))):
             raise ValueError("Missing entity")
         current=profile_options(entry)
         if "expected_rules_sha256" in message and rules_digest(current["rules"])!=message["expected_rules_sha256"]:
@@ -364,3 +365,57 @@ async def ws_preview_learning(hass,connection,message):
         connection.send_result(message["id"],result)
     except Invalid:
         connection.send_error(message["id"],"invalid_learning","Review or candidate rejected; check phrase, read target and duplicates")
+
+@websocket_api.websocket_command({"type":"nova_assistant/history_preview",vol.Required("route"):vol.All(str,vol.Length(max=48)),vol.Required("start"):vol.All(str,vol.Length(max=40)),vol.Required("end"):vol.All(str,vol.Length(max=40)),vol.Required("aggregation"):vol.In(["energy","mean","min","max"])})
+@websocket_api.async_response
+async def ws_history_preview(hass,connection,message):
+    """Admin-only diagnostic; use an existing permitted single read, not arbitrary IDs."""
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from homeassistant.core import Context
+    from homeassistant.util import dt as dt_util
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
+    from datetime import timedelta
+    from .executor import eligible
+    from .history_quality import parse_window, aggregate_hours
+    from .data_quality import UNITS, QualityError
+    try:
+        options=profile_options(entry)
+        context=Context(user_id=connection.user.id)
+        rules=await eligible(hass,context,parse_rules(options["rules"]),options)
+        rule=rules.get(message["route"])
+        if not rule or rule.operation!="read" or rule.attribute or len(rule.entities)!=1 or not rule.entities[0].startswith("sensor."):
+            raise Invalid("History requires an approved numeric sensor read")
+        window=parse_window(message["start"],message["end"],dt_util.utcnow())
+        eid=rule.entities[0]
+        recorder=get_instance(hass)
+        op=message["aggregation"]
+        def fetch():
+            metadata=next((m for m in list_statistic_ids(hass,{eid}) if m["statistic_id"]==eid),None)
+            if not metadata or metadata.get("source")!="recorder":
+                raise QualityError("statistics_unavailable")
+            # Core returns display units by default when units is None.
+            unit=metadata.get("display_unit_of_measurement")
+            if unit not in UNITS:
+                raise QualityError("unit_mismatch")
+            if op=="energy":
+                if not metadata.get("has_sum") or UNITS[unit][0]!="energy":
+                    raise QualityError("unsupported_aggregation")
+                target="kWh"
+            else:
+                if int(metadata.get("mean_type") or 0)!=1:
+                    raise QualityError("unsupported_aggregation")
+                target=unit
+            rows=statistics_during_period(hass,window.start-timedelta(hours=1),window.end,{eid},"hour",None,{"sum"} if op=="energy" else {op}).get(eid,[])
+            return aggregate_hours(rows,window,op,unit,target)
+        result=await recorder.async_add_executor_job(fetch)
+        # Revalidate config and rights after the DB query, before returning values.
+        if profile_options(entry)!=options or rule!= (await eligible(hass,context,parse_rules(options["rules"]),options)).get(rule.id):
+            raise Invalid("Permission or configuration changed")
+        connection.send_result(message["id"],{"route":rule.id,"start":window.start.isoformat(),"end":window.end.isoformat(),"aggregation":op,**result})
+    except (Invalid,QualityError):
+        connection.send_error(message["id"],"invalid_history","Invalid period, source, permission or statistics")
+    except Exception:
+        connection.send_error(message["id"],"history_unavailable","Recorder statistics unavailable")

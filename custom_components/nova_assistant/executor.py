@@ -7,6 +7,7 @@ from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
+from .data_quality import Sample, select_quality
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -22,7 +23,8 @@ async def allowed(hass, context, rule, options):
         return False
     if rule.operation=="frigate_events" and (not options["frigate_url"] or (not user.is_admin and not rule.users)):
         return False
-    for index,entity in enumerate(rule.entities):
+    entities=tuple(dict.fromkeys((*rule.entities,*(s.entity_id for s in rule.quality.sources)))) if rule.quality else rule.entities
+    for index,entity in enumerate(entities):
         if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
             return False
         if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
@@ -32,11 +34,41 @@ async def allowed(hass, context, rule, options):
 async def eligible(hass, context, rules, options):
     return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
 
-async def execute(hass, context, rule, value, options, text, language, *, confirmed=False):
+async def execute(hass, context, rule, value, options, text, language, *, confirmed=False, quality_details=None):
     if not await allowed(hass,context,rule,options):
         raise Invalid("Permission denied")
     op = rule.operation
     eid = rule.entities[0]
+    if rule.quality:
+        samples={}
+        for source in rule.quality.sources:
+            state=hass.states.get(source.entity_id)
+            if state is not None:
+                samples[source.entity_id]=Sample(state.state,state.attributes.get("unit_of_measurement",""),getattr(state,"last_reported",None),state.last_updated)
+        result=select_quality(rule.quality,samples,dt_util.utcnow())
+        if quality_details is not None:
+            quality_details.append({"route":rule.id,"status":result.status,"source":result.source,"kind":result.kind,
+                                    "age_seconds":result.age_seconds,"sources":[{"entity":eid,"status":status} for eid,status in result.sources]})
+        if result.value is None:
+            raise Invalid("Unavailable data")
+        value_text=f"{result.value:.{rule.decimals}f}"
+        if language.startswith("de"):
+            value_text=value_text.replace(".",",")
+        details=[]
+        if result.status!="ok" or result.kind!="measured":
+            source_state=hass.states.get(result.source)
+            source_name=source_state.name if source_state else result.source
+            details.append(msg(language,"Quelle: ","Source: ")+source_name)
+            details.append(msg(language,"HA-Datenstand vor ","HA timestamp age ")+str(round(result.age_seconds/60,1))+msg(language," Minuten"," minutes"))
+        if result.kind=="estimated":
+            details.append(msg(language,"geschätzt","estimated"))
+        elif result.kind=="reported":
+            details.append(msg(language,"zuletzt gemeldet, Messzeit nicht bestätigt","last reported, measurement time unverified"))
+        if result.status=="conflict":
+            details.append(msg(language,"Quellen widersprechen sich; bevorzugte Quelle","sources disagree; preferred source"))
+        elif result.status=="fallback":
+            details.append(msg(language,"Ersatzquelle","fallback source"))
+        return f"{rule.label}: {value_text} {rule.quality.unit}"+("; "+", ".join(details) if details else "")+"."
     states = [hass.states.get(e) for e in rule.entities]
     if any(s is None or s.state=="unavailable" or (s.state=="unknown" and not (op=="routine" and i==0 and eid.startswith("scene."))) for i,s in enumerate(states)):
         raise Invalid("Unavailable entity")
