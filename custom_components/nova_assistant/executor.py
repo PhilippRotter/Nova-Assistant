@@ -7,6 +7,7 @@ from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
+from .approvals import legacy_read_allowed
 from .data_quality import Sample, select_quality, timestamp, age_seconds
 
 def msg(language,de,en):
@@ -37,6 +38,10 @@ def quality_failure(rule,err,details,language):
     return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
 
 async def allowed(hass, context, rule, options):
+    # An explicitly installed catalog is authoritative. A malformed/draft
+    # catalog never falls back to legacy permissions. No new writes yet.
+    if "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule):
+        return False
     # Fail closed for callers without an authenticated HA user.
     if not context or not context.user_id:
         return False
