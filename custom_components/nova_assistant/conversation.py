@@ -48,6 +48,11 @@ class NovaConversation(ConversationEntity):
         try:
             configured=parse_rules(self.options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,self.options)
+            # Recognize configured legacy targets even when permission filtering
+            # removed them. Never reinterpret a denied exact/historical request.
+            configured_enabled={r.id:r for r in configured if r.enabled}
+            strict_catalog="approval_catalog" in self.options
+            legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             pending=self.provider.pending.pop(key)
@@ -70,12 +75,15 @@ class NovaConversation(ConversationEntity):
                     answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
-            elif (historical:=match_history(user_input.text,rules,dt_util.now())) is not None:
+            elif (historical:=match_history(user_input.text,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="history"
                 timings["routing_seconds"]=0
                 if historical.window is None:
                     answer=msg(language,"Bitte nenne einen eindeutigen historischen Zeitraum von höchstens 1.830 Tagen.","Please specify an unambiguous historical period of at most 1,830 days.")
+                elif historical.route not in rules:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Diese historische Abfrage ist nicht freigegeben.","This historical request is not approved.")
                 else:
                     rule=rules[historical.route]
                     plan=[(rule.id,None)]
@@ -98,8 +106,10 @@ class NovaConversation(ConversationEntity):
                     except (Invalid,QualityError):
                         outcome="data_unavailable"
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
-            elif ("approval_catalog" in self.options
-                  and not exact_read(user_input.text,{r.id:r for r in configured if r.enabled})
+            elif legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
+                outcome="policy_rejected"
+                answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
+            elif (strict_catalog and not legacy_exact
                   and (request:=parse_request(user_input.text)) is not None):
                 stage="execution"
                 timings["source"]="dynamic_read"
