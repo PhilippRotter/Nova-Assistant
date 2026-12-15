@@ -25,9 +25,31 @@ class HistoricalMeasurement:
 def parse_dynamic_history(text, now):
     if not isinstance(text,str) or len(text)>350 or not all(c.isprintable() for c in text):
         return None
-    match=_PATTERN.fullmatch(normalize(text))
+    phrase=normalize(text).replace(","," ")
+    phrase=" ".join(phrase.split())
+    match=_PATTERN.fullmatch(phrase)
     if not match:
-        return None
+        # Closed flexible word-order variants for temperature. Every token
+        # must be accounted for as a literal, a period or an exact room.
+        metric_words={"durchschnittlich":"mean","im durchschnitt":"mean",
+                      "maximal":"max","minimal":"min"}
+        metrics="|".join(re.escape(x) for x in sorted(metric_words,key=len,reverse=True))
+        prefix=r"(?:wie (?:warm|kalt) war es|(?:sag|sage) mir(?: bitte)? wie (?:warm|kalt) es)"
+        scope=r"(?:im|in der|in dem|in)"
+        body=re.sub(r" war$","",phrase)
+        m=re.fullmatch(prefix+r" (.+?) ("+metrics+r") "+scope+r" (.+)",body)
+        if m:
+            period,metric,area=m.groups()
+        else:
+            m=re.fullmatch(prefix+r" "+scope+r" (.+?) ("+metrics+r") (.+)",body)
+            if not m:
+                return None
+            area,metric,period=m.groups()
+        try:
+            window=period_window(period,now)
+        except (QualityError,ValueError,OverflowError) as err:
+            raise ApprovalError("Invalid historical period") from err
+        return HistoricalMeasurement(Request("temperature",_selector(area)),metric_words[metric],window)
     metric, measurement, rest=match.groups()
     if _KINDS[measurement]=="battery":
         raise ApprovalError("Unsupported historical measurement")
