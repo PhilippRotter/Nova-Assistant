@@ -169,27 +169,31 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
         raise ApprovalError("Raw entity selectors forbidden")
     selectors = tuple(_label(v) if v is not None else None for v in requested)
     matches = {}
+    room_ids = set()
     for count, profile in enumerate(profiles, 1):
         if count > MAX_ENTITIES or not _entity(profile.entity):
             raise ApprovalError("Invalid or oversized registry profiles")
         labels = (profile.areas, profile.floors, profile.devices, profile.measurements)
         if all(s is None or s in {_label(a) for a in values}
+               for s, values in zip(selectors[:2], labels[:2])):
+            room_ids.add(profile.area_id)
+        if all(s is None or s in {_label(a) for a in values}
                for s, values in zip(selectors, labels)):
             matches.setdefault(profile.entity, set()).add(profile.area_id)
-    if matches:
-        # A primary is an explicit administrator decision, never inferred
-        # from which sensor happens to be approved or currently available.
-        if area is not None and device is None and measurement is not None and matches:
-            room_ids={a for values in matches.values() for a in values}
-            if len(room_ids)==1:
-                primaries={eid:areas for eid,areas in matches.items()
-                           if (entry:=catalog.entries.get(eid)) is not None
-                           and entry.primary_measurement==_label(measurement)
-                           and areas=={entry.area}}
-                if len(primaries)==1:
-                    matches=primaries
-        if len(matches)!=1:
-            raise ApprovalError("Missing or ambiguous target")
+    if area is not None and device is None and measurement is not None:
+        if len(room_ids)!=1:
+            raise ApprovalError("Missing or ambiguous room")
+        room=next(iter(room_ids))
+        primaries=[eid for eid,entry in catalog.entries.items()
+                   if entry.area==room and entry.primary_measurement==_label(measurement)]
+        if primaries:
+            # Never substitute another sensor if the chosen source disappears,
+            # moves, or changes measurement class.
+            if len(primaries)!=1 or matches.get(primaries[0])!={room}:
+                raise ApprovalError("Primary measurement unavailable")
+            matches={primaries[0]:{room}}
+    if len(matches)!=1:
+        raise ApprovalError("Missing or ambiguous target")
     entity, areas = next(iter(matches.items()))
     if not catalog.read_allowed(entity):
         raise ApprovalError("Target not available")
