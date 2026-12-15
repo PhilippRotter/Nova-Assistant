@@ -23,6 +23,7 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/approval_draft_get')return {revision:null,catalog:null};
       if(msg.type==='nova_assistant/approval_preview')return {status:'preview_only',sha256:'a'.repeat(64),read:1,control:0,missing_registry:[],disabled:[],unavailable:[],groups_to_verify:[],migration_gaps:[]};
       if(msg.type==='nova_assistant/approval_draft_save'){window.approvalSave=msg;return {revision:'1'.repeat(32),catalog:msg.catalog};}
+      if(msg.type==='nova_assistant/dynamic_preview'){window.dynamicPreview=msg;return {status:'resolved',simulation:true,entity_id:'sensor.example',measurement:'temperature'};}
       if(msg.type==='nova_assistant/approval_draft_clear'){window.approvalClear=msg;return {revision:'2'.repeat(32),catalog:null};}
       if(msg.type==='nova_assistant/clear_diagnostics')return {};
       throw Error('Unexpected request '+msg.type);
@@ -101,6 +102,11 @@ const path=require('node:path');
   await page.getByText('Entwurf lokal gespeichert – keine neuen aktiven Rechte',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.approvalSave.expected_revision),null);
   assert.equal(await page.evaluate(()=>window.approvalSave.catalog.status),'draft_not_active');
+  await page.getByText('Dynamische Abfrage simulieren',{exact:true}).click();
+  await page.getByLabel('Dynamische Testfrage',{exact:true}).fill('Wie warm ist es im Beispielraum?');
+  await page.getByRole('button',{name:'Zielauflösung prüfen',exact:true}).click();
+  await page.getByText('Eindeutiges freigegebenes Ziel: sensor.example',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.dynamicPreview.text),'Wie warm ist es im Beispielraum?');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Gespeicherten Entwurf löschen',exact:true}).click();
   await page.getByText('Entwurf gelöscht',{exact:true}).waitFor();
