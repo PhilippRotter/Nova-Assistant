@@ -12,7 +12,7 @@ _METRICS={"durchschnittliche":"mean","mittlere":"mean","niedrigste":"min","höch
           "average":"mean","mean":"mean","minimum":"min","maximum":"max"}
 _MEAS="|".join(re.escape(x) for x in sorted(_KINDS,key=len,reverse=True))
 _METRIC="|".join(re.escape(x) for x in _METRICS)
-_PATTERN=re.compile(r"(?:wie hoch war (?:die|der)|was war (?:die|der)|what was the) ("+_METRIC+r") ("+_MEAS+r") (?:im|in der|in dem|in the|in) (.+?) (?:zeitraum|period) (.+)")
+_PATTERN=re.compile(r"(?:wie hoch war (?:die|der)|was war (?:die|der)|what was the) ("+_METRIC+r") ("+_MEAS+r") (?:im|in der|in dem|in the|in) (.+)")
 
 
 @dataclass(frozen=True)
@@ -28,11 +28,26 @@ def parse_dynamic_history(text, now):
     match=_PATTERN.fullmatch(normalize(text))
     if not match:
         return None
-    metric, measurement, area, period=match.groups()
+    metric, measurement, rest=match.groups()
     if _KINDS[measurement]=="battery":
         raise ApprovalError("Unsupported historical measurement")
-    try:
-        window=period_window(period,now)
-    except (QualityError,ValueError,OverflowError) as err:
-        raise ApprovalError("Invalid historical period") from err
+    explicit=re.split(r" (?:zeitraum|period) ",rest)
+    if len(explicit)>2:
+        raise ApprovalError("Invalid historical period")
+    if len(explicit)==2:
+        candidates=[tuple(explicit)]
+    else:
+        tokens=rest.split()
+        candidates=[(" ".join(tokens[:i])," ".join(tokens[i:])) for i in range(1,len(tokens))]
+    valid=[]
+    for area,period in candidates:
+        try:
+            window=period_window(period,now)
+            valid.append((area,window))
+        except (QualityError,ValueError,OverflowError):
+            continue
+    if not valid:
+        raise ApprovalError("Invalid historical period")
+    # Prefer the longest complete period suffix, not a trailing date fragment.
+    area,window=min(valid,key=lambda item:len(item[0]))
     return HistoricalMeasurement(Request(_KINDS[measurement],_selector(area)),_METRICS[metric],window)
