@@ -34,6 +34,11 @@ def measurement_kind(device_class):
     return DEVICE_CLASSES.get(device_class)
 
 
+def registered_measurement_kind(row,state):
+    live=state.attributes.get("device_class") if state is not None else None
+    return measurement_kind(live or getattr(row,"device_class",None) or getattr(row,"original_device_class",None))
+
+
 _WORDS = "|".join(sorted((re.escape(v) for a in MEASUREMENTS.values() for v in a),
                          key=len, reverse=True))
 _KIND = {alias: key for key, aliases in MEASUREMENTS.items() for alias in aliases}
