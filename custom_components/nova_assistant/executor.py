@@ -8,6 +8,7 @@ from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 from .approvals import legacy_read_allowed
+from .approval_activation import current_policy_matches
 from .data_quality import Sample, select_quality, timestamp, age_seconds
 
 def msg(language,de,en):
@@ -37,7 +38,7 @@ def quality_failure(rule,err,details,language):
         return None
     return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
 
-async def allowed(hass, context, rule, options):
+async def allowed(hass, context, rule, options, *, preview=False):
     # An explicitly installed catalog is authoritative. A malformed/draft
     # catalog never falls back to legacy permissions. No new writes yet.
     if "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule):
@@ -58,7 +59,7 @@ async def allowed(hass, context, rule, options):
             return False
         if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
             return False
-    return True
+    return preview or current_policy_matches(hass,options,rule)
 
 async def eligible(hass, context, rules, options):
     return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
