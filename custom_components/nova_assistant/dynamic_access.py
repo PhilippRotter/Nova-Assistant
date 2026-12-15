@@ -132,3 +132,32 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     # Use the trusted registry name in the response, not a model guess.
     label = f"{label} – {state.name[:100]}"
     return DynamicRead(route, label, number, unit, dt_util.as_local(stamp).strftime("%d.%m. %H:%M"))
+
+
+async def read_dynamic_history(hass, entry, context, query, options, rules):
+    """Use exactly one approved sensor and the existing Recorder access layer."""
+    from .const import DEFAULTS
+    from .history_access import read_history
+    catalog = parse_catalog(options.get("approval_catalog"))
+    eid = resolve_target(hass, catalog, query.request)
+    dependencies = legacy_dependencies(rules, eid)
+    # Honor any explicit legacy historical restrictions. Generic history is
+    # not a way to add aggregations to a dedicated existing history rule.
+    if any(r.history_phrases or r.history_topics or r.history_sources for r in dependencies):
+        raise ApprovalError("Target requires a dedicated verified profile")
+    route = "dynamic_" + hashlib.sha256(eid.encode()).hexdigest()[:20]
+    check = Rule(route, "Dynamic history", (), "read", (eid,))
+    for rule in (*dependencies, check):
+        if not await allowed(hass, context, rule, options):
+            raise Invalid("Permission denied")
+    if {**DEFAULTS, **entry.data, **entry.options} != options or resolve_target(hass, catalog, query.request) != eid:
+        raise Invalid("Permission denied")
+    result = await read_history(hass,entry,context,check,query.window,query.aggregation,options)
+    for rule in dependencies:
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
+    if {**DEFAULTS, **entry.data, **entry.options} != options or resolve_target(hass, catalog, query.request) != eid:
+        raise Invalid("Permission denied")
+    if result["unit"] not in UNITS[query.request.measurement]:
+        raise Invalid("Source units differ")
+    return result
