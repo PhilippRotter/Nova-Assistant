@@ -109,5 +109,7 @@ def parse_request(text):
 
 
 def resolve_request(catalog, profiles, request):
+    if request.measurement=="technical_pressure" and request.device is None:
+        raise ApprovalError("Specify the technical pressure device")
     return resolve_read(catalog, profiles, area=request.area, floor=request.floor,
                         device=request.device, measurement=request.measurement)
