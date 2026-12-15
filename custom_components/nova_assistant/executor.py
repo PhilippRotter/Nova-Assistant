@@ -201,6 +201,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         elif op == "todo_add":
             async def count_item():
                 result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
                 items=(result or {}).get(eid,{}).get("items",[])
                 return sum(str(i.get("summary","")).casefold()==value.casefold() for i in items)
             before=await count_item()
@@ -228,6 +230,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
     if op == "forecast":
         result=await hass.services.async_call("weather","get_forecasts",{"entity_id":eid,"type":"daily"},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         day=dt_util.now().date()+timedelta(days=rule.period=="tomorrow")
         for f in (result or {}).get(eid,{}).get("forecast",[]):
             dt=dt_util.parse_datetime(f.get("datetime",""))
@@ -251,6 +255,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             start=start.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=rule.period=="tomorrow")
         end=start+timedelta(days=7 if rule.period=="next7d" else 1)
         result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("events",[])
         return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
     values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]
