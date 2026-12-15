@@ -201,8 +201,6 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         elif op == "todo_add":
             async def count_item():
                 result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
-        if not await allowed(hass,context,rule,options):
-            raise Invalid("Permission denied")
                 items=(result or {}).get(eid,{}).get("items",[])
                 return sum(str(i.get("summary","")).casefold()==value.casefold() for i in items)
             before=await count_item()
@@ -245,6 +243,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         raise Invalid("No forecast for requested day")
     if op == "list":
         result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("items",[])
         return rule.label+": "+(", ".join(str(i.get("summary",""))[:100] for i in items[:10]) or msg(language,"Keine offenen Einträge.","No open items."))
     if op == "frigate_events":
