@@ -13,6 +13,9 @@ from custom_components.nova_assistant.dynamic_query import Request
 
 class DynamicAccessTest(IsolatedAsyncioTestCase):
     def setUp(self):
+        policy=patch("custom_components.nova_assistant.executor.current_policy_matches",return_value=True)
+        policy.start()
+        self.addCleanup(policy.stop)
         self.eid="sensor.demo"
         self.request=Request("temperature","room")
         self.profile=Profile(self.eid,"room",("Room",),("First",),("Thermometer",),("temperature",))
