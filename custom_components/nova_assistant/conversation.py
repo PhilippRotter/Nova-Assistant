@@ -16,7 +16,8 @@ from .data_quality import QualityError
 from .knowledge import answer_knowledge
 from .approvals import ApprovalError
 from .dynamic_query import parse_request
-from .dynamic_access import read_dynamic, profiles
+from .dynamic_access import read_dynamic, read_dynamic_history, profiles
+from .dynamic_history import parse_dynamic_history
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read
 _LOGGER=logging.getLogger(__name__)
@@ -110,6 +111,29 @@ class NovaConversation(ConversationEntity):
             elif legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
+            elif strict_catalog and not legacy_exact and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
+                stage="execution"
+                timings["source"]="dynamic_history"
+                timings["routing_seconds"]=0
+                try:
+                    result=await read_dynamic_history(self.hass,self.entry,user_input.context,query,self.options,configured)
+                    plan=[(result["route"],None)]
+                    if result["value"] is None:
+                        raise QualityError("statistics_unavailable")
+                    value=f'{result["value"]:.1f}'
+                    if language.startswith("de"):
+                        value=value.replace(".",",")
+                    label={"mean":msg(language,"Mittelwert","Mean"),"min":msg(language,"Minimum","Minimum"),"max":msg(language,"Maximum","Maximum")}[query.aggregation]
+                    a=dt_util.as_local(query.window.start).strftime("%d.%m.%Y %H:%M")
+                    b=dt_util.as_local(query.window.end).strftime("%d.%m.%Y %H:%M")
+                    answer=f'{label}, {a} – {b}: {value} {result["unit"]}.'
+                    if result["status"]!="complete":
+                        answer+=" "+msg(language,f'Teilwert: {result["coverage"]*100:.1f} Prozent Statistikabdeckung; nicht hochgerechnet.',f'Partial value: {result["coverage"]*100:.1f} percent statistical coverage; not extrapolated.')
+                    success=True
+                    outcome="success"
+                except (ApprovalError, Invalid, QualityError):
+                    outcome="data_unavailable"
+                    answer=msg(language,"Keine eindeutigen freigegebenen und belastbaren historischen Werte.","No unique approved reliable historical values.")
             elif (strict_catalog and not legacy_exact
                   and ((request:=parse_request(user_input.text)) is not None
                        or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None)):
