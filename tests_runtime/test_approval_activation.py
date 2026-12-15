@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from custom_components.nova_assistant.approvals import SCHEMA, ApprovalError
-from custom_components.nova_assistant.approval_activation import build_active, current_policy_matches, registry_review, active_digest, suspended, revoke
+from custom_components.nova_assistant.approval_activation import build_active, current_policy_matches, registry_review, active_digest, suspended, revoke, group_members_match
 from custom_components.nova_assistant.const import DEFAULTS
 from custom_components.nova_assistant.core import parse_rules
 
@@ -22,7 +22,8 @@ class ApprovalActivationTest(TestCase):
         self.addCleanup(self.patch.stop)
         self.registry=patch("homeassistant.helpers.entity_registry.async_get")
         r=self.registry.start()
-        r.return_value.async_get.return_value=SimpleNamespace(disabled_by=None,platform="template")
+        self.registry_get=r.return_value.async_get
+        self.registry_get.return_value=SimpleNamespace(disabled_by=None,platform="template")
         self.addCleanup(self.registry.stop)
 
     def test_activation_identity_and_revocation(self):
@@ -57,3 +58,39 @@ class ApprovalActivationTest(TestCase):
         self.binding.return_value=None
         with self.assertRaises(ApprovalError):
             build_active(self.hass,self.raw,self.options)
+
+
+    def test_explicit_aggregate_members_without_individual_rights(self):
+        members=("sensor.member_a","sensor.member_b")
+        self.registry_get.side_effect=lambda eid: SimpleNamespace(
+            disabled_by=None,platform="group" if eid==self.eid else "template")
+        self.hass.states=SimpleNamespace(get=Mock(side_effect=lambda eid: SimpleNamespace(
+            attributes={"entity_id":list(members)} if eid==self.eid else {})))
+        with self.assertRaises(ApprovalError):
+            build_active(self.hass,self.raw,self.options)
+        self.raw["entity_permissions"][self.eid].update(
+            group_members_expected=list(members),group_members_do_not_inherit_permission=True)
+        active=build_active(self.hass,self.raw,self.options)
+        self.entry.options=active
+        self.assertEqual(set(active["approval_registry_bindings"]),{self.eid,*members})
+        self.assertEqual(set(active["approval_catalog"]["entity_permissions"]),{self.eid})
+        self.assertTrue(current_policy_matches(self.hass,active,self.rule))
+        member_rule=parse_rules([{"id":"member","label":"Member","entities":[members[0]]}])[0]
+        self.assertFalse(current_policy_matches(self.hass,active,member_rule))
+        self.hass.states.get.side_effect=lambda eid: SimpleNamespace(
+            attributes={"entity_id":[members[0],"sensor.unreviewed"]} if eid==self.eid else {})
+        self.assertFalse(current_policy_matches(self.hass,active,self.rule))
+        with self.assertRaises(ApprovalError):
+            build_active(self.hass,self.raw,self.options)
+
+    def test_lightener_group_read_verification_and_nested_rejection(self):
+        eid="light.example"
+        members=("light.member_a","light.member_b")
+        self.registry_get.side_effect=lambda target: SimpleNamespace(disabled_by=None,
+            platform="lightener" if target==eid else "template")
+        self.hass.states=SimpleNamespace(get=Mock(side_effect=lambda target: SimpleNamespace(
+            attributes={"entity_id":list(members)} if target==eid else {})))
+        self.assertTrue(group_members_match(self.hass,eid,members))
+        self.registry_get.side_effect=lambda target: SimpleNamespace(disabled_by=None,
+            platform="lightener" if target in (eid,members[0]) else "template")
+        self.assertFalse(group_members_match(self.hass,eid,members))
