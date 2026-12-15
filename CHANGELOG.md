@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.19 – Phase 3: Raumklima und Sprachvarianten
+
+- Atmosphärischer Luftdruck und technischer Druck werden anhand der tatsächlichen HA Device Class getrennt; technische Druckabfragen benötigen eine Geräteangabe. Geprüfte Einheiten auch für Recorder-Statistiken.
+- Primäre Raumquellen einschließlich explizit gebundener Sensorgruppen; kein automatischer Ersatz bei fehlender oder veränderter Primärquelle. Optional strikt nur explizite primäre Raumklimaquellen, ohne neue Entitätsrechte.
+- Weitere aktuelle und historische Satzvarianten. Bestehende Einzelquellen-Qualitätsprofile bleiben bei dynamischen Anfragen wirksam.
+- Keine neue Gerätesteuerung. Individuelle Raumzuordnung und lokale Abnahme bleiben außerhalb des öffentlichen Repositorys.
+
 ## 0.1.18 – Phase 3: Gruppenmigration korrigieren
 
 - Explizit freigegebene native Sensor- und Binärsensorgruppen sowie Lightener-Lichtgruppen werden mit überprüfter flacher Mitgliedschaft als Leseziele unterstützt. Gruppenmitglieder erhalten keine Einzelrechte.
