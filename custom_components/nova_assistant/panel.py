@@ -488,7 +488,7 @@ async def ws_approval_preview(hass, connection, message):
         return
     from .approvals import ApprovalError, parse_catalog
     from .approval_drafts import canonical_draft, digest
-    from .approval_activation import registry_review
+    from .approval_activation import registry_review, group_members_match
     try:
         draft = canonical_draft(message["catalog"])
         catalog = parse_catalog(draft)
@@ -525,6 +525,7 @@ async def ws_approval_preview(hass, connection, message):
         "disabled": sorted(disabled),
         "unavailable": sorted(unavailable),
         "groups_to_verify": sorted(groups_to_verify),
+        "group_members_mismatch": sorted(eid for eid in groups_to_verify if not catalog.entries[eid].members or not group_members_match(hass,eid,catalog.entries[eid].members)),
         "migration_gaps": gaps,
     })
 
