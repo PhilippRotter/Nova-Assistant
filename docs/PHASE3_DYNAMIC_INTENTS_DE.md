@@ -32,21 +32,27 @@
 - Admin-Vorschau `dynamic_preview` auf dem gespeicherten inaktiven Entwurf: hypothetische Zielauflösung ohne Messwertausgabe, Aktivierung oder Aktion. Im Tab Freigaben als Simulation verfügbar.
 - Synthetische Tests: 600 Profile, mehrdeutige und verweigerte Ziele, Einheiten, alte Daten, Rechte- und Registry-Änderungen. HA-End-to-End-Test mit tatsächlicher Registry-Zuordnung und Mobile-Browser-Test.
 
-## Übergangsgrenze
+## Viertes Umsetzungspaket – parametrisierte Semantik, Zeit und Aktivierung
 
-Die bisherigen Pakete enthalten einen Importdialog für inaktive Entwürfe und einen ersten begrenzten dynamischen Leseweg, aber noch keinen vollständigen parametrierten semantischen Router und keine Aktivierung. Bestehende Installationen ohne Katalog behalten ihr bisheriges Verhalten. Ein ausdrücklich gesetzter Katalog (Options-Schlüssel `approval_catalog`) ist verbindlich; bei ungültigem Inhalt oder Entwurfsstatus werden alle bestehenden Routen gesperrt, statt auf die alte Freigabe zurückzufallen. Der Options-Schlüssel wird noch nicht durch eine Benutzeroberfläche gesetzt. Keine manuelle Änderung interner HA-Speicherdateien.
+- Sprachlich flexiblere aktuelle Messwertfragen: lokale Registry-Namen und die Messart müssen eindeutig im Text vorkommen. Qwen klassifiziert bei Bedarf nur die bereits lokal eingegrenzte Messart oder unknown. Keine Entitäts-ID, Dienstbezeichnung, Raumwahl oder freie Parameter aus Modellantworten. Keine Übertragung des gesamten Kataloges an das Modell.
+- Parametrisierte Mittelwert-, Minimum- und Maximum-Abfragen für Temperatur, Luftfeuchtigkeit und Luftdruck mit deterministischer Zeitraumauflösung und der vorhandenen Recorder-Abdeckungspolitik. Keine erfundenen Zeiträume oder hochgerechneten Teilwerte.
+- Ein explizit vom Administrator gewählter primärer Raumsensor darf eine ansonsten mehrdeutige Messart innerhalb eines eindeutig identifizierten Raumes auflösen. Keine automatische Auswahl, kein Übergehen der konkreten Gerätefrage oder eines zweiten gleichnamigen Raumes.
+- Lokale Registry-Vorschläge im Admin-Panel: Suchergebnisse beginnen ohne Berechtigung. Einzelne Übernahme, Vorschau und Speicherung bleiben bewusst getrennt.
+- Explizite Aktivierung des gespeicherten **Lesekatalogs** nach Abgleich der Entwurfsrevision, SHA-256-Digest, Registry-Identitäten und bisherigen Regeln. Keine stillschweigende Migration fehlender Quellen. Die Aktivierung erfordert deaktivierte globale Gerätesteuerung.
+- Aktive Rechte werden an die Registry-Identität und effektive Raumzuordnung gebunden. Änderungen, Entzug, fehlende Identität oder ein deaktiviertes Ziel führen zur Ablehnung. Alte In-Flight-Konfigurationen werden gegen den aktuellen Katalog geprüft. Externe Wissensagenten erhalten keinen alternativen Zugriffspfad.
+- Gruppenmitglieder werden mit ihrer Identität an die explizit freigegebene Gruppe gebunden; Gruppenrechte werden nicht vererbt. Abweichende bzw. verschachtelte Mitgliedschaften werden bei kataloggebundenen Zugriffen abgelehnt.
+- Direkter Rechteentzug und vollständige Katalogsperre wirken sofort. Die Sperre führt nicht auf Legacy-Berechtigungen zurück. Erneute Freigabe erfordert einen neuen expliziten Prüfvorgang; Entwürfe bleiben getrennt von aktiven Rechten.
+- Der lokale Admin-Test erlaubt Zielvorschau ohne Modellaufruf, Datenwert oder Aktion. Semantische Vorschauen zeigen nur den lokal aufgelösten Kandidaten; die Modellklassifizierung steht dabei noch aus.
+- Integrationstests in einer isolierten offiziellen HA-Umgebung prüfen echte Registry-Zuordnung, Aktivierung, deterministische und semantische Messwertantworten, veraltete Prüfrevisionen und Sperre. Unit- und Browser-Tests decken große Kataloge, mehrdeutige Ziele und lokale Verwaltung ab.
 
-Bei gesetztem Katalog werden zunächst ausschließlich bestehende Leseoperationen unterstützt. Steuerfreigaben sind eine dokumentierte Absicht des Administrators, keine allgemeine Serviceberechtigung. Schreiboperationen, Routinen, direkter Frigate-Zugriff und Bilder bleiben in diesem Übergang gesperrt. Das gilt auch bei eingeschaltetem globalen Steuerungsschalter.
+## Übergangsgrenze und Installation
 
-Der Resolver ist für die oben genannten aktuellen Messwerte an die Konversation angebunden. Ein späterer semantischer Router muss denselben vertrauenswürdigen Profil-, Rechte- und Qualitätsweg verwenden. Keine Entitäts-ID oder freie Servicebezeichnung aus Modellantworten übernehmen.
+Die Architektur ist für einen installierbaren Lese-Teststand vorbereitet. Ohne aktivierten Katalog bleibt das Verhalten bisheriger Installationen unverändert. Ein aktiver Katalog ist verbindlich und fällt nicht auf Legacy-Rechte zurück. Die 60-Regel-Grenze bleibt für die alten statischen Regeln bestehen, nicht für die dynamischen Profile.
 
-## Nächste Pakete und Abnahme
+Die generischen dynamischen Messarten sind in diesem Stand auf Temperatur, Luftfeuchtigkeit, Luftdruck und Batteriestand begrenzt; vorhandene spezialisierte Regeln behalten Vorrang. Historische generische Batteriewerte, beliebige weitere Messarten und ungeprüfte Attribute sind nicht freigegeben. Der Katalog dokumentiert Steuerfreigaben, aktiviert aber keine neuen Serviceoperationen. Insbesondere Garagentor, Fahrzeug-/Ladeplanung, Geschirrspüler, Kamera, Frigate und Aquarium erfordern die fachlichen Aktions- und Datenprofile der Phasen 4/5. Keine beliebigen Dienste, keine pauschalen Zielselektoren, keine Änderungen der globalen Assist-Freigaben.
 
-1. Registry-Vorschläge für neue Entitäten und sichere, getrennte Aktivierungs-/Entzugs-/Rollback-Transaktion ergänzen. Die lokale Entwurfsvorschau und -bearbeitung sind implementiert; Migrationslücken müssen vor Aktivierung bewusst bearbeitet werden.
-2. Parametrisierte semantische Klassifizierung und weitere verifizierte Geräteprofile, Zeiträume und Quellenqualität ausbauen; bestehende 13-Regel-Regression erhalten. Die erste deterministische aktuelle Messwertgrammatik ist angebunden. Kontextbudget nicht durch einen vollständigen Entitätsdump belasten.
-3. Zentralen, operationsbezogenen Aktionskatalog, Zustandsprüfung und bestätigungspflichtige Aktionen einbinden. Gruppenmitgliedschaften unmittelbar vor der Aktion prüfen, auch verschachtelte Gruppen und indirekte Ziele. Keine pauschalen HA-Zielselektoren.
-4. Rechteprüfung, Änderungs-/Cache-Invalidierung, Manipulations-/Mehrdeutigkeitstests und HA-Laufzeittests; reale Abnahme nach gesondert geprüftem Update.
+Vor dem produktiven Einsatz: erfolgreiche CI am exakten PR-Head, Merge, vollständige main-CI und versionierter Release. Nach Installation zuerst bestehende Regeln ohne aktiven Katalog regressionsprüfen. Privaten Entwurf ausschließlich lokal importieren und prüfen. Erst danach ausdrücklich als Lesekatalog aktivieren, die Referenzsuite und reale dynamische Leseabfragen wiederholen. Keine Phase als lokal abgenommen deklarieren, solange diese Prüfung fehlt. Bei einem Fehler Katalog sperren bzw. nur nach erneuter Prüfung einen vorherigen Entwurf aktivieren. Keine interne .storage-Datei direkt bearbeiten.
 
-Frigate- und Aquarium-Fachmodule bleiben gemäß Roadmap in Phase 4. Keine Aktivierung der privaten Konfiguration oder Modelländerung durch dieses Paket.
+Qwen3.5:4B und 4096 Kontext unverändert. Private Kataloge und Systemdaten bleiben außerhalb des Repositories. Frigate/Aquarium-Fachmodule bleiben in Phase 4.
 
 Entwicklung im Auftrag des Maintainers mit KI-Unterstützung.
