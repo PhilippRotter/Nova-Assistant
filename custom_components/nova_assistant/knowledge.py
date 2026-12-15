@@ -14,6 +14,10 @@ async def answer_knowledge(hass,provider,user_input,language,own_id):
     aid=provider.options["knowledge_agent"]
     if not aid:
         return await provider.knowledge(user_input.text,language)
+    if "approval_catalog" in provider.options:
+        # External agents may have independent read tools even if they do not
+        # advertise control. Do not let them bypass Nova's catalog.
+        raise Invalid("External knowledge agent unavailable with approval catalog")
     if not user_input.context.user_id or aid==own_id:
         raise Invalid("Knowledge delegation requires an authenticated user and another agent")
     trusted_agent(hass,aid)
