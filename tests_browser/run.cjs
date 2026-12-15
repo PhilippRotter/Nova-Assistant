@@ -21,9 +21,13 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
       if(msg.type==='nova_assistant/approval_draft_get')return {revision:null,catalog:null};
-      if(msg.type==='nova_assistant/approval_preview')return {status:'preview_only',sha256:'a'.repeat(64),read:1,control:0,missing_registry:[],disabled:[],unavailable:[],groups_to_verify:[],migration_gaps:[]};
+      if(msg.type==='nova_assistant/approval_preview')return {status:'preview_only',sha256:'a'.repeat(64),registry_sha256:'b'.repeat(64),read:1,control:0,missing_registry:[],disabled:[],unavailable:[],groups_to_verify:[],migration_gaps:[]};
       if(msg.type==='nova_assistant/approval_draft_save'){window.approvalSave=msg;return {revision:'1'.repeat(32),catalog:msg.catalog};}
       if(msg.type==='nova_assistant/dynamic_preview'){window.dynamicPreview=msg;return {status:'resolved',simulation:true,entity_id:'sensor.example',measurement:'temperature'};}
+      if(msg.type==='nova_assistant/approval_active_get')return {status:'legacy',sha256:null,allow_control:false};
+      if(msg.type==='nova_assistant/approval_activate'){window.activeCall=msg;return {status:'active_read_only',sha256:'c'.repeat(64)};}
+      if(msg.type==='nova_assistant/approval_suspend'){window.suspendCall=msg;return {status:'suspended',sha256:'d'.repeat(64)};}
+      if(msg.type==='nova_assistant/approval_suggestions')return {total:1,rows:[{entity_id:'sensor.new_example',label:'Example new',area:'room',area_name:'Example room',platform:'template',permission:'none'}]};
       if(msg.type==='nova_assistant/approval_draft_clear'){window.approvalClear=msg;return {revision:'2'.repeat(32),catalog:null};}
       if(msg.type==='nova_assistant/clear_diagnostics')return {};
       throw Error('Unexpected request '+msg.type);
@@ -107,6 +111,23 @@ const path=require('node:path');
   await page.getByRole('button',{name:'Zielauflösung prüfen',exact:true}).click();
   await page.getByText('Eindeutiges freigegebenes Ziel: sensor.example',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.dynamicPreview.text),'Wie warm ist es im Beispielraum?');
+  await page.getByText('Aktiven Lesekatalog verwalten',{exact:true}).click();
+  await page.getByRole('button',{name:'Gespeicherten Entwurf zur Aktivierung prüfen',exact:true}).click();
+  await page.getByText('Geprüft – noch nicht aktiviert',{exact:true}).waitFor();
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Lesekatalog aktivieren',exact:true}).click();
+  await page.getByText('Lesekatalog aktiv – keine Steuerrechte aktiviert',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.activeCall.confirm),'ACTIVATE_READ_ONLY');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Alle Katalogrechte sofort sperren',exact:true}).click();
+  await page.getByText('Alle Katalogrechte gesperrt',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.suspendCall.expected_active),'c'.repeat(64));
+  await page.getByText('Neue Entitäten aus der Registry',{exact:true}).click();
+  await page.getByLabel('Registry-Suche',{exact:true}).fill('Example');
+  await page.getByRole('button',{name:'Vorschläge suchen',exact:true}).click();
+  await page.getByRole('button',{name:'Lesefreigabe in Entwurf aufnehmen',exact:true}).click();
+  assert.equal(JSON.parse(await editor.inputValue()).entity_permissions['sensor.new_example'].permission,'read');
+  assert.equal(await saveDraft.isEnabled(),false);
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Gespeicherten Entwurf löschen',exact:true}).click();
   await page.getByText('Entwurf gelöscht',{exact:true}).waitFor();
