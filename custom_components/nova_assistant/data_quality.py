@@ -11,6 +11,7 @@ UNITS = {"W":("power",1,0),"kW":("power",1000,0),
          "%":("percent",1,0),"K":("temperature",1,-273.15),
          "Pa":("pressure",1,0),"hPa":("pressure",100,0),"kPa":("pressure",1000,0),
          "mbar":("pressure",100,0),"bar":("pressure",100000,0),
+         "psi":("pressure",6894.757293168,0),"MPa":("pressure",1000000,0),
          "inHg":("pressure",3386.389,0),"mmHg":("pressure",133.322387415,0),"EUR/kWh":("price",1,0),"ct/kWh":("price",.01,0)}
 KINDS={"measured","reported","estimated"}
 ENTITY=re.compile(r"^(sensor|input_number)\.[a-z0-9_]+$")
