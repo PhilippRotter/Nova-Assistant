@@ -37,6 +37,8 @@ def fields(o, include_rules=False, models=None):
     return vol.Schema(schema)
 
 async def validate(hass,options):
+    if "approval_catalog" in options and options["allow_control"]:
+        raise ValueError("Active catalog currently supports read-only execution")
     validate_url(options["url"])
     if options["router_prompt"] not in choices(options.get("prompt_profiles",[])):
         raise ValueError("Invalid router prompt profile")
@@ -101,9 +103,12 @@ class NovaOptions(config_entries.OptionsFlowWithReload):
         options={**DEFAULTS,**self.config_entry.data,**self.config_entry.options}
         errors={}
         if user_input is not None:
+            snapshot=dict(self.config_entry.options)
             options.update(user_input)
             try:
                 await validate(self.hass,options)
+                if snapshot!=dict(self.config_entry.options):
+                    raise ValueError("Configuration changed; reopen options")
             except Exception as err:
                 _LOGGER.warning('Nova configuration validation failed: %s',type(err).__name__)
                 errors["base"]="cannot_connect"
