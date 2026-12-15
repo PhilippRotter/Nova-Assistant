@@ -10,27 +10,105 @@ class NovaAssistantPanel extends HTMLElement {
     try{this.data=await this._hass.callWS({type:'nova_assistant/get'});this.rules=structuredClone(this.data.options.rules);this.library=await this._hass.callWS({type:'nova_assistant/profiles'});this.render();}
     catch(e){this.root.replaceChildren(this.node('p','Nova Assistant: '+(e.message||'Setup required')));}
   }
+  approvalPage(t){
+    const sec=this.node('section');
+    sec.append(this.node('h2',t('Lokaler Freigabekatalog','Local approval catalog')));
+    const note=this.node('p',t('Entwurf: Import, Prüfung und Speicherung aktivieren keine Berechtigungen. Die produktiven Intents bleiben unverändert.','Draft: import, review and storage do not activate permissions. Live intents remain unchanged.'));
+    note.className='notice';sec.append(note);
+    let revision=null,loaded=false,saved=null,review=null,busy=false;
+    const status=this.node('p'),output=this.node('pre');output.hidden=true;
+    status.setAttribute('role','status');
+    const file=this.node('input');file.type='file';file.accept='.json,application/json';
+    const fileLabel=this.node('label',t('Private JSON-Datei','Private JSON file'));fileLabel.append(file);
+    const editor=this.field(sec,t('Freigabekatalog (JSON-Entwurf)','Approval catalog (JSON draft)'),'',
+      ()=>invalidate(),'textarea');editor.style.minHeight='180px';
+    editor.spellcheck=false;editor.maxLength=4000000;
+    sec.insertBefore(fileLabel,editor.parentElement);
+    const actions=this.node('div');actions.className='actions';
+    const load=this.button(t('Gespeicherten Entwurf laden','Load saved draft'),async()=>{
+      await run(async()=>{const r=await this._hass.callWS({type:'nova_assistant/approval_draft_get'});
+        revision=r.revision;loaded=true;saved=r.catalog;editor.value=saved?JSON.stringify(saved,null,2):'';invalidate();
+        status.textContent=saved?t('Entwurf geladen – nicht aktiv','Draft loaded – inactive'):t('Noch kein gespeicherter Entwurf','No saved draft yet');});
+    });
+    const check=this.button(t('Katalog prüfen','Review catalog'),async()=>{
+      await run(async()=>{invalidate();const raw=readEditor();
+        const r=await this._hass.callWS({type:'nova_assistant/approval_preview',catalog:raw});
+        if(typeof r.sha256!=='string'||r.status!=='preview_only')throw Error('Invalid preview');
+        review={raw,sha:r.sha256};
+        output.textContent=JSON.stringify({
+          [t('Nur lesen','Read only')]:r.read,
+          [t('Steuerfreigaben (Entwurf)','Control approvals (draft)')]:r.control,
+          [t('Nicht in der Registry','Missing registry entries')]:r.missing_registry,
+          [t('Deaktiviert','Disabled')]:r.disabled,
+          [t('Nicht verfügbar','Unavailable')]:r.unavailable,
+          [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify,
+          [t('Migrationslücken','Migration gaps')]:r.migration_gaps
+        },null,2);
+        output.hidden=false;status.textContent=t('Geprüft – noch nicht gespeichert oder aktiviert','Reviewed – not saved or activated');});
+    });
+    const save=this.button(t('Entwurf lokal speichern','Save draft locally'),async()=>{
+      if(!review||!loaded)return;
+      if(!confirm(t('Diesen geprüften Entwurf lokal speichern? Keine Aktivierung.','Save this reviewed draft locally? No activation.')))return;
+      await run(async()=>{const r=await this._hass.callWS({type:'nova_assistant/approval_draft_save',
+        catalog:review.raw,expected_sha256:review.sha,expected_revision:revision});
+        revision=r.revision;saved=r.catalog;editor.value=JSON.stringify(saved,null,2);invalidate();
+        status.textContent=t('Entwurf lokal gespeichert – keine neuen aktiven Rechte','Draft saved locally – no new active permissions');});
+    });save.className='primary';
+    const exp=this.button(t('Gespeicherten Entwurf exportieren','Export saved draft'),()=>{
+      if(!saved)return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(saved,null,2)],{type:'application/json'}));
+      const a=this.node('a');a.href=url;a.download='nova-approval-draft-PRIVATE.json';a.click();URL.revokeObjectURL(url);
+    });
+    const clear=this.button(t('Gespeicherten Entwurf löschen','Delete saved draft'),async()=>{
+      if(!loaded||!saved||!confirm(t('Nur den gespeicherten Entwurf löschen?','Delete only the stored draft?')))return;
+      await run(async()=>{const r=await this._hass.callWS({type:'nova_assistant/approval_draft_clear',expected_revision:revision});
+        revision=r.revision;saved=null;editor.value='';invalidate();status.textContent=t('Entwurf gelöscht','Draft deleted');});
+    });clear.className='danger';
+    function readEditor(){
+      if(editor.value.length>4000000)throw Error('File too large');
+      const raw=JSON.parse(editor.value);
+      if(!raw||raw.status!=='draft_not_active')throw Error(t('Nur inaktive Entwürfe zulässig','Only inactive drafts are accepted'));
+      return raw;
+    }
+    function sync(){
+      load.disabled=busy;editor.disabled=busy;file.disabled=busy;
+      check.disabled=busy||!loaded||!editor.value.trim();save.disabled=busy||!loaded||!review;
+      exp.disabled=busy||!saved;clear.disabled=busy||!loaded||!saved;
+    }
+    function invalidate(){review=null;output.hidden=true;sync();}
+    async function run(fn){
+      if(busy)return;busy=true;sync();try{await fn();}catch(e){invalidate();status.textContent=e.message||'Error';}
+      finally{busy=false;sync();}
+    }
+    editor.oninput=()=>{invalidate();status.textContent=t('Geändert – erneut prüfen','Changed – review again');};
+    file.onchange=async()=>{const f=file.files[0];if(!f)return;await run(async()=>{
+      if(f.size>4000000)throw Error('File too large');editor.value=await f.text();invalidate();
+      status.textContent=t('Datei geladen – bitte prüfen','File loaded – please review');});file.value='';};
+    actions.append(load,check,save,exp,clear);sec.append(actions,status,output);
+    status.textContent=t('Zuerst den gespeicherten Stand laden; dann eine Datei importieren oder den JSON-Entwurf bearbeiten.','Load the stored revision first; then import a file or edit the JSON draft.');
+    sync();return sec;
+  }
   render(){
     const oldTab=this.tab;
     this.root.replaceChildren();
     const style=this.node('style');style.textContent=`
 :host{display:block;color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,Arial,sans-serif);--nova-accent:var(--primary-color,#1699ac);--nova-border:var(--divider-color,rgba(128,128,128,.25));--nova-muted:var(--secondary-text-color,#777);--nova-card:var(--card-background-color,#fff);min-width:0}
-*{box-sizing:border-box} .shell{max-width:1120px;margin:auto;padding:20px 20px 90px;min-width:0} header{display:flex;align-items:center;gap:14px;margin:0 0 18px} .brand{width:46px;height:46px;border-radius:14px;background:var(--nova-accent);color:white;display:grid;place-items:center;font-size:26px;flex-shrink:0} h1{font-size:25px;line-height:1.2;margin:0} h2{font-size:19px;margin:0 0 14px} h3{font-size:15px;margin:0 0 6px} p{line-height:1.5;margin:8px 0;overflow-wrap:anywhere} .muted{color:var(--nova-muted);font-size:13px} .tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--nova-border);border-radius:14px;background:var(--nova-card);position:sticky;top:0;z-index:5;margin-bottom:16px} .tabs button{border:0;background:transparent;min-height:44px;margin:0;padding:9px 5px;color:var(--nova-muted);font-size:13px;font-weight:600;white-space:normal} .tabs button[aria-selected=true]{background:var(--nova-accent);color:var(--text-primary-color,white);border-radius:10px} [hidden]{display:none!important}
+*{box-sizing:border-box} .shell{max-width:1120px;margin:auto;padding:20px 20px 90px;min-width:0} header{display:flex;align-items:center;gap:14px;margin:0 0 18px} .brand{width:46px;height:46px;border-radius:14px;background:var(--nova-accent);color:white;display:grid;place-items:center;font-size:26px;flex-shrink:0} h1{font-size:25px;line-height:1.2;margin:0} h2{font-size:19px;margin:0 0 14px} h3{font-size:15px;margin:0 0 6px} p{line-height:1.5;margin:8px 0;overflow-wrap:anywhere} .muted{color:var(--nova-muted);font-size:13px} .tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding:4px;border:1px solid var(--nova-border);border-radius:14px;background:var(--nova-card);position:sticky;top:0;z-index:5;margin-bottom:16px} .tabs button{border:0;background:transparent;min-height:44px;margin:0;padding:9px 5px;color:var(--nova-muted);font-size:13px;font-weight:600;white-space:normal} .tabs button[aria-selected=true]{background:var(--nova-accent);color:var(--text-primary-color,white);border-radius:10px} [hidden]{display:none!important}
 section,article{background:var(--nova-card);border:1px solid var(--nova-border);border-radius:16px;padding:18px;margin:12px 0;min-width:0} .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0} .metric{border:1px solid var(--nova-border);border-radius:12px;padding:12px;min-width:0} .metric strong{display:block;font-size:20px;margin-top:8px;overflow-wrap:anywhere} .metric span{font-size:12px;color:var(--nova-muted)} .status{font-size:12px;color:var(--nova-muted);overflow-wrap:anywhere} .section-title{font-size:13px;font-weight:600;color:var(--nova-muted);margin-top:20px}
 label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;font-weight:500;min-width:0} input,select,textarea,button{font:inherit;padding:11px 12px;color:var(--primary-text-color);background:var(--nova-card);border:1px solid var(--nova-border);border-radius:10px;max-width:100%;min-width:0} input:not([type=checkbox]),select,textarea{width:100%;font-size:16px;min-height:44px} input[type=checkbox]{width:20px;height:20px;accent-color:var(--nova-accent)} textarea{min-height:90px;resize:vertical} button{cursor:pointer;color:var(--nova-accent);min-height:44px;font-weight:500;margin:3px 4px 3px 0} button:disabled{opacity:.5;cursor:default} button.primary{background:var(--nova-accent);color:var(--text-primary-color,white);border-color:transparent;font-weight:600} button.danger{color:var(--error-color,#c43d3d)} .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center} .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.actions button{flex:1;min-width:110px;margin:0} .savebar{position:sticky;bottom:0;background:var(--nova-card);border-top:1px solid var(--nova-border);padding:12px 0;z-index:3;display:flex;align-items:center;gap:10px;flex-wrap:wrap} .savebar button{flex:1;margin:0} details{border:1px solid var(--nova-border);border-radius:12px;margin:8px 0;padding:0 12px;min-width:0} summary{cursor:pointer;padding:14px 2px;font-size:14px;font-weight:600;overflow-wrap:anywhere} details[open] summary{border-bottom:1px solid var(--nova-border)} details .advanced{margin:12px 0} pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:360px;overflow:auto;background:var(--secondary-background-color,transparent);border-radius:10px;padding:12px} a{color:var(--nova-accent)} .notice{border-left:3px solid var(--nova-accent);padding:8px 12px;background:var(--secondary-background-color,transparent);font-size:13px} .test-row{border-bottom:1px solid var(--nova-border);padding:10px 0;font-size:13px} .test-row strong{display:block;margin-bottom:4px}
-@media(max-width:600px){.shell{padding:12px 10px 90px} header{gap:10px;margin-bottom:12px} h1{font-size:22px} .brand{width:40px;height:40px;font-size:23px} section{padding:13px;border-radius:14px} .tabs{gap:2px}.tabs button{font-size:12px;padding:8px 2px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric strong{font-size:18px}.actions button{flex-basis:45%}}
+@media(max-width:600px){.shell{padding:12px 10px 90px} header{gap:10px;margin-bottom:12px} h1{font-size:22px} .brand{width:40px;height:40px;font-size:23px} section{padding:13px;border-radius:14px} .tabs{gap:2px;grid-template-columns:repeat(3,minmax(0,1fr))}.tabs button{font-size:12px;padding:8px 2px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.metric strong{font-size:18px}.actions button{flex-basis:45%}}
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
     const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.16','Local voice assistant · 0.1.16'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
-    const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')]];
+    const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')],['approvals',t('Freigaben','Approvals')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};
     for(const [id,title] of tabs){const b=this.button(title,()=>showTab(id));b.dataset.tab=id;b.setAttribute('role','tab');nav.append(b);const page=this.node('div');page.dataset.page=id;page.setAttribute('role','tabpanel');pages[id]=page;shell.append(page);}
     const overview=this.node('section');overview.append(this.node('h2',t('Systemübersicht','System overview')));
     const metrics=this.node('div');metrics.className='metrics';const rows=this.data.stats||[];for(const [label,value] of [[t('Intent-Regeln','Intent rules'),String(this.rules.length)],[t('Aktiv','Enabled'),String(this.rules.filter(r=>r.enabled!==false).length)],[t('Modell','Model'),this.data.options.router_model],[t('Anfragen','Requests'),String(rows.length)],[t('Erfolgreich','Successful'),rows.length?Math.round(rows.filter(r=>r.success).length/rows.length*100)+' %':'–'],[t('Gerätesteuerung','Device control'),this.data.options.allow_control?t('An','On'):t('Aus','Off')]]){const item=this.node('div');item.className='metric';item.append(this.node('span',label),this.node('strong',value));metrics.append(item);}
     overview.append(metrics);const note=this.node('p',t('Ändere Regeln unter Intents. Das Testlabor simuliert Anfragen ohne Geräteaktionen.','Edit rules in Intents. The test lab simulates requests without device actions.'));note.className='notice';overview.append(note);
-    const shortcuts=this.node('div');shortcuts.className='actions';shortcuts.append(this.button(t('Intents verwalten','Manage intents'),()=>showTab('intents')),this.button(t('Modelle testen','Test models'),()=>showTab('test')));overview.append(shortcuts);pages.overview.append(overview);
+    const shortcuts=this.node('div');shortcuts.className='actions';shortcuts.append(this.button(t('Intents verwalten','Manage intents'),()=>showTab('intents')),this.button(t('Modelle testen','Test models'),()=>showTab('test')));overview.append(shortcuts);pages.overview.append(overview);pages.approvals.append(this.approvalPage(t));
     const sec=this.node('section');sec.append(this.node('h2',t('Intents','Intents')));
     const status=this.node('p');let invalidExpert=false;const catalog=this.data.entities.filter(e=>e.exposed||this.data.options.exposure==='nova');
     const choices=catalog.map(e=>[e.id,e.label+(e.missing_state?' · '+t('Kein aktueller Zustand','No live state'):'')+' · '+e.id]);
