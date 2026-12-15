@@ -22,7 +22,7 @@ class ApprovalActivationTest(TestCase):
         self.addCleanup(self.patch.stop)
         self.registry=patch("homeassistant.helpers.entity_registry.async_get")
         r=self.registry.start()
-        r.return_value.async_get.return_value=SimpleNamespace(disabled_by=None)
+        r.return_value.async_get.return_value=SimpleNamespace(disabled_by=None,platform="template")
         self.addCleanup(self.registry.stop)
 
     def test_activation_identity_and_revocation(self):
