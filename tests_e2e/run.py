@@ -24,6 +24,9 @@ async def chat(request):
     CALLS.append(body)
     assert body["model"]==MODEL and body["stream"] is False
     text=body["messages"][-1]["content"]
+    if "intent" in body.get("format",{}).get("properties",{}):
+        kind=body["format"]["properties"]["intent"]["enum"][0]
+        return web.json_response({"message":{"role":"assistant","content":json.dumps({"intent":kind})},"done":True})
     rid={"bad response":"invalid_id","turn the test lamp on":"light_on","turn test light off":"light_off","what happened at the test camera":"camera_events"}.get(text,"power")
     return web.json_response({"message":{"role":"assistant","content":json.dumps({"routes":[{"id":rid,"value":None}]})},"done":True})
 
@@ -393,7 +396,57 @@ template:
                         camera=await say("what happened at the test camera")
                         speech=camera["response"]["speech"]["plain"]["speech"]
                         assert "1 results" in speech and "person" in speech and "SYNTHETIC" not in speech,camera
-                        print("PASS: HA setup/options/reload, real template light confirmation and state verification, camera metadata privacy and deterministic data responses")
+                        # Phase 3 activation on disposable HA only, after old controls
+                        # and legacy data regression have been exercised.
+                        flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
+                        assert flow["type"]=="form",flow
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
+                        assert result["type"]=="create_entry",result
+                        for _ in range(20):
+                            entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
+                            if any(x.get("entry_id")==entry_id and x.get("state")=="loaded" for x in entries):
+                                break
+                            await asyncio.sleep(1)
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            assert (await ws.receive_json())["type"]=="auth_required"
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            command_id=500
+                            async def command(kind,**data):
+                                nonlocal command_id
+                                command_id+=1
+                                await ws.send_json({"id":command_id,"type":kind,**data})
+                                return await ws.receive_json()
+                            moved=await command("config/entity_registry/update",entity_id=other,area_id=None)
+                            assert moved["success"],moved
+                            stored=await command("nova_assistant/approval_draft_get")
+                            assert stored["success"],stored
+                            draft=stored["result"]["catalog"]
+                            review=await command("nova_assistant/approval_preview",catalog=draft)
+                            assert review["success"] and not review["result"]["migration_gaps"],review
+                            activate_args={"revision":stored["result"]["revision"],"sha256":review["result"]["sha256"],
+                                           "registry_sha256":review["result"]["registry_sha256"],"expected_active":None,"confirm":"ACTIVATE_READ_ONLY"}
+                            bad=await command("nova_assistant/approval_activate",**{**activate_args,"registry_sha256":"0"*64})
+                            assert not bad["success"],bad
+                            active=await command("nova_assistant/approval_activate",**activate_args)
+                            assert active["success"],active
+                            n_calls=len(CALLS)
+                            dynamic=await say("How warm is it in CI Room?")
+                            speech=dynamic["response"]["speech"]["plain"]["speech"]
+                            assert "21.4 °C" in speech and "HA report time" in speech,dynamic
+                            assert len(CALLS)==n_calls
+                            semantic=await say("Tell me the temperature in CI Room now")
+                            assert "21.4 °C" in semantic["response"]["speech"]["plain"]["speech"],semantic
+                            assert len(CALLS)==n_calls+1 and "sensor.nova_ci" not in json.dumps(CALLS[-1]),CALLS[-1]
+                            rejected=await command("nova_assistant/approval_activate",**activate_args)
+                            assert not rejected["success"],rejected
+                            suspended=await command("nova_assistant/approval_suspend",expected_active=active["result"]["sha256"],confirm="SUSPEND_ALL")
+                            assert suspended["success"],suspended
+                            denied=await say("How warm is it in CI Room?")
+                            assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
+                            denied=await say("Legacy test temperature")
+                            assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
+                        print("PASS: HA setup/options/reload, real template light confirmation, active registry-bound catalog, semantic/dynamic reads and suspension")
                 except Exception:
                     stream.flush()
                     print(log.read_text(errors="replace")[-20000:],file=sys.stderr)
