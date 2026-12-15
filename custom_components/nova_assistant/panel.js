@@ -64,7 +64,7 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
         select.disabled=busy;
-        if(id.startsWith('sensor.')&&!item.implementation_guard&&!item.group_members_expected?.length&&!item.area.startsWith('module:')){
+        if(id.startsWith('sensor.')&&!item.implementation_guard&&!item.area.startsWith('module:')){
           const primary=this.pick(row,t('Primäre Messquelle im Raum','Primary measurement in room'),[['',t('Keine Festlegung','No selection')],['temperature',t('Temperatur','Temperature')],['humidity',t('Luftfeuchtigkeit','Humidity')],['pressure',t('Luftdruck','Air pressure')],['battery',t('Batteriestand','Battery level')]],item.primary_measurement||'',v=>{
             try{
               const raw=readEditor(),entry=raw.entity_permissions[id];
@@ -255,7 +255,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
 `;this.root.append(style);
     const de=(this._hass.language||'en').startsWith('de'),t=(a,b)=>de?a:b;
     const shell=this.node('main');shell.className='shell';this.root.append(shell);
-    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.18','Local voice assistant · 0.1.18'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
+    const header=this.node('header'),brand=this.node('div','✦'),heading=this.node('div');brand.className='brand';heading.append(this.node('h1','Nova Assistant'));const sub=this.node('p',t('Lokaler Sprachassistent · 0.1.19','Local voice assistant · 0.1.19'));sub.className='muted';heading.append(sub);header.append(brand,heading);shell.append(header);
     const nav=this.node('nav');nav.className='tabs';nav.setAttribute('role','tablist');shell.append(nav);
     const pages={};const tabs=[['overview',t('Übersicht','Overview')],['intents',t('Intents','Intents')],['test',t('Testlabor','Test lab')],['profiles',t('Prompts','Prompts')],['diagnostics',t('Diagnose','Diagnostics')],['approvals',t('Freigaben','Approvals')]];
     const showTab=id=>{this.tab=id;for(const [key,el] of Object.entries(pages))el.hidden=key!==id;for(const b of nav.children)b.setAttribute('aria-selected',String(b.dataset.tab===id));};

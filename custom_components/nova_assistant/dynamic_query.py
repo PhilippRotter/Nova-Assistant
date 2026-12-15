@@ -8,27 +8,44 @@ from .approvals import ApprovalError, Profile, resolve_read
 MEASUREMENTS = {
     "temperature": ("temperatur", "raumtemperatur", "temperature", "room temperature"),
     "humidity": ("luftfeuchtigkeit", "feuchtigkeit", "humidity"),
-    "pressure": ("luftdruck", "air pressure", "pressure"),
+    "pressure": ("luftdruck", "atmosphärischer druck", "air pressure", "atmospheric pressure"),
+    "technical_pressure": ("technischer druck", "heizungsdruck", "wasserdruck", "technical pressure", "heating pressure"),
     "battery": ("batteriestand", "batterieladestand", "battery level"),
 }
 UNITS = {
     "temperature": frozenset({"°C", "°F", "K"}),
     "humidity": frozenset({"%"}),
     "pressure": frozenset({"hPa", "Pa", "kPa", "mbar", "bar", "inHg", "mmHg"}),
+    "technical_pressure": frozenset({"hPa", "Pa", "kPa", "mbar", "bar", "psi", "MPa"}),
     "battery": frozenset({"%"}),
 }
 LABELS = {
     "temperature": ("Temperatur", "Temperature"),
     "humidity": ("Luftfeuchtigkeit", "Humidity"),
     "pressure": ("Luftdruck", "Air pressure"),
+    "technical_pressure": ("Technischer Druck", "Technical pressure"),
     "battery": ("Batteriestand", "Battery level"),
 }
+DEVICE_CLASSES = {"temperature":"temperature", "humidity":"humidity",
+                  "atmospheric_pressure":"pressure", "pressure":"technical_pressure", "battery":"battery"}
+
+
+def measurement_kind(device_class):
+    return DEVICE_CLASSES.get(device_class)
+
+
+def registered_measurement_kind(row,state):
+    live=state.attributes.get("device_class") if state is not None else None
+    return measurement_kind(live or getattr(row,"device_class",None) or getattr(row,"original_device_class",None))
+
+
 _WORDS = "|".join(sorted((re.escape(v) for a in MEASUREMENTS.values() for v in a),
                          key=len, reverse=True))
 _KIND = {alias: key for key, aliases in MEASUREMENTS.items() for alias in aliases}
 _PATTERNS = (
-    (re.compile(r"wie (?:warm|kalt) ist es (?:gerade )?(?:im|in der|in dem|in) (.+)"), "temperature"),
-    (re.compile(r"how (?:warm|cold) is it (?:right now )?in (?:the )?(.+)"), "temperature"),
+    (re.compile(r"wie (?:warm|kalt) ist es (?:gerade )?((?:im|in der|in dem|in|vom|von|des) .+)"), "temperature"),
+    (re.compile(r"wie viele grad (?:haben wir|sind es|hat es) ((?:im|in der|in dem|in) .+)"), "temperature"),
+    (re.compile(r"how (?:warm|cold) is it (?:right now )?(in (?:the )?.+)"), "temperature"),
     (re.compile(r"(?:wie hoch ist (?:die|der)|was ist (?:die|der)) ("+_WORDS+r") (.+)"), None),
     (re.compile(r"(?:what is the|what's the) ("+_WORDS+r") (.+)"), None),
 )
@@ -79,19 +96,20 @@ def parse_request(text):
         if len(parts) == 2:
             floor = _selector(parts[1])
         device = None
-        if not fixed:
-            m = re.fullmatch(r"(?:vom|von|des|of) (.+?) (?:im|in der|in dem|in the|in) (.+)", rest)
-            if m:
-                device, rest = _selector(m[1]), m[2]
-            else:
-                m = re.fullmatch(r"(?:im|in der|in dem|in the|in) (.+)", rest)
-                if not m:
-                    return None
-                rest = m[1]
+        m = re.fullmatch(r"(?:vom|von|des|of) (.+?) (?:im|in der|in dem|in the|in) (.+)", rest)
+        if m:
+            device, rest = _selector(m[1]), m[2]
+        else:
+            m = re.fullmatch(r"(?:im|in der|in dem|in the|in) (.+)", rest)
+            if not m:
+                return None
+            rest = m[1]
         return Request(kind, _selector(rest), device, floor)
     return None
 
 
 def resolve_request(catalog, profiles, request):
+    if request.measurement=="technical_pressure" and request.device is None:
+        raise ApprovalError("Specify the technical pressure device")
     return resolve_read(catalog, profiles, area=request.area, floor=request.floor,
                         device=request.device, measurement=request.measurement)

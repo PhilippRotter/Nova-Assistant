@@ -11,12 +11,13 @@ from .dynamic_query import Request
 from .core import looks_like_read_command
 
 CUES = {
-    "temperature": ("temperatur", "raumtemperatur", "warm", "kalt", "temperature", "warmth", "cold"),
+    "temperature": ("temperatur", "raumtemperatur", "warm", "kalt", "temperature", "warmth", "cold", "grad", "degrees"),
     "humidity": ("luftfeuchtigkeit", "feuchtigkeit", "feucht", "humidity", "humid"),
-    "pressure": ("luftdruck", "air pressure", "pressure"),
+    "pressure": ("luftdruck", "atmosphärischer druck", "air pressure", "atmospheric pressure"),
+    "technical_pressure": ("technischer druck", "heizungsdruck", "wasserdruck", "technical pressure", "heating pressure"),
     "battery": ("batteriestand", "batterieladestand", "batterie", "battery level", "battery"),
 }
-FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like".split())
+FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel viele gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie wir how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like".split())
 QUESTION = re.compile(r"^(?:(?:bitte|please) )?(?:wie|was|welche[nr]?|ist|hat|sag(?:e)?|nenne|verrate|zeig(?:e)?|kannst du|how|what|which|is|does|tell|show|can you)\b")
 
 
@@ -40,6 +41,7 @@ def candidate(text, profiles):
     t=normalized(text).removesuffix("?").removesuffix(".").strip()
     if not QUESTION.match(t) or looks_like_read_command(t):
         return None
+    t=re.sub(r",\s*", " ", t)
     if not re.fullmatch(r"[\w äöüß\-()/'’]+",t):
         return None
     kinds={kind for kind,cues in CUES.items() if any(occurrences(t,cue) for cue in cues)}

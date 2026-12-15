@@ -492,6 +492,7 @@ async def ws_approval_preview(hass, connection, message):
     from .approval_activation import registry_review, group_members_match, all_binding_ids, binding, registry_policy_matches
     from .approvals import legacy_read_allowed
     from .core import CONTROL_OPS
+    from .dynamic_query import registered_measurement_kind
     try:
         draft = canonical_draft(message["catalog"])
         catalog = parse_catalog(draft)
@@ -510,7 +511,7 @@ async def ws_approval_preview(hass, connection, message):
             disabled.append(eid)
         if state is None or state.state in ("unknown", "unavailable"):
             unavailable.append(eid)
-        if approval.primary_measurement and (state is None or state.attributes.get("device_class")!=approval.primary_measurement):
+        if approval.primary_measurement and (row is None or row.disabled_by is not None or registered_measurement_kind(row,state)!=approval.primary_measurement):
             invalid_primaries.append(eid)
         # Some integrations do not expose complete membership in state.
         # A preview never certifies group writes; nested/indirect membership

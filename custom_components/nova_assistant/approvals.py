@@ -38,6 +38,7 @@ class Approval:
 class Catalog:
     status: str
     entries: Mapping[str, Approval]
+    require_primary_room_measurements: bool = False
 
     def read_allowed(self, entity: str) -> bool:
         return self.status == "active" and entity in self.entries
@@ -64,6 +65,9 @@ def parse_catalog(raw: object) -> Catalog:
     status = raw.get("status")
     if status not in ("draft_not_active", "active") or raw.get("default_permission") != "none":
         raise ApprovalError("Invalid catalog status or default")
+    require_primary = raw.get("require_primary_room_measurements",False)
+    if type(require_primary) is not bool:
+        raise ApprovalError("Invalid room measurement policy")
     rows = raw.get("entity_permissions")
     if not isinstance(rows, dict) or len(rows) > MAX_ENTITIES:
         raise ApprovalError("Invalid approval entries")
@@ -94,12 +98,12 @@ def parse_catalog(raw: object) -> Catalog:
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
             raise ApprovalError("Invalid primary measurement")
         if primary:
-            if (not entity.startswith("sensor.") or members or guard or area.startswith("module:")
+            if (not entity.startswith("sensor.") or guard or area.startswith("module:")
                     or (area,primary) in primaries):
                 raise ApprovalError("Ambiguous or unsupported primary measurement")
             primaries.add((area,primary))
         result[entity] = Approval(area, permission, tuple(sorted(members)), guard, primary)
-    return Catalog(status, MappingProxyType(result))
+    return Catalog(status, MappingProxyType(result),require_primary)
 
 
 def legacy_read_allowed(raw: object, rule) -> bool:
@@ -169,27 +173,33 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
         raise ApprovalError("Raw entity selectors forbidden")
     selectors = tuple(_label(v) if v is not None else None for v in requested)
     matches = {}
+    room_ids = set()
     for count, profile in enumerate(profiles, 1):
         if count > MAX_ENTITIES or not _entity(profile.entity):
             raise ApprovalError("Invalid or oversized registry profiles")
         labels = (profile.areas, profile.floors, profile.devices, profile.measurements)
         if all(s is None or s in {_label(a) for a in values}
+               for s, values in zip(selectors[:2], labels[:2])):
+            room_ids.add(profile.area_id)
+        if all(s is None or s in {_label(a) for a in values}
                for s, values in zip(selectors, labels)):
             matches.setdefault(profile.entity, set()).add(profile.area_id)
-    if len(matches) != 1:
-        # A primary is an explicit administrator decision, never inferred
-        # from which sensor happens to be approved or currently available.
-        if area is not None and device is None and measurement is not None and matches:
-            room_ids={a for values in matches.values() for a in values}
-            if len(room_ids)==1:
-                primaries={eid:areas for eid,areas in matches.items()
-                           if (entry:=catalog.entries.get(eid)) is not None
-                           and entry.primary_measurement==_label(measurement)
-                           and areas=={entry.area}}
-                if len(primaries)==1:
-                    matches=primaries
-        if len(matches)!=1:
-            raise ApprovalError("Missing or ambiguous target")
+    if area is not None and device is None and measurement is not None:
+        if len(room_ids)!=1:
+            raise ApprovalError("Missing or ambiguous room")
+        room=next(iter(room_ids))
+        primaries=[eid for eid,entry in catalog.entries.items()
+                   if entry.area==room and entry.primary_measurement==_label(measurement)]
+        if primaries:
+            # Never substitute another sensor if the chosen source disappears,
+            # moves, or changes measurement class.
+            if len(primaries)!=1 or matches.get(primaries[0])!={room}:
+                raise ApprovalError("Primary measurement unavailable")
+            matches={primaries[0]:{room}}
+        elif catalog.require_primary_room_measurements and measurement in {"temperature","humidity","pressure"}:
+            raise ApprovalError("No primary room measurement configured")
+    if len(matches)!=1:
+        raise ApprovalError("Missing or ambiguous target")
     entity, areas = next(iter(matches.items()))
     if not catalog.read_allowed(entity):
         raise ApprovalError("Target not available")

@@ -11,8 +11,8 @@ from homeassistant.util import dt as dt_util
 
 from .approvals import ApprovalError, Profile, parse_catalog
 from .core import Invalid, Rule, finite
-from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request
-from .executor import allowed
+from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request, measurement_kind, registered_measurement_kind
+from .executor import allowed, execute
 
 
 def labels(*values):
@@ -34,8 +34,7 @@ def profiles(hass):
         if not row.entity_id.startswith("sensor."):
             continue
         state = hass.states.get(row.entity_id)
-        kind = (state.attributes.get("device_class") if state is not None else None)
-        kind = kind or getattr(row, "device_class", None) or getattr(row, "original_device_class", None)
+        kind = registered_measurement_kind(row,state)
         if kind not in MEASUREMENTS:
             continue
         device = devices.async_get(row.device_id) if row.device_id else None
@@ -57,6 +56,8 @@ def profiles(hass):
 
 
 def resolve_target(hass, catalog, request):
+    if request.measurement=="technical_pressure" and request.device is None:
+        raise ApprovalError("Specify the technical pressure device")
     eid = resolve_request(catalog, profiles(hass), request)
     row = er.async_get(hass).async_get(eid)
     if row is None or row.disabled_by is not None:
@@ -68,8 +69,12 @@ def legacy_dependencies(rules, eid):
     """Do not bypass a dedicated legacy quality profile or rule restriction."""
     related = tuple(r for r in rules if eid in r.required_entities)
     if any(not r.enabled or r.operation != "read" or r.entities != (eid,)
-           or r.quality or r.operand_quality or r.attribute or r.factor != 1
+           or r.operand_quality or r.attribute or r.factor != 1
            or r.response_template for r in related):
+        raise ApprovalError("Target requires a dedicated verified profile")
+    if sum(bool(r.quality) for r in related)>1 or any(
+            r.quality and (len(r.quality.sources)!=1 or r.quality.sources[0].entity_id!=eid)
+            for r in related):
         raise ApprovalError("Target requires a dedicated verified profile")
     return related
 
@@ -81,6 +86,7 @@ class DynamicRead:
     value: float
     unit: str
     reported: str
+    answer: str | None = None
 
 
 async def read_dynamic(hass, entry, context, request, options, rules, language):
@@ -108,11 +114,20 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     state = hass.states.get(eid)
     if state is None or state.state in ("unknown", "unavailable"):
         raise Invalid("Unavailable entity")
-    if state.attributes.get("device_class") != request.measurement:
+    if measurement_kind(state.attributes.get("device_class")) != request.measurement:
         raise Invalid("Unavailable data")
     unit = state.attributes.get("unit_of_measurement")
     if unit not in UNITS[request.measurement]:
         raise Invalid("Source units differ")
+    quality_rule=next((r for r in dependencies if r.quality),None)
+    if quality_rule:
+        # Use the existing quality executor, including its validated unit,
+        # range and freshness policy, rather than weakening a legacy rule.
+        answer=await execute(hass,context,quality_rule,None,options,"",language)
+        if ({**DEFAULTS, **entry.data, **entry.options} != options
+                or resolve_target(hass,catalog,request)!=eid):
+            raise Invalid("Permission denied")
+        return DynamicRead(quality_rule.id,"",0.0,unit,"",answer)
     number = finite(state.state)
     if request.measurement in ("humidity", "battery") and not 0 <= number <= 100:
         raise Invalid("Unavailable data")
