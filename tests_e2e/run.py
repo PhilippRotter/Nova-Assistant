@@ -24,6 +24,9 @@ async def chat(request):
     CALLS.append(body)
     assert body["model"]==MODEL and body["stream"] is False
     text=body["messages"][-1]["content"]
+    if "intent" in body.get("format",{}).get("properties",{}):
+        kind=body["format"]["properties"]["intent"]["enum"][0]
+        return web.json_response({"message":{"role":"assistant","content":json.dumps({"intent":kind})},"done":True})
     rid={"bad response":"invalid_id","turn the test lamp on":"light_on","turn test light off":"light_off","what happened at the test camera":"camera_events"}.get(text,"power")
     return web.json_response({"message":{"role":"assistant","content":json.dumps({"routes":[{"id":rid,"value":None}]})},"done":True})
 
@@ -71,6 +74,17 @@ input_boolean:
   nova_ci_light:
     initial: false
 template:
+  - sensor:
+      - name: Nova CI Room Temperature
+        unique_id: nova_ci_room_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: "21.4"
+      - name: Nova CI Other Temperature
+        unique_id: nova_ci_other_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: "22.3"
   - light:
       - name: Nova CI Light
         unique_id: nova_ci_light
@@ -160,6 +174,51 @@ template:
                                 command_id+=1
                                 await ws.send_json({"id":command_id,"type":"nova_assistant/"+kind,**data})
                                 return await ws.receive_json()
+                            draft={"schema":"nova.phase3.approval_draft.v1","status":"draft_not_active","default_permission":"none",
+                                   "entity_permissions":{light:{"area":"test_area","permission":"control"}}}
+                            empty=await command("approval_draft_get")
+                            assert empty["success"] and empty["result"]=={"revision":None,"catalog":None},empty
+                            n_calls=len(CALLS)
+                            preview=await command("approval_preview",catalog=draft)
+                            assert preview["success"] and preview["result"]["control"]==1,preview
+                            assert any(g["route"]=="power" for g in preview["result"]["migration_gaps"]),preview
+                            assert not (await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256="0"*64))["success"]
+                            saved_draft=await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256=preview["result"]["sha256"])
+                            assert saved_draft["success"] and saved_draft["result"]["catalog"]==draft,saved_draft
+                            assert len(CALLS)==n_calls,"Draft operation invoked model"
+                            assert not (await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256=preview["result"]["sha256"]))["success"]
+                            persisted=await command("approval_draft_get")
+                            assert persisted["result"]==saved_draft["result"],persisted
+                            current=await command("get")
+                            assert current["success"] and "approval_catalog" not in current["result"]["options"],current
+                            assert not current["result"]["options"]["allow_control"]
+                            assert current["result"]["options"]["rules"]==rules
+                            assert not (await command("approval_preview",catalog={**draft,"status":"active"}))["success"]
+                            # Real HA registry metadata, not model text, identifies the target.
+                            async def raw_command(kind,**data):
+                                nonlocal command_id
+                                command_id+=1
+                                await ws.send_json({"id":command_id,"type":kind,**data})
+                                return await ws.receive_json()
+                            area=await raw_command("config/area_registry/create",name="CI Room")
+                            assert area["success"],area
+                            area_id=area["result"]["area_id"]
+                            target="sensor.nova_ci_room_temperature"
+                            other="sensor.nova_ci_other_temperature"
+                            assigned=await raw_command("config/entity_registry/update",entity_id=target,area_id=area_id)
+                            assert assigned["success"],assigned
+                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],target:{"area":area_id,"permission":"read"}}}
+                            dynamic_preview=await command("approval_preview",catalog=dynamic_draft)
+                            assert dynamic_preview["success"],dynamic_preview
+                            stored_dynamic=await command("approval_draft_save",catalog=dynamic_draft,expected_revision=saved_draft["result"]["revision"],expected_sha256=dynamic_preview["result"]["sha256"])
+                            assert stored_dynamic["success"],stored_dynamic
+                            query=await command("dynamic_preview",text="How warm is it in CI Room?")
+                            assert query["success"] and query["result"]=={"status":"resolved","simulation":True,"entity_id":target,"measurement":"temperature"},query
+                            assigned=await raw_command("config/entity_registry/update",entity_id=other,area_id=area_id)
+                            assert assigned["success"],assigned
+                            ambiguous=await command("dynamic_preview",text="How warm is it in CI Room?")
+                            assert ambiguous["success"] and ambiguous["result"]["status"]=="unresolved",ambiguous
+                            assert len(CALLS)==n_calls
                             library=await command("profiles")
                             assert library["success"] and library["result"]["active"]=="legacy",library
                             saved=await command("profile_save",slug="ci_trial",name="CI trial",instructions="CI instructions v1",expected_revision=0)
@@ -337,7 +396,57 @@ template:
                         camera=await say("what happened at the test camera")
                         speech=camera["response"]["speech"]["plain"]["speech"]
                         assert "1 results" in speech and "person" in speech and "SYNTHETIC" not in speech,camera
-                        print("PASS: HA setup/options/reload, real template light confirmation and state verification, camera metadata privacy and deterministic data responses")
+                        # Phase 3 activation on disposable HA only, after old controls
+                        # and legacy data regression have been exercised.
+                        flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
+                        assert flow["type"]=="form",flow
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
+                        assert result["type"]=="create_entry",result
+                        for _ in range(20):
+                            entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
+                            if any(x.get("entry_id")==entry_id and x.get("state")=="loaded" for x in entries):
+                                break
+                            await asyncio.sleep(1)
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            assert (await ws.receive_json())["type"]=="auth_required"
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            command_id=500
+                            async def command(kind,**data):
+                                nonlocal command_id
+                                command_id+=1
+                                await ws.send_json({"id":command_id,"type":kind,**data})
+                                return await ws.receive_json()
+                            moved=await command("config/entity_registry/update",entity_id=other,area_id=None)
+                            assert moved["success"],moved
+                            stored=await command("nova_assistant/approval_draft_get")
+                            assert stored["success"],stored
+                            draft=stored["result"]["catalog"]
+                            review=await command("nova_assistant/approval_preview",catalog=draft)
+                            assert review["success"] and not review["result"]["migration_gaps"],review
+                            activate_args={"revision":stored["result"]["revision"],"sha256":review["result"]["sha256"],
+                                           "registry_sha256":review["result"]["registry_sha256"],"expected_active":None,"confirm":"ACTIVATE_READ_ONLY"}
+                            bad=await command("nova_assistant/approval_activate",**{**activate_args,"registry_sha256":"0"*64})
+                            assert not bad["success"],bad
+                            active=await command("nova_assistant/approval_activate",**activate_args)
+                            assert active["success"],active
+                            n_calls=len(CALLS)
+                            dynamic=await say("How warm is it in CI Room?")
+                            speech=dynamic["response"]["speech"]["plain"]["speech"]
+                            assert "21.4 °C" in speech and "HA report time" in speech,dynamic
+                            assert len(CALLS)==n_calls
+                            semantic=await say("Tell me the temperature in CI Room now")
+                            assert "21.4 °C" in semantic["response"]["speech"]["plain"]["speech"],semantic
+                            assert len(CALLS)==n_calls+1 and "sensor.nova_ci" not in json.dumps(CALLS[-1]),CALLS[-1]
+                            rejected=await command("nova_assistant/approval_activate",**activate_args)
+                            assert not rejected["success"],rejected
+                            suspended=await command("nova_assistant/approval_suspend",expected_active=active["result"]["sha256"],confirm="SUSPEND_ALL")
+                            assert suspended["success"],suspended
+                            denied=await say("How warm is it in CI Room?")
+                            assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
+                            denied=await say("Legacy test temperature")
+                            assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
+                        print("PASS: HA setup/options/reload, real template light confirmation, active registry-bound catalog, semantic/dynamic reads and suspension")
                 except Exception:
                     stream.flush()
                     print(log.read_text(errors="replace")[-20000:],file=sys.stderr)

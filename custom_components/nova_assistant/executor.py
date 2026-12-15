@@ -7,6 +7,8 @@ from homeassistant.util import dt as dt_util
 from datetime import timedelta
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
+from .approvals import legacy_read_allowed
+from .approval_activation import current_policy_matches
 from .data_quality import Sample, select_quality, timestamp, age_seconds
 
 def msg(language,de,en):
@@ -36,7 +38,11 @@ def quality_failure(rule,err,details,language):
         return None
     return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
 
-async def allowed(hass, context, rule, options):
+async def allowed(hass, context, rule, options, *, preview=False):
+    # An explicitly installed catalog is authoritative. A malformed/draft
+    # catalog never falls back to legacy permissions. No new writes yet.
+    if "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule):
+        return False
     # Fail closed for callers without an authenticated HA user.
     if not context or not context.user_id:
         return False
@@ -53,7 +59,7 @@ async def allowed(hass, context, rule, options):
             return False
         if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
             return False
-    return True
+    return preview or current_policy_matches(hass,options,rule)
 
 async def eligible(hass, context, rules, options):
     return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
@@ -222,6 +228,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
     if op == "forecast":
         result=await hass.services.async_call("weather","get_forecasts",{"entity_id":eid,"type":"daily"},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         day=dt_util.now().date()+timedelta(days=rule.period=="tomorrow")
         for f in (result or {}).get(eid,{}).get("forecast",[]):
             dt=dt_util.parse_datetime(f.get("datetime",""))
@@ -235,6 +243,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         raise Invalid("No forecast for requested day")
     if op == "list":
         result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("items",[])
         return rule.label+": "+(", ".join(str(i.get("summary",""))[:100] for i in items[:10]) or msg(language,"Keine offenen Einträge.","No open items."))
     if op == "frigate_events":
@@ -245,6 +255,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             start=start.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=rule.period=="tomorrow")
         end=start+timedelta(days=7 if rule.period=="next7d" else 1)
         result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()},blocking=True,return_response=True,context=context)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("events",[])
         return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
     values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]

@@ -10,6 +10,7 @@ from custom_components.nova_assistant.core import parse_rules, Invalid
 class HATest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.hass=MagicMock()
+        self.hass.config_entries.async_entries.return_value=[]
         self.user=MagicMock(is_active=True)
         self.user.permissions.check_entity.return_value=True
         self.hass.auth.async_get_user=AsyncMock(return_value=self.user)

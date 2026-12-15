@@ -33,3 +33,6 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass,entry):
     await DiagnosticLog(hass,entry.entry_id,DEFAULTS).store.async_remove()
+    from .approval_drafts import draft_store
+    await draft_store(hass,entry.entry_id).remove()
+    hass.data.get(f"{DOMAIN}.approval_drafts", {}).pop(entry.entry_id, None)
