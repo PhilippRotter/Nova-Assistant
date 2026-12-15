@@ -121,6 +121,14 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             parse_catalog(raw({**entries,"sensor.second":{"area":"demo","permission":"read","primary_measurement":"temperature"}}))
 
+    def test_explicit_sensor_aggregate_resolves_only_group(self):
+        entries={"sensor.demo_temp":{"area":"demo","permission":"read",
+                 "group_members_expected":["sensor.member"],
+                 "group_members_do_not_inherit_permission":True}}
+        c=parse_catalog(raw(entries))
+        self.assertEqual(resolve_read(c,[profile()],area="Example",measurement="temperature"),"sensor.demo_temp")
+        self.assertFalse(c.read_allowed("sensor.member"))
+
     def test_no_guarded_generic_dynamic_reads(self):
         entries = {"sensor.demo_temp": {"area": "demo", "permission": "read", "implementation_guard": "requires validation"}}
         with self.assertRaises(ApprovalError):
