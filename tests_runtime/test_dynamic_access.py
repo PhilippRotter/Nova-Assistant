@@ -73,6 +73,10 @@ class DynamicAccessTest(IsolatedAsyncioTestCase):
         rules=parse_rules([{**base,"users":["other_user"]}])
         with self.assertRaises(Invalid):
             await self.read(rules)
+        self.state.last_updated-=timedelta(minutes=10)
+        stricter=parse_rules([{**base,"max_age":60}])
+        with self.assertRaises(Invalid):
+            await self.read(stricter)
         special=parse_rules([{**base,"factor":2}])
         with self.assertRaises(ApprovalError):
             legacy_dependencies(special,self.eid)
