@@ -71,6 +71,17 @@ input_boolean:
   nova_ci_light:
     initial: false
 template:
+  - sensor:
+      - name: Nova CI Room Temperature
+        unique_id: nova_ci_room_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: "21.4"
+      - name: Nova CI Other Temperature
+        unique_id: nova_ci_other_temperature
+        device_class: temperature
+        unit_of_measurement: "°C"
+        state: "22.3"
   - light:
       - name: Nova CI Light
         unique_id: nova_ci_light
@@ -180,6 +191,31 @@ template:
                             assert not current["result"]["options"]["allow_control"]
                             assert current["result"]["options"]["rules"]==rules
                             assert not (await command("approval_preview",catalog={**draft,"status":"active"}))["success"]
+                            # Real HA registry metadata, not model text, identifies the target.
+                            async def raw_command(kind,**data):
+                                nonlocal command_id
+                                command_id+=1
+                                await ws.send_json({"id":command_id,"type":kind,**data})
+                                return await ws.receive_json()
+                            area=await raw_command("config/area_registry/create",name="CI Room")
+                            assert area["success"],area
+                            area_id=area["result"]["area_id"]
+                            target="sensor.nova_ci_room_temperature"
+                            other="sensor.nova_ci_other_temperature"
+                            assigned=await raw_command("config/entity_registry/update",entity_id=target,area_id=area_id)
+                            assert assigned["success"],assigned
+                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],target:{"area":area_id,"permission":"read"}}}
+                            dynamic_preview=await command("approval_preview",catalog=dynamic_draft)
+                            assert dynamic_preview["success"],dynamic_preview
+                            stored_dynamic=await command("approval_draft_save",catalog=dynamic_draft,expected_revision=saved_draft["result"]["revision"],expected_sha256=dynamic_preview["result"]["sha256"])
+                            assert stored_dynamic["success"],stored_dynamic
+                            query=await command("dynamic_preview",text="How warm is it in CI Room?")
+                            assert query["success"] and query["result"]=={"status":"resolved","simulation":True,"entity_id":target,"measurement":"temperature"},query
+                            assigned=await raw_command("config/entity_registry/update",entity_id=other,area_id=area_id)
+                            assert assigned["success"],assigned
+                            ambiguous=await command("dynamic_preview",text="How warm is it in CI Room?")
+                            assert ambiguous["success"] and ambiguous["result"]["status"]=="unresolved",ambiguous
+                            assert len(CALLS)==n_calls
                             library=await command("profiles")
                             assert library["success"] and library["result"]["active"]=="legacy",library
                             saved=await command("profile_save",slug="ci_trial",name="CI trial",instructions="CI instructions v1",expected_revision=0)
