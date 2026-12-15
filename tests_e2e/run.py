@@ -160,6 +160,26 @@ template:
                                 command_id+=1
                                 await ws.send_json({"id":command_id,"type":"nova_assistant/"+kind,**data})
                                 return await ws.receive_json()
+                            draft={"schema":"nova.phase3.approval_draft.v1","status":"draft_not_active","default_permission":"none",
+                                   "entity_permissions":{light:{"area":"test_area","permission":"control"}}}
+                            empty=await command("approval_draft_get")
+                            assert empty["success"] and empty["result"]=={"revision":None,"catalog":None},empty
+                            n_calls=len(CALLS)
+                            preview=await command("approval_preview",catalog=draft)
+                            assert preview["success"] and preview["result"]["control"]==1,preview
+                            assert any(g["route"]=="power" for g in preview["result"]["migration_gaps"]),preview
+                            assert not (await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256="0"*64))["success"]
+                            saved_draft=await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256=preview["result"]["sha256"])
+                            assert saved_draft["success"] and saved_draft["result"]["catalog"]==draft,saved_draft
+                            assert len(CALLS)==n_calls,"Draft operation invoked model"
+                            assert not (await command("approval_draft_save",catalog=draft,expected_revision=None,expected_sha256=preview["result"]["sha256"]))["success"]
+                            persisted=await command("approval_draft_get")
+                            assert persisted["result"]==saved_draft["result"],persisted
+                            current=await command("get")
+                            assert current["success"] and "approval_catalog" not in current["result"]["options"],current
+                            assert not current["result"]["options"]["allow_control"]
+                            assert current["result"]["options"]["rules"]==rules
+                            assert not (await command("approval_preview",catalog={**draft,"status":"active"}))["success"]
                             library=await command("profiles")
                             assert library["success"] and library["result"]["active"]=="legacy",library
                             saved=await command("profile_save",slug="ci_trial",name="CI trial",instructions="CI instructions v1",expected_revision=0)
