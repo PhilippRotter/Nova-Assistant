@@ -194,6 +194,8 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
     if not catalog.read_allowed(entity):
         raise ApprovalError("Target not available")
     entry = catalog.entries[entity]
-    if areas != {entry.area} or entry.guard or entry.members or entity.split(".", 1)[0] not in SCALAR_DOMAINS:
+    if (areas != {entry.area} or entry.guard
+            or (entry.members and not entity.startswith("sensor."))
+            or entity.split(".", 1)[0] not in SCALAR_DOMAINS):
         raise ApprovalError("Target requires a dedicated verified profile")
     return entity
