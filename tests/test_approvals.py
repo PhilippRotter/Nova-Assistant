@@ -121,9 +121,25 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             parse_catalog(raw({**entries,"sensor.second":{"area":"demo","permission":"read","primary_measurement":"temperature"}}))
 
+    def test_primary_missing_never_falls_back_to_other_approved_sensor(self):
+        entries={"sensor.demo_temp":{"area":"demo","permission":"read","primary_measurement":"temperature"},
+                 "sensor.other":{"area":"demo","permission":"read"}}
+        c=parse_catalog(raw(entries))
+        with self.assertRaises(ApprovalError):
+            resolve_read(c,[profile("sensor.other")],area="Example",measurement="temperature")
+        with self.assertRaises(ApprovalError):
+            resolve_read(c,[profile("sensor.other"),profile(measurement="humidity")],area="Example",measurement="temperature")
+        self.assertEqual(resolve_read(c,[profile("sensor.other",device="Other")],area="Example",device="Other",measurement="temperature"),"sensor.other")
+        strict=parse_catalog({**raw({"sensor.other":{"area":"demo","permission":"read"}}),
+                              "require_primary_room_measurements":True})
+        with self.assertRaises(ApprovalError):
+            resolve_read(strict,[profile("sensor.other")],area="Example",measurement="temperature")
+        self.assertEqual(resolve_read(strict,[profile("sensor.other")],area="Example",device="Thermometer",measurement="temperature"),"sensor.other")
+
     def test_explicit_sensor_aggregate_resolves_only_group(self):
         entries={"sensor.demo_temp":{"area":"demo","permission":"read",
                  "group_members_expected":["sensor.member"],
+                 "primary_measurement":"temperature",
                  "group_members_do_not_inherit_permission":True}}
         c=parse_catalog(raw(entries))
         self.assertEqual(resolve_read(c,[profile()],area="Example",measurement="temperature"),"sensor.demo_temp")
