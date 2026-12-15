@@ -489,7 +489,9 @@ async def ws_approval_preview(hass, connection, message):
         return
     from .approvals import ApprovalError, parse_catalog
     from .approval_drafts import canonical_draft, digest
-    from .approval_activation import registry_review, group_members_match
+    from .approval_activation import registry_review, group_members_match, all_binding_ids, binding, registry_policy_matches
+    from .approvals import legacy_read_allowed
+    from .core import CONTROL_OPS
     try:
         draft = canonical_draft(message["catalog"])
         catalog = parse_catalog(draft)
@@ -513,10 +515,23 @@ async def ws_approval_preview(hass, connection, message):
         # Some integrations do not expose complete membership in state.
         # A preview never certifies group writes; nested/indirect membership
         # and execution-time verification belong to the action implementation.
-        if approval.members or (row is not None and row.platform == "group"):
+        if approval.members or (row is not None and row.platform in {"group","lightener"}):
             groups_to_verify.append(eid)
-    gaps = [{"route": r.id, "missing": catalog.missing(r.required_entities)}
-            for r in rules if r.enabled and catalog.missing(r.required_entities)]
+    gaps = []
+    active = {**draft,"status":"active"}
+    active_catalog = parse_catalog(active)
+    bindings = {eid:binding(hass,eid) for eid in all_binding_ids(active_catalog)}
+    for r in rules:
+        if not r.enabled:
+            continue
+        missing_ids = catalog.missing(r.required_entities)
+        if missing_ids:
+            gaps.append({"route":r.id,"missing":missing_ids})
+        elif r.operation not in CONTROL_OPS and (
+            not legacy_read_allowed(active,r)
+            or not registry_policy_matches(hass,active_catalog,bindings,r)
+        ):
+            gaps.append({"route":r.id,"missing":[],"reason":"registry_or_policy_mismatch"})
     connection.send_result(message["id"], {
         "status": "preview_only",
         "sha256": digest(draft),
