@@ -486,6 +486,7 @@ async def ws_approval_preview(hass, connection, message):
         return
     from .approvals import ApprovalError, parse_catalog
     from .approval_drafts import canonical_draft, digest
+    from .approval_activation import registry_review
     try:
         draft = canonical_draft(message["catalog"])
         catalog = parse_catalog(draft)
@@ -514,6 +515,7 @@ async def ws_approval_preview(hass, connection, message):
     connection.send_result(message["id"], {
         "status": "preview_only",
         "sha256": digest(draft),
+        "registry_sha256": registry_review(hass,draft,profile_options(entry)),
         "catalog_status": catalog.status,
         "read": sum(a.permission == "read" for a in catalog.entries.values()),
         "control": sum(a.permission == "control" for a in catalog.entries.values()),
@@ -656,6 +658,7 @@ async def ws_approval_active_get(hass,connection,message):
     "type":"nova_assistant/approval_activate",
     vol.Required("revision"):vol.All(str,vol.Length(min=32,max=32)),
     vol.Required("sha256"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Required("registry_sha256"):vol.All(str,vol.Length(min=64,max=64)),
     vol.Required("expected_active"):vol.Any(None,str),
     vol.Required("confirm"):vol.In(["ACTIVATE_READ_ONLY"]),
 })
@@ -666,7 +669,7 @@ async def ws_approval_activate(hass,connection,message):
     if not entry:
         return
     from .approval_drafts import draft_store,digest,DraftConflict
-    from .approval_activation import active_digest,build_active,commit_active
+    from .approval_activation import active_digest,build_active,commit_active,registry_review
     from .approvals import ApprovalError
     store=draft_store(hass,entry.entry_id)
     try:
@@ -675,7 +678,8 @@ async def ws_approval_activate(hass,connection,message):
             options=profile_options(entry)
             if (saved["catalog"] is None or saved["revision"]!=message["revision"]
                     or digest(saved["catalog"])!=message["sha256"]
-                    or active_digest(options)!=message["expected_active"]):
+                    or active_digest(options)!=message["expected_active"]
+                    or registry_review(hass,saved["catalog"],options)!=message["registry_sha256"]):
                 raise DraftConflict("Catalog changed")
             active=build_active(hass,saved["catalog"],options)
             commit_active(hass,entry,active)
