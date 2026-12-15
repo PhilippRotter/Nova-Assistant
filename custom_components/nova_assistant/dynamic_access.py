@@ -119,7 +119,12 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     if request.measurement == "pressure" and number <= 0:
         raise Invalid("Unavailable data")
     stamp = getattr(state, "last_reported", None) or state.last_updated
-    age = (dt_util.utcnow() - stamp).total_seconds()
+    now = dt_util.utcnow()
+    # Dedicated legacy rules may require a tighter bound using last_updated.
+    if any(r.max_age and (now - state.last_updated).total_seconds() > r.max_age
+           for r in dependencies):
+        raise Invalid("State is too old")
+    age = (now - stamp).total_seconds()
     max_age = 7 * 86400 if request.measurement == "battery" else 86400
     if age < -60 or age > max_age:
         raise Invalid("State is too old")
