@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from .approvals import ApprovalError, Profile, parse_catalog
 from .core import Invalid, Rule, finite
-from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request, measurement_kind
+from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request, measurement_kind, registered_measurement_kind
 from .executor import allowed, execute
 
 
@@ -34,9 +34,7 @@ def profiles(hass):
         if not row.entity_id.startswith("sensor."):
             continue
         state = hass.states.get(row.entity_id)
-        kind = (state.attributes.get("device_class") if state is not None else None)
-        kind = kind or getattr(row, "device_class", None) or getattr(row, "original_device_class", None)
-        kind = measurement_kind(kind)
+        kind = registered_measurement_kind(row,state)
         if kind not in MEASUREMENTS:
             continue
         device = devices.async_get(row.device_id) if row.device_id else None
