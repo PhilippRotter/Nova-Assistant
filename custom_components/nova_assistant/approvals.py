@@ -38,6 +38,7 @@ class Approval:
 class Catalog:
     status: str
     entries: Mapping[str, Approval]
+    require_primary_room_measurements: bool = False
 
     def read_allowed(self, entity: str) -> bool:
         return self.status == "active" and entity in self.entries
@@ -64,6 +65,9 @@ def parse_catalog(raw: object) -> Catalog:
     status = raw.get("status")
     if status not in ("draft_not_active", "active") or raw.get("default_permission") != "none":
         raise ApprovalError("Invalid catalog status or default")
+    require_primary = raw.get("require_primary_room_measurements",False)
+    if type(require_primary) is not bool:
+        raise ApprovalError("Invalid room measurement policy")
     rows = raw.get("entity_permissions")
     if not isinstance(rows, dict) or len(rows) > MAX_ENTITIES:
         raise ApprovalError("Invalid approval entries")
@@ -99,7 +103,7 @@ def parse_catalog(raw: object) -> Catalog:
                 raise ApprovalError("Ambiguous or unsupported primary measurement")
             primaries.add((area,primary))
         result[entity] = Approval(area, permission, tuple(sorted(members)), guard, primary)
-    return Catalog(status, MappingProxyType(result))
+    return Catalog(status, MappingProxyType(result),require_primary)
 
 
 def legacy_read_allowed(raw: object, rule) -> bool:
@@ -192,6 +196,8 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
             if len(primaries)!=1 or matches.get(primaries[0])!={room}:
                 raise ApprovalError("Primary measurement unavailable")
             matches={primaries[0]:{room}}
+        elif catalog.require_primary_room_measurements and measurement in {"temperature","humidity","pressure"}:
+            raise ApprovalError("No primary room measurement configured")
     if len(matches)!=1:
         raise ApprovalError("Missing or ambiguous target")
     entity, areas = next(iter(matches.items()))
