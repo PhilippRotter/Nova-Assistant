@@ -89,8 +89,10 @@ def build_active(hass, draft, options):
     for eid,approval in catalog.entries.items():
         if approval.primary_measurement:
             state=hass.states.get(eid)
-            from .dynamic_query import measurement_kind
-            if state is None or measurement_kind(state.attributes.get("device_class"))!=approval.primary_measurement:
+            from .dynamic_query import registered_measurement_kind
+            from homeassistant.helpers import entity_registry as er
+            row=er.async_get(hass).async_get(eid)
+            if row is None or row.disabled_by is not None or registered_measurement_kind(row,state)!=approval.primary_measurement:
                 raise ApprovalError("Invalid primary measurement profile")
     for rule in parse_rules(options["rules"]):
         if rule.enabled and rule.operation not in CONTROL_OPS:
