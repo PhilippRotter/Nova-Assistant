@@ -25,6 +25,8 @@ class SemanticQueryTest(unittest.TestCase):
                                    self.profiles),Request("temperature","example room","thermometer"))
         self.assertEqual(candidate("Wie sieht die Temperatur im Example Room auf Etage First aus?",
                                    self.profiles),Request("temperature","example room",floor="first"))
+        self.assertEqual(candidate("Ist es im Example Room gerade warm?",self.profiles),Request("temperature","example room"))
+        self.assertEqual(candidate("Sag mir bitte, wie viele Grad wir im Example Room haben",self.profiles),Request("temperature","example room"))
         self.assertIsNone(candidate("How much solar energy now?",self.profiles))
         self.assertIsNone(candidate("Set temperature in Example Room",self.profiles))
         for text in ("Tell me the temperature in Example Room yesterday",
@@ -52,6 +54,10 @@ class SemanticQueryTest(unittest.TestCase):
         self.assertEqual(q.request,Request("temperature","beispielraum"))
         self.assertEqual(q.aggregation,"mean")
         self.assertEqual(q.window.seconds,86400)
+        for text in ("Wie warm war es gestern durchschnittlich im Beispielraum?",
+                     "Sag mir bitte, wie warm es gestern durchschnittlich im Beispielraum war.",
+                     "Wie warm war es im Beispielraum durchschnittlich gestern?"):
+            self.assertEqual(parse_dynamic_history(text,now),q)
         q=parse_dynamic_history("What was the maximum humidity in Example Room period last 3 hours?",now)
         self.assertEqual(q.aggregation,"max")
         self.assertEqual(q.window.seconds,10800)
