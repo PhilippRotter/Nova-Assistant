@@ -8,7 +8,10 @@ import re
 UNITS = {"W":("power",1,0),"kW":("power",1000,0),
          "Wh":("energy",1,0),"kWh":("energy",1000,0),"MWh":("energy",1000000,0),
          "°C":("temperature",1,0),"°F":("temperature",5/9,-32*5/9),
-         "%":("percent",1,0),"EUR/kWh":("price",1,0),"ct/kWh":("price",.01,0)}
+         "%":("percent",1,0),"K":("temperature",1,-273.15),
+         "Pa":("pressure",1,0),"hPa":("pressure",100,0),"kPa":("pressure",1000,0),
+         "mbar":("pressure",100,0),"bar":("pressure",100000,0),
+         "inHg":("pressure",3386.389,0),"mmHg":("pressure",133.322387415,0),"EUR/kWh":("price",1,0),"ct/kWh":("price",.01,0)}
 KINDS={"measured","reported","estimated"}
 ENTITY=re.compile(r"^(sensor|input_number)\.[a-z0-9_]+$")
 
