@@ -204,7 +204,14 @@ class NovaAssistantPanel extends HTMLElement {
       await run(async()=>{activeState=await this._hass.callWS({type:'nova_assistant/approval_suspend',expected_active:activeState.sha256,confirm:'SUSPEND_ALL'});
         activationReview=null;activeStatus.textContent=t('Alle Katalogrechte gesperrt','All catalog access suspended');});
     });suspend.className='danger';
-    activationBox.append(loadActive,reviewActivation,activate,suspend,activeStatus,activationOutput);
+    const revokeEntity=this.field(activationBox,t('Einzelne aktive Entität entziehen (ID)','Revoke individual active entity (ID)'),'',
+      ()=>{});revokeEntity.oninput=()=>sync();
+    const revoke=this.button(t('Einzelrecht sofort entziehen','Revoke direct permission'),async()=>{
+      if(!activeState?.sha256||!confirm(t('Direktes Recht entziehen? Der gespeicherte Entwurf und separat genehmigte Gruppen bleiben unverändert.','Revoke the direct permission? The saved draft and separately approved groups stay unchanged.')))return;
+      await run(async()=>{activeState=await this._hass.callWS({type:'nova_assistant/approval_revoke',entity_id:revokeEntity.value.trim(),expected_active:activeState.sha256,confirm:'REVOKE_DIRECT'});
+        activationReview=null;revokeEntity.value='';activeStatus.textContent=t('Direktes Recht entzogen','Direct permission revoked');});
+    });revoke.className='danger';
+    activationBox.append(loadActive,reviewActivation,activate,suspend,revoke,activeStatus,activationOutput);
     function readEditor(){
       if(editor.value.length>4000000)throw Error('File too large');
       const raw=JSON.parse(editor.value);
@@ -221,6 +228,7 @@ class NovaAssistantPanel extends HTMLElement {
       for(const button of registryRows.querySelectorAll('button'))button.disabled=busy;
       loadActive.disabled=busy;reviewActivation.disabled=busy||!saved||!revision;
       activate.disabled=busy||!activationReview;suspend.disabled=busy||!activeState?.sha256||activeState.status==='suspended';
+      revokeEntity.disabled=busy;revoke.disabled=busy||!activeState?.sha256||activeState.status==='suspended'||!revokeEntity.value.trim();
     }
     function invalidate(){review=null;activationReview=null;output.hidden=true;sync();}
     async function run(fn){
