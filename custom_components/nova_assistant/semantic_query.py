@@ -45,7 +45,10 @@ def candidate(text, profiles):
     kinds={kind for kind,cues in CUES.items() if any(occurrences(t,cue) for cue in cues)}
     if not kinds:
         return None
-    profiles=tuple(profiles)
+    from itertools import islice
+    profiles=tuple(islice(profiles,4097))
+    if len(profiles)>4096:
+        raise ApprovalError("Oversized registry profiles")
     area_map={}
     for p in profiles:
         for label in p.areas:
