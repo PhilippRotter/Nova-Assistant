@@ -95,6 +95,19 @@ def suspended(options):
         "approval_registry_bindings":{}}
 
 
+def revoke(options,eid):
+    """Remove one direct entitlement without broadening any other right."""
+    raw=options.get("approval_catalog")
+    catalog=parse_catalog(raw)
+    if catalog.status!="active" or eid not in catalog.entries:
+        raise ApprovalError("No active entitlement")
+    updated={**raw,"entity_permissions":{k:v for k,v in raw["entity_permissions"].items() if k!=eid}}
+    remaining=parse_catalog(updated)
+    bindings=options.get("approval_registry_bindings",{})
+    return {**options,"approval_catalog":updated,
+        "approval_registry_bindings":{k:v for k,v in bindings.items() if k in all_binding_ids(remaining)}}
+
+
 def current_policy_matches(hass, options, rule):
     """Reject stale permission snapshots even if an old request is still in flight."""
     manager=getattr(hass,"config_entries",None)
