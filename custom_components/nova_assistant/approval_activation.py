@@ -27,10 +27,37 @@ def active_digest(options):
     return digest({"catalog":raw,"bindings":options.get("approval_registry_bindings")}) if raw is not None else None
 
 
+def group_members_match(hass, eid, members):
+    """Only explicitly approved, non-nested light groups are eligible."""
+    from homeassistant.helpers import entity_registry as er
+    registry=er.async_get(hass)
+    row=registry.async_get(eid)
+    state=hass.states.get(eid)
+    if row is None or row.platform!="group" or not eid.startswith("light.") or state is None:
+        return False
+    actual=state.attributes.get("entity_id")
+    if not isinstance(actual,(list,tuple)) or sorted(actual)!=sorted(members):
+        return False
+    for member in members:
+        child=registry.async_get(member)
+        child_state=hass.states.get(member)
+        if (not member.startswith("light.") or child is None or child.disabled_by is not None
+                or child.platform=="group" or child_state is None
+                or isinstance(child_state.attributes.get("entity_id"),(list,tuple))):
+            return False
+    return True
+
+
+def all_binding_ids(catalog):
+    # Group member identities are tracked for group access, never individual
+    # rights. The catalog check still denies every unlisted member.
+    return set(catalog.entries)|{m for a in catalog.entries.values() for m in a.members}
+
+
 def registry_review(hass, draft, options):
     """Fingerprint current identities and legacy rules for an explicit review."""
     catalog=parse_catalog(canonical_draft(draft))
-    bindings={eid:binding(hass,eid) for eid in catalog.entries}
+    bindings={eid:binding(hass,eid) for eid in sorted(all_binding_ids(catalog))}
     return digest({"bindings":bindings,"rules":options["rules"],
                    "allow_control":options["allow_control"],"exposure":options["exposure"]})
 
@@ -45,7 +72,7 @@ def build_active(hass, draft, options):
     if not catalog.entries:
         raise ApprovalError("Empty catalog; use suspension instead")
     bindings={}
-    for eid in catalog.entries:
+    for eid in sorted(all_binding_ids(catalog)):
         fingerprint=binding(hass,eid)
         if fingerprint is None:
             raise ApprovalError("Catalog contains missing registry identities")
@@ -84,6 +111,10 @@ def current_policy_matches(hass, options, rule):
         return False
     from homeassistant.helpers import entity_registry as er
     registry=er.async_get(hass)
+    try:
+        catalog=parse_catalog(current["approval_catalog"])
+    except ApprovalError:
+        return False
     for eid in rule.required_entities:
         row=registry.async_get(eid)
         if row is None or row.disabled_by is not None:
@@ -91,6 +122,14 @@ def current_policy_matches(hass, options, rule):
         fingerprint=binding(hass,eid)
         if fingerprint is None or bindings.get(eid)!=fingerprint:
             return False
+        approval=catalog.entries.get(eid)
+        if approval is None:
+            return False
+        if approval.members or row.platform=="group":
+            if not approval.members or not group_members_match(hass,eid,approval.members):
+                return False
+            if any(bindings.get(m)!=binding(hass,m) or bindings.get(m) is None for m in approval.members):
+                return False
     return True
 
 
