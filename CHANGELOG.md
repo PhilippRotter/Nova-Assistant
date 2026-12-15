@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.17 – Phase 3: dynamische Lese-Architektur und lokaler Freigabekatalog (Teststand)
+
+- Private, inaktive Katalogentwürfe mit Registry-Vorschlägen, Einzelrechten, Vorschau, Import/Export und Revisionsschutz.
+- Eindeutige dynamische Raum-, Etagen-, Geräte- und Messartauflösung für aktuelle Temperatur, Luftfeuchtigkeit, Luftdruck und Batteriestand; explizite primäre Raumsensoren. Begrenzte semantische Klassifizierung ohne freie Modell-IDs.
+- Historische parametrische Mittelwert-, Minimum- und Maximum-Abfragen mit geprüften Zeiträumen und vorhandener Recorder-Qualitätspolitik.
+- Explizite Lesekatalog-Aktivierung mit Migrationsprüfung, Identitätsbindung, Gruppenprüfung, direktem Entzug und vollständiger Sperre. Keine automatische Aktivierung, keine neuen Serviceoperationen.
+- Bestehende Regeln ohne aktiven Katalog unverändert. Neue Modul- und Steuerfunktionen sowie Vor-Ort-Abnahme bleiben gesonderte Schritte.
+
 ## 0.1.16 – Phase 2: optionale PV-Nullannahme
 
 - Explizit konfigurierbare `pv_missing_zero`-Option für nichtnegative Leistungsprofile. Gültige Messwerte und fachlich konfigurierte Ersatzquellen haben immer Vorrang.
