@@ -28,12 +28,19 @@ def active_digest(options):
 
 
 def group_members_match(hass, eid, members):
-    """Only explicitly approved, non-nested light groups are eligible."""
+    """Verify explicitly reviewed flat groups; no member gets individual rights.
+
+    Native scalar groups are approved aggregate readings. Lightener light
+    groups are permitted for reading only; this release has no write path.
+    """
     from homeassistant.helpers import entity_registry as er
     registry=er.async_get(hass)
     row=registry.async_get(eid)
     state=hass.states.get(eid)
-    if row is None or row.platform!="group" or not eid.startswith("light.") or state is None:
+    domain=eid.split(".",1)[0]
+    platforms={"sensor":{"group"},"binary_sensor":{"group"},"light":{"group","lightener"}}
+    if (row is None or row.platform not in platforms.get(domain,set())
+            or state is None or not members):
         return False
     actual=state.attributes.get("entity_id")
     if not isinstance(actual,(list,tuple)) or sorted(actual)!=sorted(members):
@@ -41,8 +48,8 @@ def group_members_match(hass, eid, members):
     for member in members:
         child=registry.async_get(member)
         child_state=hass.states.get(member)
-        if (not member.startswith("light.") or child is None or child.disabled_by is not None
-                or child.platform=="group" or child_state is None
+        if (not member.startswith(domain+".") or child is None or child.disabled_by is not None
+                or child.platform in {"group","lightener"} or child_state is None
                 or isinstance(child_state.attributes.get("entity_id"),(list,tuple))):
             return False
     return True
@@ -58,7 +65,9 @@ def registry_review(hass, draft, options):
     """Fingerprint current identities and legacy rules for an explicit review."""
     catalog=parse_catalog(canonical_draft(draft))
     bindings={eid:binding(hass,eid) for eid in sorted(all_binding_ids(catalog))}
-    return digest({"bindings":bindings,"rules":options["rules"],
+    groups={eid:group_members_match(hass,eid,a.members)
+            for eid,a in catalog.entries.items() if a.members}
+    return digest({"bindings":bindings,"groups":groups,"rules":options["rules"],
                    "allow_control":options["allow_control"],"exposure":options["exposure"]})
 
 
@@ -83,8 +92,9 @@ def build_active(hass, draft, options):
             if state is None or state.attributes.get("device_class")!=approval.primary_measurement:
                 raise ApprovalError("Invalid primary measurement profile")
     for rule in parse_rules(options["rules"]):
-        if rule.enabled and rule.operation not in CONTROL_OPS and not legacy_read_allowed(active,rule):
-            raise ApprovalError("Existing read route would be lost")
+        if rule.enabled and rule.operation not in CONTROL_OPS:
+            if not legacy_read_allowed(active,rule) or not registry_policy_matches(hass,catalog,bindings,rule):
+                raise ApprovalError("Existing read route would be lost")
     return {**options,"approval_catalog":active,"approval_registry_bindings":bindings}
 
 
@@ -127,12 +137,17 @@ def current_policy_matches(hass, options, rule):
     bindings=current.get("approval_registry_bindings")
     if not isinstance(bindings,dict):
         return False
-    from homeassistant.helpers import entity_registry as er
-    registry=er.async_get(hass)
     try:
         catalog=parse_catalog(current["approval_catalog"])
     except ApprovalError:
         return False
+    return registry_policy_matches(hass,catalog,bindings,rule)
+
+
+def registry_policy_matches(hass,catalog,bindings,rule):
+    """Shared runtime and pre-activation identity/group check."""
+    from homeassistant.helpers import entity_registry as er
+    registry=er.async_get(hass)
     for eid in rule.required_entities:
         row=registry.async_get(eid)
         if row is None or row.disabled_by is not None:
@@ -143,7 +158,7 @@ def current_policy_matches(hass, options, rule):
         approval=catalog.entries.get(eid)
         if approval is None:
             return False
-        if approval.members or row.platform=="group":
+        if approval.members or row.platform in {"group","lightener"}:
             if not approval.members or not group_members_match(hass,eid,approval.members):
                 return False
             if any(bindings.get(m)!=binding(hass,m) or bindings.get(m) is None for m in approval.members):
