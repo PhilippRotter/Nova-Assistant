@@ -106,6 +106,26 @@ class NovaAssistantPanel extends HTMLElement {
       await run(async()=>{const r=await this._hass.callWS({type:'nova_assistant/approval_draft_clear',expected_revision:revision});
         revision=r.revision;saved=null;editor.value='';invalidate();status.textContent=t('Entwurf gelöscht','Draft deleted');});
     });clear.className='danger';
+    const dynamicBox=this.node('details');
+    dynamicBox.append(this.node('summary',t('Dynamische Abfrage simulieren','Simulate dynamic query')),
+      this.node('p',t('Verwendet ausschließlich den gespeicherten inaktiven Entwurf. Keine Messwerte, Modellaufrufe oder Geräteaktionen.','Uses only the stored inactive draft. No measurement values, model calls or device actions.')));
+    const utterance=this.field(dynamicBox,t('Dynamische Testfrage','Dynamic test question'),'',
+      ()=>{});utterance.maxLength=350;
+    utterance.placeholder=t('Wie warm ist es im Hauptbad?','How warm is it in the bathroom?');
+    const dynamicOutput=this.node('p');dynamicOutput.setAttribute('role','status');
+    const simulate=this.button(t('Zielauflösung prüfen','Check target resolution'),async()=>{
+      await run(async()=>{
+        const result=await this._hass.callWS({type:'nova_assistant/dynamic_preview',text:utterance.value});
+        if(!result.simulation)throw Error('Invalid simulation');
+        const messages={resolved:t('Eindeutiges freigegebenes Ziel: ','Unique approved target: ')+result.entity_id,
+          unresolved:t('Kein eindeutiges freigegebenes Ziel','No unique approved target'),
+          unsupported:t('Abfragetyp noch nicht unterstützt','Query type not yet supported'),
+          legacy_priority:t('Vorhandener Intent oder Historienabfrage hat Vorrang','Existing intent or history request has priority')};
+        dynamicOutput.textContent=messages[result.status]||t('Unbekanntes Ergebnis','Unknown result');
+      });
+    });
+    utterance.oninput=()=>{dynamicOutput.textContent='';sync();};
+    dynamicBox.append(simulate,dynamicOutput);
     function readEditor(){
       if(editor.value.length>4000000)throw Error('File too large');
       const raw=JSON.parse(editor.value);
@@ -117,6 +137,7 @@ class NovaAssistantPanel extends HTMLElement {
       check.disabled=busy||!loaded||!editor.value.trim();save.disabled=busy||!loaded||!review;
       exp.disabled=busy||!saved;clear.disabled=busy||!loaded||!saved;
       refreshRows();
+      utterance.disabled=busy;simulate.disabled=busy||!saved||!utterance.value.trim();
     }
     function invalidate(){review=null;output.hidden=true;sync();}
     async function run(fn){
@@ -127,7 +148,7 @@ class NovaAssistantPanel extends HTMLElement {
     file.onchange=async()=>{const f=file.files[0];if(!f)return;await run(async()=>{
       if(f.size>4000000)throw Error('File too large');editor.value=await f.text();invalidate();
       status.textContent=t('Datei geladen – bitte prüfen','File loaded – please review');});file.value='';};
-    actions.append(load,check,save,exp,clear);sec.append(actions,status,output);
+    actions.append(load,check,save,exp,clear);sec.append(actions,status,output,dynamicBox);
     status.textContent=t('Zuerst den gespeicherten Stand laden; dann eine Datei importieren oder den JSON-Entwurf bearbeiten.','Load the stored revision first; then import a file or edit the JSON draft.');
     sync();return sec;
   }
