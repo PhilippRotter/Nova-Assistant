@@ -8,7 +8,7 @@ package = types.ModuleType("nova_dynamic_query_test")
 package.__path__ = [str(pathlib.Path(__file__).parents[1] / "custom_components/nova_assistant")]
 sys.modules[package.__name__] = package
 from nova_dynamic_query_test.approvals import ApprovalError, Profile, SCHEMA, parse_catalog
-from nova_dynamic_query_test.dynamic_query import Request, parse_request, resolve_request
+from nova_dynamic_query_test.dynamic_query import Request, parse_request, resolve_request, measurement_kind
 
 
 def profile(i, name=None):
@@ -19,6 +19,9 @@ def profile(i, name=None):
 class DynamicQueryTests(unittest.TestCase):
     def test_explicit_queries(self):
         for text, expected in (
+            ("Wie viele Grad haben wir im Beispielraum?", Request("temperature","beispielraum")),
+            ("Wie warm ist es vom Thermometer im Beispielraum?", Request("temperature","beispielraum","thermometer")),
+            ("Wie hoch ist der Heizungsdruck vom Manometer im Beispielraum?", Request("technical_pressure","beispielraum","manometer")),
             ("Wie warm ist es im Hauptbad?", Request("temperature", "hauptbad")),
             ("Wie kalt ist es gerade in der Küche?", Request("temperature", "küche")),
             ("Wie hoch ist die Luftfeuchtigkeit im Beispielraum?", Request("humidity", "beispielraum")),
@@ -30,6 +33,19 @@ class DynamicQueryTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(parse_request(text), expected)
+
+    def test_pressure_classes_never_share_candidates(self):
+        self.assertEqual(measurement_kind("atmospheric_pressure"),"pressure")
+        self.assertEqual(measurement_kind("pressure"),"technical_pressure")
+        self.assertIsNone(measurement_kind("voltage"))
+        entries={"sensor.air":{"area":"room","permission":"read"},"sensor.pipe":{"area":"room","permission":"read"}}
+        c=parse_catalog({"schema":SCHEMA,"status":"active","default_permission":"none","entity_permissions":entries})
+        profiles=[Profile("sensor.air","room",("Room",),(),("Barometer",),("pressure",)),
+                  Profile("sensor.pipe","room",("Room",),(),("Gauge",),("technical_pressure",))]
+        self.assertEqual(resolve_request(c,profiles,parse_request("What is the air pressure in Room?")),"sensor.air")
+        self.assertEqual(resolve_request(c,profiles,parse_request("What is the heating pressure of Gauge in Room?")),"sensor.pipe")
+        with self.assertRaises(ApprovalError):
+            resolve_request(c,profiles,parse_request("What is the air pressure of Gauge in Room?"))
 
     def test_no_write_or_injection(self):
         for text in ("Schalte das Licht ein", "Set temperature to 22", "Wie warm war es gestern?",
