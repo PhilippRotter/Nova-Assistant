@@ -17,7 +17,7 @@ CUES = {
     "technical_pressure": ("technischer druck", "heizungsdruck", "wasserdruck", "technical pressure", "heating pressure"),
     "battery": ("batteriestand", "batterieladestand", "batterie", "battery level", "battery"),
 }
-FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel viele gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like".split())
+FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel viele gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie wir how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like".split())
 QUESTION = re.compile(r"^(?:(?:bitte|please) )?(?:wie|was|welche[nr]?|ist|hat|sag(?:e)?|nenne|verrate|zeig(?:e)?|kannst du|how|what|which|is|does|tell|show|can you)\b")
 
 
