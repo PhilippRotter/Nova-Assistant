@@ -77,6 +77,11 @@ def build_active(hass, draft, options):
         if fingerprint is None:
             raise ApprovalError("Catalog contains missing registry identities")
         bindings[eid]=fingerprint
+    for eid,approval in catalog.entries.items():
+        if approval.primary_measurement:
+            state=hass.states.get(eid)
+            if state is None or state.attributes.get("device_class")!=approval.primary_measurement:
+                raise ApprovalError("Invalid primary measurement profile")
     for rule in parse_rules(options["rules"]):
         if rule.enabled and rule.operation not in CONTROL_OPS and not legacy_read_allowed(active,rule):
             raise ApprovalError("Existing read route would be lost")
