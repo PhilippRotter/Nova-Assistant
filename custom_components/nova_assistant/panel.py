@@ -38,6 +38,10 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_approval_draft_save)
     websocket_api.async_register_command(hass,ws_approval_draft_clear)
     websocket_api.async_register_command(hass,ws_dynamic_preview)
+    websocket_api.async_register_command(hass,ws_approval_active_get)
+    websocket_api.async_register_command(hass,ws_approval_activate)
+    websocket_api.async_register_command(hass,ws_approval_suspend)
+    websocket_api.async_register_command(hass,ws_approval_suggestions)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -622,7 +626,7 @@ async def ws_dynamic_preview(hass, connection, message):
         hypothetical_options = {**options, "approval_catalog":hypothetical}
         context = Context(user_id=connection.user.id)
         for rule in (*dependencies, Rule("dynamic_preview", "Preview", (), "read", (eid,))):
-            if not await allowed(hass, context, rule, hypothetical_options):
+            if not await allowed(hass, context, rule, hypothetical_options, preview=True):
                 raise ApprovalError("Permission denied")
         if profile_options(entry) != options or resolve_target(hass, catalog, request) != eid:
             raise ApprovalError("Configuration changed")
@@ -632,3 +636,112 @@ async def ws_dynamic_preview(hass, connection, message):
         connection.send_result(message["id"], {"status":"unresolved", "simulation":True})
     except Exception:
         connection.send_error(message["id"], "preview_unavailable", "Dynamic preview unavailable")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/approval_active_get"})
+@websocket_api.async_response
+async def ws_approval_active_get(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .approval_activation import active_digest
+    options=profile_options(entry)
+    raw=options.get("approval_catalog")
+    connection.send_result(message["id"],{"sha256":active_digest(options),
+        "status":"legacy" if raw is None else "suspended" if not raw.get("entity_permissions") else "active_read_only",
+        "allow_control":options["allow_control"]})
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/approval_activate",
+    vol.Required("revision"):vol.All(str,vol.Length(min=32,max=32)),
+    vol.Required("sha256"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Required("expected_active"):vol.Any(None,str),
+    vol.Required("confirm"):vol.In(["ACTIVATE_READ_ONLY"]),
+})
+@websocket_api.async_response
+async def ws_approval_activate(hass,connection,message):
+    """Explicit admin activation. Never grants executable writes."""
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .approval_drafts import draft_store,digest,DraftConflict
+    from .approval_activation import active_digest,build_active,commit_active
+    from .approvals import ApprovalError
+    store=draft_store(hass,entry.entry_id)
+    try:
+        async with store.lock:
+            saved=await store._read()
+            options=profile_options(entry)
+            if (saved["catalog"] is None or saved["revision"]!=message["revision"]
+                    or digest(saved["catalog"])!=message["sha256"]
+                    or active_digest(options)!=message["expected_active"]):
+                raise DraftConflict("Catalog changed")
+            active=build_active(hass,saved["catalog"],options)
+            commit_active(hass,entry,active)
+        connection.send_result(message["id"],{"status":"active_read_only","sha256":active_digest(active)})
+    except DraftConflict:
+        connection.send_error(message["id"],"conflict","Catalog changed; reload and review")
+    except (ApprovalError,Invalid):
+        connection.send_error(message["id"],"activation_blocked","Registry, migration or control prerequisite failed")
+    except Exception:
+        connection.send_error(message["id"],"activation_failed","Check active status before retrying")
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/approval_suspend",
+    vol.Required("expected_active"):str,
+    vol.Required("confirm"):vol.In(["SUSPEND_ALL"]),
+})
+@websocket_api.async_response
+async def ws_approval_suspend(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .approval_activation import active_digest,commit_active,suspended
+    from .approval_drafts import draft_store
+    store=draft_store(hass,entry.entry_id)
+    async with store.lock:
+        options=profile_options(entry)
+        if active_digest(options)!=message["expected_active"]:
+            connection.send_error(message["id"],"conflict","Active catalog changed")
+            return
+        updated=suspended(options)
+        commit_active(hass,entry,updated)
+    connection.send_result(message["id"],{"status":"suspended","sha256":active_digest(updated)})
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/approval_suggestions",
+    vol.Required("query"):vol.All(str,vol.Length(min=2,max=120)),
+    vol.Optional("offset",default=0):vol.All(int,vol.Range(min=0,max=4096)),
+})
+@websocket_api.async_response
+async def ws_approval_suggestions(hass,connection,message):
+    """Admin metadata only. Every proposal begins with no permission."""
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from homeassistant.helpers import device_registry as dr, area_registry as ar
+    from .approvals import SCALAR_DOMAINS
+    devices=dr.async_get(hass)
+    areas=ar.async_get(hass)
+    query=message["query"].casefold()
+    rows=[]
+    for row in er.async_get(hass).entities.values():
+        if row.domain not in SCALAR_DOMAINS|{"weather","calendar","todo","camera","button"} or row.disabled_by is not None:
+            continue
+        if not connection.user.permissions.check_entity(row.entity_id,"read"):
+            continue
+        device=devices.async_get(row.device_id) if row.device_id else None
+        area_id=row.area_id or (device.area_id if device else None)
+        area=areas.async_get_area(area_id) if area_id else None
+        state=hass.states.get(row.entity_id)
+        label=state.name if state is not None else row.name or row.original_name or row.entity_id
+        if query not in " ".join((row.entity_id,label,area.name if area else "")).casefold():
+            continue
+        rows.append({"entity_id":row.entity_id,"label":label,"area":area_id or "module:unassigned",
+                     "area_name":area.name if area else "", "platform":row.platform,"permission":"none"})
+    rows.sort(key=lambda r:r["entity_id"])
+    offset=message["offset"]
+    connection.send_result(message["id"],{"rows":rows[offset:offset+50],"total":len(rows)})
