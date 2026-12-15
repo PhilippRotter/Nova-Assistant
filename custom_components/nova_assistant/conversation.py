@@ -14,6 +14,10 @@ from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
 from .knowledge import answer_knowledge
+from .approvals import ApprovalError
+from .dynamic_query import parse_request
+from .dynamic_access import read_dynamic
+from .core import exact_read
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -42,7 +46,8 @@ class NovaConversation(ConversationEntity):
         outcome='unresolved'
         stage='eligibility'
         try:
-            rules=await eligible(self.hass,user_input.context,parse_rules(self.options["rules"]),self.options)
+            configured=parse_rules(self.options["rules"])
+            rules=await eligible(self.hass,user_input.context,configured,self.options)
             timings["eligibility_seconds"]=time.monotonic()-start
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             pending=self.provider.pending.pop(key)
@@ -93,6 +98,27 @@ class NovaConversation(ConversationEntity):
                     except (Invalid,QualityError):
                         outcome="data_unavailable"
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
+            elif ("approval_catalog" in self.options
+                  and not exact_read(user_input.text,{r.id:r for r in configured if r.enabled})
+                  and (request:=parse_request(user_input.text)) is not None):
+                stage="execution"
+                timings["source"]="dynamic_read"
+                timings["routing_seconds"]=0
+                try:
+                    result=await read_dynamic(self.hass,self.entry,user_input.context,request,self.options,configured,language)
+                    plan=[(result.route,None)]
+                    value=f"{result.value:.1f}"
+                    if language.startswith("de"):
+                        value=value.replace(".",",")
+                    answer=f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
+                    success=True
+                    outcome="success"
+                except ApprovalError:
+                    outcome="unresolved"
+                    answer=msg(language,"Keine eindeutige freigegebene Messquelle. Bitte nenne den Raum und gegebenenfalls das Gerät genauer.","No unique approved measurement source. Please specify the room and, if necessary, the device.")
+                except Invalid as err:
+                    outcome=failure_outcome(err,"execution")
+                    answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
             else:
                 history=[]
                 if self.options["history"]:
