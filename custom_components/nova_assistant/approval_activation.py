@@ -65,7 +65,9 @@ def registry_review(hass, draft, options):
     """Fingerprint current identities and legacy rules for an explicit review."""
     catalog=parse_catalog(canonical_draft(draft))
     bindings={eid:binding(hass,eid) for eid in sorted(all_binding_ids(catalog))}
-    return digest({"bindings":bindings,"rules":options["rules"],
+    groups={eid:group_members_match(hass,eid,a.members)
+            for eid,a in catalog.entries.items() if a.members}
+    return digest({"bindings":bindings,"groups":groups,"rules":options["rules"],
                    "allow_control":options["allow_control"],"exposure":options["exposure"]})
 
 
