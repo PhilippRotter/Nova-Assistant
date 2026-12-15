@@ -24,7 +24,15 @@ def binding(hass, eid):
 
 def active_digest(options):
     raw=options.get("approval_catalog")
-    return digest(raw) if raw is not None else None
+    return digest({"catalog":raw,"bindings":options.get("approval_registry_bindings")}) if raw is not None else None
+
+
+def registry_review(hass, draft, options):
+    """Fingerprint current identities and legacy rules for an explicit review."""
+    catalog=parse_catalog(canonical_draft(draft))
+    bindings={eid:binding(hass,eid) for eid in catalog.entries}
+    return digest({"bindings":bindings,"rules":options["rules"],
+                   "allow_control":options["allow_control"],"exposure":options["exposure"]})
 
 
 def build_active(hass, draft, options):
