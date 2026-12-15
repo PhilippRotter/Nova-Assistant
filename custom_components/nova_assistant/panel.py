@@ -497,7 +497,7 @@ async def ws_approval_preview(hass, connection, message):
         connection.send_error(message["id"], "invalid_catalog", "Catalog or rules invalid")
         return
     registry = er.async_get(hass)
-    missing, disabled, unavailable, groups_to_verify = [], [], [], []
+    missing, disabled, unavailable, groups_to_verify, invalid_primaries = [], [], [], [], []
     for eid, approval in catalog.entries.items():
         row = registry.async_get(eid)
         state = hass.states.get(eid)
@@ -507,6 +507,8 @@ async def ws_approval_preview(hass, connection, message):
             disabled.append(eid)
         if state is None or state.state in ("unknown", "unavailable"):
             unavailable.append(eid)
+        if approval.primary_measurement and (state is None or state.attributes.get("device_class")!=approval.primary_measurement):
+            invalid_primaries.append(eid)
         # Some integrations do not expose complete membership in state.
         # A preview never certifies group writes; nested/indirect membership
         # and execution-time verification belong to the action implementation.
@@ -524,6 +526,7 @@ async def ws_approval_preview(hass, connection, message):
         "missing_registry": sorted(missing),
         "disabled": sorted(disabled),
         "unavailable": sorted(unavailable),
+        "invalid_primaries": sorted(invalid_primaries),
         "groups_to_verify": sorted(groups_to_verify),
         "group_members_mismatch": sorted(eid for eid in groups_to_verify if not catalog.entries[eid].members or not group_members_match(hass,eid,catalog.entries[eid].members)),
         "migration_gaps": gaps,
