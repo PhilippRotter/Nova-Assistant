@@ -37,6 +37,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_approval_draft_get)
     websocket_api.async_register_command(hass,ws_approval_draft_save)
     websocket_api.async_register_command(hass,ws_approval_draft_clear)
+    websocket_api.async_register_command(hass,ws_dynamic_preview)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -578,3 +579,53 @@ async def ws_approval_draft_clear(hass, connection, message):
         connection.send_error(message["id"], "conflict", "Draft changed; reload and review")
     except Exception:
         connection.send_error(message["id"], "draft_unavailable", "Local draft could not be cleared")
+
+
+@websocket_api.websocket_command({
+    "type": "nova_assistant/dynamic_preview",
+    vol.Required("text"): vol.All(str, vol.Length(min=1, max=350)),
+})
+@websocket_api.async_response
+async def ws_dynamic_preview(hass, connection, message):
+    """Simulate resolution on the saved local draft; no values or permissions changed."""
+    entry = profile_entry(hass, connection, message)
+    if not entry:
+        return
+    from homeassistant.core import Context
+    from .approval_drafts import draft_store
+    from .approvals import ApprovalError, parse_catalog
+    from .dynamic_query import parse_request
+    from .dynamic_access import resolve_target, legacy_dependencies
+    from .core import exact_read, Rule
+    from .executor import allowed
+    try:
+        stored = await draft_store(hass, entry.entry_id).get()
+        if stored["catalog"] is None:
+            raise ApprovalError("No draft")
+        options = profile_options(entry)
+        rules = parse_rules(options["rules"])
+        request = parse_request(message["text"])
+        # Exact legacy aliases retain priority in the conversation path.
+        if exact_read(message["text"], {r.id:r for r in rules if r.enabled}):
+            connection.send_result(message["id"], {"status":"legacy_priority", "simulation":True})
+            return
+        if request is None:
+            connection.send_result(message["id"], {"status":"unsupported", "simulation":True})
+            return
+        hypothetical = {**stored["catalog"], "status":"active"}
+        catalog = parse_catalog(hypothetical)
+        eid = resolve_target(hass, catalog, request)
+        dependencies = legacy_dependencies(rules, eid)
+        hypothetical_options = {**options, "approval_catalog":hypothetical}
+        context = Context(user_id=connection.user.id)
+        for rule in (*dependencies, Rule("dynamic_preview", "Preview", (), "read", (eid,))):
+            if not await allowed(hass, context, rule, hypothetical_options):
+                raise ApprovalError("Permission denied")
+        if profile_options(entry) != options or resolve_target(hass, catalog, request) != eid:
+            raise ApprovalError("Configuration changed")
+        connection.send_result(message["id"], {"status":"resolved", "simulation":True,
+                                               "entity_id":eid, "measurement":request.measurement})
+    except (ApprovalError, Invalid, TypeError):
+        connection.send_result(message["id"], {"status":"unresolved", "simulation":True})
+    except Exception:
+        connection.send_error(message["id"], "preview_unavailable", "Dynamic preview unavailable")
