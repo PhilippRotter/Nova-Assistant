@@ -84,3 +84,26 @@ class DynamicAccessTest(IsolatedAsyncioTestCase):
         with self.assertRaises(ApprovalError):
             legacy_dependencies(special,self.eid)
         self.hass.services.async_call.assert_not_awaited()
+
+
+    async def test_atmospheric_pressure_and_technical_pressure_separation(self):
+        self.profile=Profile(self.eid,"room",("Room",),("First",),("Barometer",),("pressure",))
+        self.request=Request("pressure","room")
+        self.state.attributes={"device_class":"atmospheric_pressure","unit_of_measurement":"hPa"}
+        self.state.state="936.8"
+        self.assertEqual((await self.read()).value,936.8)
+        self.state.attributes["device_class"]="pressure"
+        with self.assertRaises(Invalid):
+            await self.read()
+
+    async def test_legacy_quality_read_reused_without_generic_fallback(self):
+        rules=parse_rules([{"id":"temp","label":"Temp","entities":[self.eid],
+            "quality":{"unit":"°C","minimum":-5,"maximum":50,"tolerance":2,
+                "sources":[{"entity_id":self.eid,"clock":"reported","max_age":60,"kind":"measured"}]}}])
+        result=await self.read(rules)
+        self.assertEqual(result.route,"temp")
+        self.assertIn("21",result.answer)
+        self.state.last_reported-=timedelta(minutes=10)
+        with self.assertRaises(Invalid):
+            await self.read(rules)
+        self.hass.services.async_call.assert_not_awaited()
