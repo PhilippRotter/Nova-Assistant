@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.18 – Phase 3: Gruppenmigration korrigieren
+
+- Explizit freigegebene native Sensor- und Binärsensorgruppen sowie Lightener-Lichtgruppen werden mit überprüfter flacher Mitgliedschaft als Leseziele unterstützt. Gruppenmitglieder erhalten keine Einzelrechte.
+- Die Registry- und Gruppenprüfung bestehender Leserouten erfolgt bereits vor der Katalogaktivierung; Migrationsblocker erscheinen in der Vorschau.
+- Kein neuer Schreibzugriff und keine automatische Freigabe.
+
 ## 0.1.17 – Phase 3: dynamische Lese-Architektur und lokaler Freigabekatalog (Teststand)
 
 - Private, inaktive Katalogentwürfe mit Registry-Vorschlägen, Einzelrechten, Vorschau, Import/Export und Revisionsschutz.
