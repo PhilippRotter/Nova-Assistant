@@ -157,7 +157,7 @@ class NovaConversation(ConversationEntity):
                     value=f"{result.value:.1f}"
                     if language.startswith("de"):
                         value=value.replace(".",",")
-                    answer=f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
+                    answer=result.answer or f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
                     success=True
                     outcome="success"
                 except ApprovalError:
