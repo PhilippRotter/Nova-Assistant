@@ -21,6 +21,8 @@ def canonical_draft(raw):
                        group_members_do_not_inherit_permission=True)
         if approval.guard:
             row["implementation_guard"] = approval.guard
+        if approval.primary_measurement:
+            row["primary_measurement"] = approval.primary_measurement
         entries[eid] = row
     return {"schema": SCHEMA, "status": "draft_not_active",
             "default_permission": "none", "entity_permissions": entries}
