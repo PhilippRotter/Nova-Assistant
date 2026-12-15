@@ -609,6 +609,9 @@ async def ws_dynamic_preview(hass, connection, message):
     from .approvals import ApprovalError, parse_catalog
     from .dynamic_query import parse_request
     from .dynamic_access import resolve_target, legacy_dependencies
+    from .dynamic_access import profiles
+    from .dynamic_history import parse_dynamic_history
+    from .semantic_query import candidate as semantic_candidate
     from .core import exact_read, Rule
     from .executor import allowed
     try:
@@ -624,7 +627,12 @@ async def ws_dynamic_preview(hass, connection, message):
         if match_history(message["text"], configured, dt_util.now()) or exact_read(message["text"], configured):
             connection.send_result(message["id"], {"status":"legacy_priority", "simulation":True})
             return
-        request = parse_request(message["text"])
+        historical=parse_dynamic_history(message["text"],dt_util.now())
+        semantic=False
+        request=historical.request if historical else parse_request(message["text"])
+        if request is None:
+            request=semantic_candidate(message["text"],profiles(hass))
+            semantic=request is not None
         if request is None:
             connection.send_result(message["id"], {"status":"unsupported", "simulation":True})
             return
@@ -632,6 +640,8 @@ async def ws_dynamic_preview(hass, connection, message):
         catalog = parse_catalog(hypothetical)
         eid = resolve_target(hass, catalog, request)
         dependencies = legacy_dependencies(rules, eid)
+        if historical and any(r.history_phrases or r.history_topics or r.history_sources for r in dependencies):
+            raise ApprovalError("Dedicated history rule required")
         hypothetical_options = {**options, "approval_catalog":hypothetical}
         context = Context(user_id=connection.user.id)
         for rule in (*dependencies, Rule("dynamic_preview", "Preview", (), "read", (eid,))):
@@ -639,8 +649,12 @@ async def ws_dynamic_preview(hass, connection, message):
                 raise ApprovalError("Permission denied")
         if profile_options(entry) != options or resolve_target(hass, catalog, request) != eid:
             raise ApprovalError("Configuration changed")
-        connection.send_result(message["id"], {"status":"resolved", "simulation":True,
-                                               "entity_id":eid, "measurement":request.measurement})
+        response={"status":"resolved", "simulation":True, "entity_id":eid, "measurement":request.measurement}
+        if semantic:
+            response["classification_pending"]=True
+        if historical:
+            response["period"]={"start":historical.window.start.isoformat(),"end":historical.window.end.isoformat(),"aggregation":historical.aggregation}
+        connection.send_result(message["id"],response)
     except (ApprovalError, Invalid, TypeError):
         connection.send_result(message["id"], {"status":"unresolved", "simulation":True})
     except Exception:
