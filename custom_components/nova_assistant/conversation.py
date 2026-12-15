@@ -38,6 +38,7 @@ class NovaConversation(ConversationEntity):
     def supported_languages(self):
         return ["de","en"]
     async def _async_handle_message(self,user_input:ConversationInput,chat_log:ChatLog)->ConversationResult:
+        options={**DEFAULTS,**self.entry.data,**self.entry.options}
         language=user_input.language or "de"
         start=time.monotonic()
         answer=msg(language,"Ich konnte die Anfrage nicht sicher zuordnen. Was genau möchtest du wissen?","I could not identify the request safely. What do you mean?")
@@ -48,12 +49,12 @@ class NovaConversation(ConversationEntity):
         outcome='unresolved'
         stage='eligibility'
         try:
-            configured=parse_rules(self.options["rules"])
-            rules=await eligible(self.hass,user_input.context,configured,self.options)
+            configured=parse_rules(options["rules"])
+            rules=await eligible(self.hass,user_input.context,configured,options)
             # Recognize configured legacy targets even when permission filtering
             # removed them. Never reinterpret a denied exact/historical request.
             configured_enabled={r.id:r for r in configured if r.enabled}
-            strict_catalog="approval_catalog" in self.options
+            strict_catalog="approval_catalog" in options
             legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
@@ -74,7 +75,7 @@ class NovaConversation(ConversationEntity):
                         raise Invalid("Confirmed target changed or is no longer allowed")
                     plan=[(previous.id,value)]
                     stage="execution"
-                    answer=await execute(self.hass,user_input.context,previous,value,self.options,user_input.text,language,confirmed=True,quality_details=quality_details)
+                    answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
             elif (historical:=match_history(user_input.text,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
@@ -90,7 +91,7 @@ class NovaConversation(ConversationEntity):
                     rule=rules[historical.route]
                     plan=[(rule.id,None)]
                     try:
-                        result=await read_history(self.hass,self.entry,user_input.context,rule,historical.window,historical.aggregation,self.options)
+                        result=await read_history(self.hass,self.entry,user_input.context,rule,historical.window,historical.aggregation,options)
                         quality_details.append({"route":rule.id,"status":"history_"+result["status"],"coverage":result["coverage"],"missing_hour_count":result["missing_hour_count"],"covered_seconds":result["covered_seconds"],"requested_seconds":result["requested_seconds"],"sources":[{"entity":eid,"status":"history_source"} for eid in result["sources"]]})
                         if result["value"] is None:
                             raise QualityError("statistics_unavailable")
@@ -116,7 +117,7 @@ class NovaConversation(ConversationEntity):
                 timings["source"]="dynamic_history"
                 timings["routing_seconds"]=0
                 try:
-                    result=await read_dynamic_history(self.hass,self.entry,user_input.context,query,self.options,configured)
+                    result=await read_dynamic_history(self.hass,self.entry,user_input.context,query,options,configured)
                     plan=[(result["route"],None)]
                     if result["value"] is None:
                         raise QualityError("statistics_unavailable")
@@ -151,7 +152,7 @@ class NovaConversation(ConversationEntity):
                             timings["routing_seconds"]=time.monotonic()-started
                             timings["source"]="semantic_measurement"
                         stage="execution"
-                    result=await read_dynamic(self.hass,self.entry,user_input.context,request,self.options,configured,language)
+                    result=await read_dynamic(self.hass,self.entry,user_input.context,request,options,configured,language)
                     plan=[(result.route,None)]
                     value=f"{result.value:.1f}"
                     if language.startswith("de"):
@@ -167,8 +168,8 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
             else:
                 history=[]
-                if self.options["history"]:
-                    history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-self.options["history"]:]
+                if options["history"]:
+                    history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-options["history"]:]
                 stage="routing"
                 route_start=time.monotonic()
                 try:
@@ -181,7 +182,7 @@ class NovaConversation(ConversationEntity):
                         if type(metrics.get(field)) is int:
                             timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
                 stage="execution"
-                if plan[0][0]=="knowledge" and self.options["allow_knowledge"] and knowledge_safe(user_input.text):
+                if plan[0][0]=="knowledge" and options["allow_knowledge"] and knowledge_safe(user_input.text):
                     answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
                     success=True
                     outcome="success"
@@ -195,7 +196,7 @@ class NovaConversation(ConversationEntity):
                     except Invalid:
                         rid,value=plan[0]
                         rule=rules[rid]
-                        if (len(plan)==1 and self.options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS and explicit_control(user_input.text)):
+                        if (len(plan)==1 and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS and explicit_control(user_input.text)):
                             answer=question(self.hass,rule,value,language)
                             self.provider.pending.set(key,rule,value)
                             confirm=True
@@ -209,7 +210,7 @@ class NovaConversation(ConversationEntity):
                         completed=0
                         for clause,(rid,value) in zip(clauses,plan):
                             try:
-                                result=await execute(self.hass,user_input.context,rules[rid],value,self.options,clause,language,quality_details=quality_details)
+                                result=await execute(self.hass,user_input.context,rules[rid],value,options,clause,language,quality_details=quality_details)
                             except Exception as err:
                                 success=False
                                 outcome=failure_outcome(err,"execution")
