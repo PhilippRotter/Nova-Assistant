@@ -1,0 +1,129 @@
+"""Trusted HA registry adapter and bounded dynamic scalar reads.
+
+No service calls, model-selected entity identifiers or attribute access.
+Only the four explicitly supported numeric device classes are handled here.
+"""
+from dataclasses import dataclass
+import hashlib
+
+from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er, floor_registry as fr
+from homeassistant.util import dt as dt_util
+
+from .approvals import ApprovalError, Profile, parse_catalog
+from .core import Invalid, Rule, finite
+from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request
+from .executor import allowed
+
+
+def labels(*values):
+    return tuple(dict.fromkeys(v.strip() for v in values
+                               if isinstance(v, str) and 0 < len(v.strip()) <= 120))
+
+
+def profiles(hass):
+    """Include denied, disabled and unavailable registry rows in ambiguity checks.
+
+    Prefer live device class, otherwise use registered metadata. No label-based
+    guess of the measurement type and no unregistered entity as a target.
+    """
+    entities = er.async_get(hass)
+    devices = dr.async_get(hass)
+    areas = ar.async_get(hass)
+    floors = fr.async_get(hass)
+    for row in entities.entities.values():
+        if not row.entity_id.startswith("sensor."):
+            continue
+        state = hass.states.get(row.entity_id)
+        kind = (state.attributes.get("device_class") if state is not None else None)
+        kind = kind or getattr(row, "device_class", None) or getattr(row, "original_device_class", None)
+        if kind not in MEASUREMENTS:
+            continue
+        device = devices.async_get(row.device_id) if row.device_id else None
+        area_id = row.area_id or (device.area_id if device else None)
+        area = areas.async_get_area(area_id) if area_id else None
+        if area is None:
+            continue
+        floor_id = getattr(area, "floor_id", None)
+        floor = floors.async_get_floor(floor_id) if floor_id else None
+        yield Profile(
+            row.entity_id, area_id,
+            labels(area.name, *(getattr(area, "aliases", ()) or ())),
+            labels(floor.name, *(getattr(floor, "aliases", ()) or ())) if floor else (),
+            labels(row.name, row.original_name, state.name if state is not None else None,
+                   *(getattr(row, "aliases", ()) or ()),
+                   getattr(device, "name_by_user", None), getattr(device, "name", None)),
+            (kind,),
+        )
+
+
+def resolve_target(hass, catalog, request):
+    eid = resolve_request(catalog, profiles(hass), request)
+    row = er.async_get(hass).async_get(eid)
+    if row is None or row.disabled_by is not None:
+        raise ApprovalError("Target not available")
+    return eid
+
+
+def legacy_dependencies(rules, eid):
+    """Do not bypass a dedicated legacy quality profile or rule restriction."""
+    related = tuple(r for r in rules if eid in r.required_entities)
+    if any(not r.enabled or r.operation != "read" or r.entities != (eid,)
+           or r.quality or r.operand_quality or r.attribute or r.factor != 1
+           or r.response_template for r in related):
+        raise ApprovalError("Target requires a dedicated verified profile")
+    return related
+
+
+@dataclass(frozen=True)
+class DynamicRead:
+    route: str
+    label: str
+    value: float
+    unit: str
+    reported: str
+
+
+async def read_dynamic(hass, entry, context, request, options, rules, language):
+    """Check permissions, current configuration and fresh registry target.
+
+    The scalar response is built without calling a service or sending a value
+    to the model. The HA report time is not asserted to be the measurement time.
+    """
+    from .const import DEFAULTS
+
+    catalog = parse_catalog(options.get("approval_catalog"))
+    eid = resolve_target(hass, catalog, request)
+    dependencies = legacy_dependencies(rules, eid)
+    route = "dynamic_" + hashlib.sha256(eid.encode()).hexdigest()[:20]
+    check = Rule(route, "Dynamic measurement", (), "read", (eid,))
+    for rule in (*dependencies, check):
+        if not await allowed(hass, context, rule, options):
+            raise Invalid("Permission denied")
+    if {**DEFAULTS, **entry.data, **entry.options} != options:
+        raise Invalid("Permission denied")
+    # No await from here until returning the result. Recheck profile and row
+    # after asynchronous user authorization, including changes in ambiguity.
+    if resolve_target(hass, catalog, request) != eid:
+        raise Invalid("Permission denied")
+    state = hass.states.get(eid)
+    if state is None or state.state in ("unknown", "unavailable"):
+        raise Invalid("Unavailable entity")
+    if state.attributes.get("device_class") != request.measurement:
+        raise Invalid("Unavailable data")
+    unit = state.attributes.get("unit_of_measurement")
+    if unit not in UNITS[request.measurement]:
+        raise Invalid("Source units differ")
+    number = finite(state.state)
+    if request.measurement in ("humidity", "battery") and not 0 <= number <= 100:
+        raise Invalid("Unavailable data")
+    if request.measurement == "pressure" and number <= 0:
+        raise Invalid("Unavailable data")
+    stamp = getattr(state, "last_reported", None) or state.last_updated
+    age = (dt_util.utcnow() - stamp).total_seconds()
+    max_age = 7 * 86400 if request.measurement == "battery" else 86400
+    if age < -60 or age > max_age:
+        raise Invalid("State is too old")
+    label = LABELS[request.measurement][0 if language.startswith("de") else 1]
+    # Use the trusted registry name in the response, not a model guess.
+    label = f"{label} – {state.name[:100]}"
+    return DynamicRead(route, label, number, unit, dt_util.as_local(stamp).strftime("%d.%m. %H:%M"))
