@@ -63,7 +63,18 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.group_members_expected?.length)row.append(this.node('p',t('Gruppe: Mitglieder erhalten keine Einzelrechte','Group: no individual member permissions')));
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
-        select.disabled=busy;rows.append(row);
+        select.disabled=busy;
+        if(id.startsWith('sensor.')&&!item.implementation_guard&&!item.group_members_expected?.length&&!item.area.startsWith('module:')){
+          const primary=this.pick(row,t('Primäre Messquelle im Raum','Primary measurement in room'),[['',t('Keine Festlegung','No selection')],['temperature',t('Temperatur','Temperature')],['humidity',t('Luftfeuchtigkeit','Humidity')],['pressure',t('Luftdruck','Air pressure')],['battery',t('Batteriestand','Battery level')]],item.primary_measurement||'',v=>{
+            try{
+              const raw=readEditor(),entry=raw.entity_permissions[id];
+              if(v&&Object.entries(raw.entity_permissions).some(([other,r])=>other!==id&&r.area===entry.area&&r.primary_measurement===v))throw Error(t('Für diesen Raum ist bereits eine primäre Quelle festgelegt','A primary source already exists for this room'));
+              if(v)entry.primary_measurement=v;else delete entry.primary_measurement;
+              editor.value=JSON.stringify(raw,null,2);invalidate();status.textContent=t('Geändert – erneut prüfen','Changed – review again');
+            }catch(e){status.textContent=e.message||'Error';refreshRows();}
+          });primary.disabled=busy;
+        }
+        rows.append(row);
       }
     };
     const actions=this.node('div');actions.className='actions';
@@ -85,6 +96,7 @@ class NovaAssistantPanel extends HTMLElement {
           [t('Nicht verfügbar','Unavailable')]:r.unavailable,
           [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify,
           [t('Gruppenmitgliedschaft abweichend','Group membership mismatch')]:r.group_members_mismatch,
+          [t('Ungültige primäre Messquellen','Invalid primary sources')]:r.invalid_primaries,
           [t('Migrationslücken','Migration gaps')]:r.migration_gaps
         },null,2);
         output.hidden=false;status.textContent=t('Geprüft – noch nicht gespeichert oder aktiviert','Reviewed – not saved or activated');});
@@ -172,9 +184,10 @@ class NovaAssistantPanel extends HTMLElement {
         [t('Nicht verfügbar','Unavailable')]:r.unavailable,
         [t('Migrationslücken','Migration gaps')]:r.migration_gaps,
         [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify,
-          [t('Gruppenmitgliedschaft abweichend','Group membership mismatch')]:r.group_members_mismatch
+          [t('Gruppenmitgliedschaft abweichend','Group membership mismatch')]:r.group_members_mismatch,
+          [t('Ungültige primäre Messquellen','Invalid primary sources')]:r.invalid_primaries
       },null,2);activationOutput.hidden=false;
-      if(activeState.allow_control||r.missing_registry?.length||r.migration_gaps?.length||!r.registry_sha256)
+      if(activeState.allow_control||r.missing_registry?.length||r.migration_gaps?.length||r.invalid_primaries?.length||!r.registry_sha256)
         throw Error(t('Aktivierungsvoraussetzungen fehlen','Activation prerequisites failed'));
       activationReview={revision,sha256:r.sha256,registry_sha256:r.registry_sha256,expected_active:activeState.sha256};
       activeStatus.textContent=t('Geprüft – noch nicht aktiviert','Reviewed – not activated');
