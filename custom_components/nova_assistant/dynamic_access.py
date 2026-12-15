@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from .approvals import ApprovalError, Profile, parse_catalog
 from .core import Invalid, Rule, finite
-from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request
+from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request, measurement_kind
 from .executor import allowed
 
 
@@ -36,6 +36,7 @@ def profiles(hass):
         state = hass.states.get(row.entity_id)
         kind = (state.attributes.get("device_class") if state is not None else None)
         kind = kind or getattr(row, "device_class", None) or getattr(row, "original_device_class", None)
+        kind = measurement_kind(kind)
         if kind not in MEASUREMENTS:
             continue
         device = devices.async_get(row.device_id) if row.device_id else None
@@ -108,7 +109,7 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     state = hass.states.get(eid)
     if state is None or state.state in ("unknown", "unavailable"):
         raise Invalid("Unavailable entity")
-    if state.attributes.get("device_class") != request.measurement:
+    if measurement_kind(state.attributes.get("device_class")) != request.measurement:
         raise Invalid("Unavailable data")
     unit = state.attributes.get("unit_of_measurement")
     if unit not in UNITS[request.measurement]:
