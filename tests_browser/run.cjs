@@ -20,6 +20,10 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
+      if(msg.type==='nova_assistant/approval_draft_get')return {revision:null,catalog:null};
+      if(msg.type==='nova_assistant/approval_preview')return {status:'preview_only',sha256:'a'.repeat(64),read:1,control:0,missing_registry:[],disabled:[],unavailable:[],groups_to_verify:[],migration_gaps:[]};
+      if(msg.type==='nova_assistant/approval_draft_save'){window.approvalSave=msg;return {revision:'1'.repeat(32),catalog:msg.catalog};}
+      if(msg.type==='nova_assistant/approval_draft_clear'){window.approvalClear=msg;return {revision:'2'.repeat(32),catalog:null};}
       if(msg.type==='nova_assistant/clear_diagnostics')return {};
       throw Error('Unexpected request '+msg.type);
     }};
@@ -76,6 +80,32 @@ const path=require('node:path');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'mobile horizontal overflow');
   await page.getByRole('tab',{name:'Diagnose',exact:true}).click();
   await page.getByText('Lokale Diagnose',{exact:true}).waitFor();
+  await page.getByRole('tab',{name:'Freigaben',exact:true}).click();
+  await page.getByRole('button',{name:'Gespeicherten Entwurf laden'}).click();
+  await page.getByText('Noch kein gespeicherter Entwurf',{exact:true}).waitFor();
+  const draft={schema:'nova.phase3.approval_draft.v1',status:'draft_not_active',default_permission:'none',entity_permissions:{'sensor.example':{area:'room',permission:'read'}}};
+  const editor=page.getByLabel('Freigabekatalog (JSON-Entwurf)',{exact:true});
+  await editor.fill(JSON.stringify(draft));
+  const saveDraft=page.getByRole('button',{name:'Entwurf lokal speichern',exact:true});
+  assert.equal(await saveDraft.isEnabled(),false);
+  await page.getByRole('button',{name:'Katalog prüfen',exact:true}).click();
+  await page.getByText('Geprüft – noch nicht gespeichert oder aktiviert',{exact:true}).waitFor();
+  assert.equal(await saveDraft.isEnabled(),true);
+  await editor.fill(JSON.stringify({...draft,extra:'changed'}));
+  assert.equal(await saveDraft.isEnabled(),false);
+  await editor.fill(JSON.stringify(draft));
+  await page.getByRole('button',{name:'Katalog prüfen',exact:true}).click();
+  await page.getByText('Geprüft – noch nicht gespeichert oder aktiviert',{exact:true}).waitFor();
+  page.once('dialog',d=>d.accept());
+  await saveDraft.click();
+  await page.getByText('Entwurf lokal gespeichert – keine neuen aktiven Rechte',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.approvalSave.expected_revision),null);
+  assert.equal(await page.evaluate(()=>window.approvalSave.catalog.status),'draft_not_active');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Gespeicherten Entwurf löschen',exact:true}).click();
+  await page.getByText('Entwurf gelöscht',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.approvalClear.expected_revision),'1'.repeat(32));
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'approval mobile overflow');
   assert.deepEqual(failures,[]);
   console.log('PASS: mobile browser render, edit/save, invalid JSON guard and scored model comparison');
  }finally{await browser.close();}
