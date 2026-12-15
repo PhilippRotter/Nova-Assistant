@@ -84,6 +84,7 @@ class NovaAssistantPanel extends HTMLElement {
           [t('Deaktiviert','Disabled')]:r.disabled,
           [t('Nicht verfügbar','Unavailable')]:r.unavailable,
           [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify,
+          [t('Gruppenmitgliedschaft abweichend','Group membership mismatch')]:r.group_members_mismatch,
           [t('Migrationslücken','Migration gaps')]:r.migration_gaps
         },null,2);
         output.hidden=false;status.textContent=t('Geprüft – noch nicht gespeichert oder aktiviert','Reviewed – not saved or activated');});
@@ -170,7 +171,8 @@ class NovaAssistantPanel extends HTMLElement {
         [t('Deaktiviert','Disabled')]:r.disabled,
         [t('Nicht verfügbar','Unavailable')]:r.unavailable,
         [t('Migrationslücken','Migration gaps')]:r.migration_gaps,
-        [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify
+        [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify,
+          [t('Gruppenmitgliedschaft abweichend','Group membership mismatch')]:r.group_members_mismatch
       },null,2);activationOutput.hidden=false;
       if(activeState.allow_control||r.missing_registry?.length||r.migration_gaps?.length||!r.registry_sha256)
         throw Error(t('Aktivierungsvoraussetzungen fehlen','Activation prerequisites failed'));
