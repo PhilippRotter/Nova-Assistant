@@ -16,7 +16,8 @@ from .data_quality import QualityError
 from .knowledge import answer_knowledge
 from .approvals import ApprovalError
 from .dynamic_query import parse_request
-from .dynamic_access import read_dynamic
+from .dynamic_access import read_dynamic, profiles
+from .semantic_query import candidate as semantic_candidate
 from .core import exact_read
 _LOGGER=logging.getLogger(__name__)
 
@@ -110,11 +111,22 @@ class NovaConversation(ConversationEntity):
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
             elif (strict_catalog and not legacy_exact
-                  and (request:=parse_request(user_input.text)) is not None):
+                  and ((request:=parse_request(user_input.text)) is not None
+                       or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None)):
                 stage="execution"
                 timings["source"]="dynamic_read"
                 timings["routing_seconds"]=0
                 try:
+                    if parse_request(user_input.text) is None:
+                        stage="routing"
+                        started=time.monotonic()
+                        try:
+                            if not await self.provider.classify_measurement(user_input.text,request.measurement):
+                                raise ApprovalError("Unresolved measurement request")
+                        finally:
+                            timings["routing_seconds"]=time.monotonic()-started
+                            timings["source"]="semantic_measurement"
+                        stage="execution"
                     result=await read_dynamic(self.hass,self.entry,user_input.context,request,self.options,configured,language)
                     plan=[(result.route,None)]
                     value=f"{result.value:.1f}"
