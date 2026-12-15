@@ -24,6 +24,48 @@ class NovaAssistantPanel extends HTMLElement {
       ()=>invalidate(),'textarea');editor.style.minHeight='180px';
     editor.spellcheck=false;editor.maxLength=4000000;
     sec.insertBefore(fileLabel,editor.parentElement);
+    const entries=this.node('details');
+    entries.append(this.node('summary',t('Entitäten einzeln bearbeiten','Edit individual entities')));
+    const filter=this.field(entries,t('Entitäten oder Räume filtern','Filter entities or rooms'),'',()=>{});
+    const rows=this.node('div'),pageInfo=this.node('p');pageInfo.className='muted';
+    let page=0;
+    const pager=this.node('div');pager.className='actions';
+    const prev=this.button(t('Zurück','Previous'),()=>{page=Math.max(0,page-1);refreshRows();});
+    const next=this.button(t('Weiter','Next'),()=>{page++;refreshRows();});
+    pager.append(prev,next);entries.append(pageInfo,rows,pager);sec.append(entries);
+    filter.oninput=()=>{page=0;refreshRows();};
+    function changePermission(eid,permission){
+      const raw=readEditor(),item=raw.entity_permissions[eid];
+      if(!item||busy)return;
+      if(permission==='none')delete raw.entity_permissions[eid];
+      else raw.entity_permissions[eid]={...item,permission};
+      // The server canonicalizes permission entries; remove stale redundant
+      // summaries from full external exports after editing the actual rights.
+      delete raw.areas;delete raw.counts;
+      editor.value=JSON.stringify(raw,null,2);invalidate();
+      status.textContent=t('Geändert – erneut prüfen','Changed – review again');
+    }
+    const refreshRows=()=>{
+      rows.replaceChildren();
+      let values=[];
+      try{
+        const raw=readEditor();
+        if(raw.entity_permissions&&typeof raw.entity_permissions==='object'&&!Array.isArray(raw.entity_permissions))
+          values=Object.entries(raw.entity_permissions).filter(([id,item])=>item&&typeof item==='object'&&typeof item.area==='string'&&(id+' '+item.area).toLowerCase().includes(filter.value.toLowerCase())).sort(([a],[b])=>a.localeCompare(b));
+      }catch(e){}
+      const size=30;
+      page=Math.min(page,Math.max(0,Math.ceil(values.length/size)-1));
+      pageInfo.textContent=values.length?t('Treffer: ','Matches: ')+values.length+' · '+(page*size+1)+'–'+Math.min(values.length,(page+1)*size):t('Keine passenden Entitäten','No matching entities');
+      prev.disabled=busy||page===0;next.disabled=busy||(page+1)*size>=values.length;filter.disabled=busy;
+      for(const [id,item] of values.slice(page*size,(page+1)*size)){
+        const row=this.node('div');row.className='test-row';
+        row.append(this.node('strong',id),this.node('p',item.area));
+        if(item.group_members_expected?.length)row.append(this.node('p',t('Gruppe: Mitglieder erhalten keine Einzelrechte','Group: no individual member permissions')));
+        if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
+        const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
+        select.disabled=busy;rows.append(row);
+      }
+    };
     const actions=this.node('div');actions.className='actions';
     const load=this.button(t('Gespeicherten Entwurf laden','Load saved draft'),async()=>{
       await run(async()=>{const r=await this._hass.callWS({type:'nova_assistant/approval_draft_get'});
@@ -74,6 +116,7 @@ class NovaAssistantPanel extends HTMLElement {
       load.disabled=busy;editor.disabled=busy;file.disabled=busy;
       check.disabled=busy||!loaded||!editor.value.trim();save.disabled=busy||!loaded||!review;
       exp.disabled=busy||!saved;clear.disabled=busy||!loaded||!saved;
+      refreshRows();
     }
     function invalidate(){review=null;output.hidden=true;sync();}
     async function run(fn){
