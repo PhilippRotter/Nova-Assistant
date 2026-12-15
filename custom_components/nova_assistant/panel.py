@@ -33,6 +33,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_profile_status)
     websocket_api.async_register_command(hass,ws_history_preview)
     websocket_api.async_register_command(hass,ws_quality_snapshot)
+    websocket_api.async_register_command(hass,ws_approval_preview)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -462,3 +463,52 @@ async def ws_quality_snapshot(hass,connection,message):
         connection.send_result(message["id"],{"checked_at":dt_util.utcnow().isoformat(),"rows":rows})
     except Exception:
         connection.send_error(message["id"],"quality_unavailable","Quality snapshot unavailable")
+
+
+@websocket_api.websocket_command({"type": "nova_assistant/approval_preview", vol.Required("catalog"): dict})
+@websocket_api.async_response
+async def ws_approval_preview(hass, connection, message):
+    """Admin-only local audit; never stores, activates or executes a catalog."""
+    if not connection.user.is_admin:
+        connection.send_error(message["id"], "unauthorized", "Admin required")
+        return
+    entry = entry_for(hass)
+    if not entry:
+        connection.send_error(message["id"], "not_configured", "Configure integration first")
+        return
+    from .approvals import ApprovalError, parse_catalog
+    try:
+        catalog = parse_catalog(message["catalog"])
+        rules = parse_rules(profile_options(entry)["rules"])
+    except (ApprovalError, Invalid, TypeError):
+        connection.send_error(message["id"], "invalid_catalog", "Catalog or rules invalid")
+        return
+    registry = er.async_get(hass)
+    missing, disabled, unavailable, groups_to_verify = [], [], [], []
+    for eid, approval in catalog.entries.items():
+        row = registry.async_get(eid)
+        state = hass.states.get(eid)
+        if row is None:
+            missing.append(eid)
+        elif row.disabled_by is not None:
+            disabled.append(eid)
+        if state is None or state.state in ("unknown", "unavailable"):
+            unavailable.append(eid)
+        # Some integrations do not expose complete membership in state.
+        # A preview never certifies group writes; nested/indirect membership
+        # and execution-time verification belong to the action implementation.
+        if approval.members or (row is not None and row.platform == "group"):
+            groups_to_verify.append(eid)
+    gaps = [{"route": r.id, "missing": catalog.missing(r.required_entities)}
+            for r in rules if r.enabled and catalog.missing(r.required_entities)]
+    connection.send_result(message["id"], {
+        "status": "preview_only",
+        "catalog_status": catalog.status,
+        "read": sum(a.permission == "read" for a in catalog.entries.values()),
+        "control": sum(a.permission == "control" for a in catalog.entries.values()),
+        "missing_registry": sorted(missing),
+        "disabled": sorted(disabled),
+        "unavailable": sorted(unavailable),
+        "groups_to_verify": sorted(groups_to_verify),
+        "migration_gaps": gaps,
+    })
