@@ -24,8 +24,11 @@ def canonical_draft(raw):
         if approval.primary_measurement:
             row["primary_measurement"] = approval.primary_measurement
         entries[eid] = row
-    return {"schema": SCHEMA, "status": "draft_not_active",
+    result={"schema": SCHEMA, "status": "draft_not_active",
             "default_permission": "none", "entity_permissions": entries}
+    if catalog.require_primary_room_measurements:
+        result["require_primary_room_measurements"]=True
+    return result
 
 
 def digest(draft):
