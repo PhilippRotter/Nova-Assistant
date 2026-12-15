@@ -34,6 +34,9 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_history_preview)
     websocket_api.async_register_command(hass,ws_quality_snapshot)
     websocket_api.async_register_command(hass,ws_approval_preview)
+    websocket_api.async_register_command(hass,ws_approval_draft_get)
+    websocket_api.async_register_command(hass,ws_approval_draft_save)
+    websocket_api.async_register_command(hass,ws_approval_draft_clear)
 
 def explicit_aliases(row):
     """Registry aliases may include ComputedNameType sentinels, not strings."""
@@ -477,8 +480,10 @@ async def ws_approval_preview(hass, connection, message):
         connection.send_error(message["id"], "not_configured", "Configure integration first")
         return
     from .approvals import ApprovalError, parse_catalog
+    from .approval_drafts import canonical_draft, digest
     try:
-        catalog = parse_catalog(message["catalog"])
+        draft = canonical_draft(message["catalog"])
+        catalog = parse_catalog(draft)
         rules = parse_rules(profile_options(entry)["rules"])
     except (ApprovalError, Invalid, TypeError):
         connection.send_error(message["id"], "invalid_catalog", "Catalog or rules invalid")
@@ -503,6 +508,7 @@ async def ws_approval_preview(hass, connection, message):
             for r in rules if r.enabled and catalog.missing(r.required_entities)]
     connection.send_result(message["id"], {
         "status": "preview_only",
+        "sha256": digest(draft),
         "catalog_status": catalog.status,
         "read": sum(a.permission == "read" for a in catalog.entries.values()),
         "control": sum(a.permission == "control" for a in catalog.entries.values()),
@@ -512,3 +518,63 @@ async def ws_approval_preview(hass, connection, message):
         "groups_to_verify": sorted(groups_to_verify),
         "migration_gaps": gaps,
     })
+
+
+@websocket_api.websocket_command({"type": "nova_assistant/approval_draft_get"})
+@websocket_api.async_response
+async def ws_approval_draft_get(hass, connection, message):
+    entry = profile_entry(hass, connection, message)
+    if not entry:
+        return
+    from .approval_drafts import draft_store
+    try:
+        result = await draft_store(hass, entry.entry_id).get()
+        connection.send_result(message["id"], result)
+    except Exception:
+        connection.send_error(message["id"], "draft_unavailable", "Local draft unavailable")
+
+
+@websocket_api.websocket_command({
+    "type": "nova_assistant/approval_draft_save",
+    vol.Required("catalog"): dict,
+    vol.Required("expected_revision"): vol.Any(None, vol.All(str, vol.Length(min=32, max=32))),
+    vol.Required("expected_sha256"): vol.All(str, vol.Length(min=64, max=64)),
+})
+@websocket_api.async_response
+async def ws_approval_draft_save(hass, connection, message):
+    """Persist only an explicitly reviewed inactive draft, never config options."""
+    entry = profile_entry(hass, connection, message)
+    if not entry:
+        return
+    from .approval_drafts import draft_store, DraftConflict
+    from .approvals import ApprovalError
+    try:
+        result = await draft_store(hass, entry.entry_id).save(
+            message["catalog"], message["expected_revision"], message["expected_sha256"])
+        connection.send_result(message["id"], result)
+    except DraftConflict:
+        connection.send_error(message["id"], "conflict", "Draft or preview changed; reload and review")
+    except ApprovalError:
+        connection.send_error(message["id"], "invalid_catalog", "Invalid inactive draft")
+    except Exception:
+        connection.send_error(message["id"], "draft_unavailable", "Local draft could not be saved")
+
+
+@websocket_api.websocket_command({
+    "type": "nova_assistant/approval_draft_clear",
+    vol.Required("expected_revision"): vol.Any(None, vol.All(str, vol.Length(min=32, max=32))),
+})
+@websocket_api.async_response
+async def ws_approval_draft_clear(hass, connection, message):
+    """Remove staged approvals only; no change to current runtime permissions."""
+    entry = profile_entry(hass, connection, message)
+    if not entry:
+        return
+    from .approval_drafts import draft_store, DraftConflict
+    try:
+        result = await draft_store(hass, entry.entry_id).clear(message["expected_revision"])
+        connection.send_result(message["id"], result)
+    except DraftConflict:
+        connection.send_error(message["id"], "conflict", "Draft changed; reload and review")
+    except Exception:
+        connection.send_error(message["id"], "draft_unavailable", "Local draft could not be cleared")
