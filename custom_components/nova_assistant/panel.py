@@ -604,11 +604,14 @@ async def ws_dynamic_preview(hass, connection, message):
             raise ApprovalError("No draft")
         options = profile_options(entry)
         rules = parse_rules(options["rules"])
-        request = parse_request(message["text"])
-        # Exact legacy aliases retain priority in the conversation path.
-        if exact_read(message["text"], {r.id:r for r in rules if r.enabled}):
+        from .history_query import match_history
+        from homeassistant.util import dt as dt_util
+        configured = {r.id:r for r in rules if r.enabled}
+        # Match the precedence of the actual catalog-enabled conversation.
+        if match_history(message["text"], configured, dt_util.now()) or exact_read(message["text"], configured):
             connection.send_result(message["id"], {"status":"legacy_priority", "simulation":True})
             return
+        request = parse_request(message["text"])
         if request is None:
             connection.send_result(message["id"], {"status":"unsupported", "simulation":True})
             return
