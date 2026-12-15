@@ -121,8 +121,10 @@ async def ws_save(hass,connection,message):
         previous=dict(entry.options)
         hass.config_entries.async_update_entry(entry,options=options)
         if not await hass.config_entries.async_reload(entry.entry_id):
-            hass.config_entries.async_update_entry(entry,options=previous)
-            await hass.config_entries.async_reload(entry.entry_id)
+            # Never restore a stale permission snapshot over a newer change.
+            if dict(entry.options)==options:
+                hass.config_entries.async_update_entry(entry,options=previous)
+                await hass.config_entries.async_reload(entry.entry_id)
             raise ValueError("Reload failed")
     except Exception:
         connection.send_error(message["id"],"invalid_config","Invalid rules or reload failed")
