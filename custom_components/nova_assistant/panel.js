@@ -126,6 +126,70 @@ class NovaAssistantPanel extends HTMLElement {
     });
     utterance.oninput=()=>{dynamicOutput.textContent='';sync();};
     dynamicBox.append(simulate,dynamicOutput);
+    const registryBox=this.node('details');
+    registryBox.append(this.node('summary',t('Neue Entitäten aus der Registry','New registry entities')));
+    const registryQuery=this.field(registryBox,t('Registry-Suche','Registry search'),'',()=>{});
+    const registryRows=this.node('div');
+    const searchRegistry=this.button(t('Vorschläge suchen','Find suggestions'),async()=>{
+      await run(async()=>{
+        const result=await this._hass.callWS({type:'nova_assistant/approval_suggestions',query:registryQuery.value});
+        registryRows.replaceChildren(this.node('p',t('Treffer: ','Matches: ')+result.total+t(' · bis zu 50 angezeigt',' · up to 50 shown')));
+        for(const row of result.rows){
+          const item=this.node('div');item.className='test-row';
+          item.append(this.node('strong',row.label),this.node('p',row.entity_id+' · '+row.area_name+' · '+row.platform));
+          const add=this.button(t('Lesefreigabe in Entwurf aufnehmen','Add read approval to draft'),()=>{
+            try{
+              const raw=editor.value.trim()?readEditor():{schema:'nova.phase3.approval_draft.v1',status:'draft_not_active',default_permission:'none',entity_permissions:{}};
+              if(Object.hasOwn(raw.entity_permissions,row.entity_id))throw Error(t('Bereits im Entwurf','Already in draft'));
+              raw.entity_permissions[row.entity_id]={area:row.area,permission:'read'};
+              editor.value=JSON.stringify(raw,null,2);invalidate();status.textContent=t('Vorschlag übernommen – erneut prüfen','Suggestion staged – review again');
+            }catch(e){status.textContent=e.message||'Error';}
+          });
+          item.append(add);registryRows.append(item);
+        }
+      });
+    });
+    registryQuery.oninput=()=>{registryRows.replaceChildren();sync();};
+    registryBox.append(searchRegistry,registryRows);
+    const activationBox=this.node('details');
+    activationBox.append(this.node('summary',t('Aktiven Lesekatalog verwalten','Manage active read catalog')),
+      this.node('p',t('Aktivierung: Nur Lesezugriffe. Steuerfreigaben bleiben vorgemerkt. Die globale Gerätesteuerung bleibt aus. Ein gesperrter Katalog fällt nicht auf alte Rechte zurück.','Activation: read access only. Control approvals remain staged. Global device control stays off. A suspended catalog never falls back to legacy permissions.')));
+    const activeStatus=this.node('p'),activationOutput=this.node('pre');activationOutput.hidden=true;
+    let activeState=null,activationReview=null;
+    const loadActive=this.button(t('Aktiven Stand prüfen','Inspect active status'),async()=>await run(async()=>{
+      activationReview=null;activationOutput.hidden=true;
+      activeState=await this._hass.callWS({type:'nova_assistant/approval_active_get'});
+      activeStatus.textContent=({legacy:t('Bisherige Intent-Regeln aktiv','Legacy rules active'),suspended:t('Alle Katalogrechte gesperrt','All catalog access suspended'),active_read_only:t('Lesekatalog aktiv','Read catalog active')})[activeState.status]||t('Unbekannter Status','Unknown status');
+    }));
+    const reviewActivation=this.button(t('Gespeicherten Entwurf zur Aktivierung prüfen','Review saved draft for activation'),async()=>await run(async()=>{
+      activationReview=null;activationOutput.hidden=true;
+      activeState=await this._hass.callWS({type:'nova_assistant/approval_active_get'});
+      const r=await this._hass.callWS({type:'nova_assistant/approval_preview',catalog:saved});
+      activationOutput.textContent=JSON.stringify({
+        [t('Registry-Lücken','Missing registry entries')]:r.missing_registry,
+        [t('Deaktiviert','Disabled')]:r.disabled,
+        [t('Nicht verfügbar','Unavailable')]:r.unavailable,
+        [t('Migrationslücken','Migration gaps')]:r.migration_gaps,
+        [t('Gruppen separat prüfen','Groups require review')]:r.groups_to_verify
+      },null,2);activationOutput.hidden=false;
+      if(activeState.allow_control||r.missing_registry?.length||r.migration_gaps?.length||!r.registry_sha256)
+        throw Error(t('Aktivierungsvoraussetzungen fehlen','Activation prerequisites failed'));
+      activationReview={revision,sha256:r.sha256,registry_sha256:r.registry_sha256,expected_active:activeState.sha256};
+      activeStatus.textContent=t('Geprüft – noch nicht aktiviert','Reviewed – not activated');
+    }));
+    const activate=this.button(t('Lesekatalog aktivieren','Activate read catalog'),async()=>{
+      if(!activationReview||!confirm(t('Geprüften Lesekatalog aktivieren? Nicht freigegebene Ziele werden gesperrt.','Activate reviewed read catalog? Unapproved targets will be blocked.')))return;
+      await run(async()=>{
+        activeState=await this._hass.callWS({type:'nova_assistant/approval_activate',...activationReview,confirm:'ACTIVATE_READ_ONLY'});
+        activationReview=null;activeStatus.textContent=t('Lesekatalog aktiv – keine Steuerrechte aktiviert','Read catalog active – no writes enabled');
+      });
+    });activate.className='primary';
+    const suspend=this.button(t('Alle Katalogrechte sofort sperren','Suspend all catalog access'),async()=>{
+      if(!activeState?.sha256||!confirm(t('Alle Nova-Katalogabfragen sperren? Andere HA-Funktionen bleiben unverändert.','Suspend all Nova catalog queries? Other HA functions remain unchanged.')))return;
+      await run(async()=>{activeState=await this._hass.callWS({type:'nova_assistant/approval_suspend',expected_active:activeState.sha256,confirm:'SUSPEND_ALL'});
+        activationReview=null;activeStatus.textContent=t('Alle Katalogrechte gesperrt','All catalog access suspended');});
+    });suspend.className='danger';
+    activationBox.append(loadActive,reviewActivation,activate,suspend,activeStatus,activationOutput);
     function readEditor(){
       if(editor.value.length>4000000)throw Error('File too large');
       const raw=JSON.parse(editor.value);
@@ -138,8 +202,12 @@ class NovaAssistantPanel extends HTMLElement {
       exp.disabled=busy||!saved;clear.disabled=busy||!loaded||!saved;
       refreshRows();
       utterance.disabled=busy;simulate.disabled=busy||!saved||!utterance.value.trim();
+      registryQuery.disabled=busy;searchRegistry.disabled=busy||!loaded||registryQuery.value.trim().length<2;
+      for(const button of registryRows.querySelectorAll('button'))button.disabled=busy;
+      loadActive.disabled=busy;reviewActivation.disabled=busy||!saved||!revision;
+      activate.disabled=busy||!activationReview;suspend.disabled=busy||!activeState?.sha256||activeState.status==='suspended';
     }
-    function invalidate(){review=null;output.hidden=true;sync();}
+    function invalidate(){review=null;activationReview=null;output.hidden=true;sync();}
     async function run(fn){
       if(busy)return;busy=true;sync();try{await fn();}catch(e){invalidate();status.textContent=e.message||'Error';}
       finally{busy=false;sync();}
@@ -148,7 +216,7 @@ class NovaAssistantPanel extends HTMLElement {
     file.onchange=async()=>{const f=file.files[0];if(!f)return;await run(async()=>{
       if(f.size>4000000)throw Error('File too large');editor.value=await f.text();invalidate();
       status.textContent=t('Datei geladen – bitte prüfen','File loaded – please review');});file.value='';};
-    actions.append(load,check,save,exp,clear);sec.append(actions,status,output,dynamicBox);
+    actions.append(load,check,save,exp,clear);sec.append(actions,status,output,registryBox,dynamicBox,activationBox);
     status.textContent=t('Zuerst den gespeicherten Stand laden; dann eine Datei importieren oder den JSON-Entwurf bearbeiten.','Load the stored revision first; then import a file or edit the JSON draft.');
     sync();return sec;
   }
