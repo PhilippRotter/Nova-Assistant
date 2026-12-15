@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from custom_components.nova_assistant.approvals import SCHEMA, ApprovalError
-from custom_components.nova_assistant.approval_activation import build_active, current_policy_matches, registry_review, active_digest, suspended
+from custom_components.nova_assistant.approval_activation import build_active, current_policy_matches, registry_review, active_digest, suspended, revoke
 from custom_components.nova_assistant.const import DEFAULTS
 from custom_components.nova_assistant.core import parse_rules
 
@@ -36,6 +36,10 @@ class ApprovalActivationTest(TestCase):
         self.binding.return_value="different"
         self.assertFalse(current_policy_matches(self.hass,active,self.rule))
         self.binding.return_value="fingerprint"
+        revoked=revoke(active,self.eid)
+        self.entry.options=revoked
+        self.assertFalse(current_policy_matches(self.hass,active,self.rule))
+        self.assertFalse(current_policy_matches(self.hass,revoked,self.rule))
         stopped=suspended(active)
         self.entry.options=stopped
         self.assertFalse(current_policy_matches(self.hass,active,self.rule))
