@@ -31,6 +31,7 @@ class Approval:
     permission: str
     members: tuple[str, ...] = ()
     guard: str = ""
+    primary_measurement: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,11 +68,12 @@ def parse_catalog(raw: object) -> Catalog:
     if not isinstance(rows, dict) or len(rows) > MAX_ENTITIES:
         raise ApprovalError("Invalid approval entries")
     result = {}
+    primaries = set()
     for entity, item in rows.items():
         if not _entity(entity) or not isinstance(item, dict):
             raise ApprovalError("Invalid approval entry")
         if set(item) - {"area", "permission", "group_members_expected",
-                        "group_members_do_not_inherit_permission", "implementation_guard"}:
+                        "group_members_do_not_inherit_permission", "implementation_guard", "primary_measurement"}:
             raise ApprovalError("Unknown approval entry field")
         area = item.get("area")
         _label(area)
@@ -88,7 +90,15 @@ def parse_catalog(raw: object) -> Catalog:
         guard = item.get("implementation_guard", "")
         if not isinstance(guard, str) or len(guard) > 500:
             raise ApprovalError("Invalid implementation guard")
-        result[entity] = Approval(area, permission, tuple(sorted(members)), guard)
+        primary = item.get("primary_measurement", "")
+        if primary not in ("", "temperature", "humidity", "pressure", "battery"):
+            raise ApprovalError("Invalid primary measurement")
+        if primary:
+            if (not entity.startswith("sensor.") or members or guard or area.startswith("module:")
+                    or (area,primary) in primaries):
+                raise ApprovalError("Ambiguous or unsupported primary measurement")
+            primaries.add((area,primary))
+        result[entity] = Approval(area, permission, tuple(sorted(members)), guard, primary)
     return Catalog(status, MappingProxyType(result))
 
 
@@ -167,7 +177,19 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
                for s, values in zip(selectors, labels)):
             matches.setdefault(profile.entity, set()).add(profile.area_id)
     if len(matches) != 1:
-        raise ApprovalError("Missing or ambiguous target")
+        # A primary is an explicit administrator decision, never inferred
+        # from which sensor happens to be approved or currently available.
+        if area is not None and device is None and measurement is not None and matches:
+            room_ids={a for values in matches.values() for a in values}
+            if len(room_ids)==1:
+                primaries={eid:areas for eid,areas in matches.items()
+                           if (entry:=catalog.entries.get(eid)) is not None
+                           and entry.primary_measurement==_label(measurement)
+                           and areas=={entry.area}}
+                if len(primaries)==1:
+                    matches=primaries
+        if len(matches)!=1:
+            raise ApprovalError("Missing or ambiguous target")
     entity, areas = next(iter(matches.items()))
     if not catalog.read_allowed(entity):
         raise ApprovalError("Target not available")
