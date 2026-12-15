@@ -94,7 +94,7 @@ def parse_catalog(raw: object) -> Catalog:
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
             raise ApprovalError("Invalid primary measurement")
         if primary:
-            if (not entity.startswith("sensor.") or members or guard or area.startswith("module:")
+            if (not entity.startswith("sensor.") or guard or area.startswith("module:")
                     or (area,primary) in primaries):
                 raise ApprovalError("Ambiguous or unsupported primary measurement")
             primaries.add((area,primary))
@@ -176,7 +176,7 @@ def resolve_read(catalog: Catalog, profiles: Iterable[Profile], *,
         if all(s is None or s in {_label(a) for a in values}
                for s, values in zip(selectors, labels)):
             matches.setdefault(profile.entity, set()).add(profile.area_id)
-    if len(matches) != 1:
+    if matches:
         # A primary is an explicit administrator decision, never inferred
         # from which sensor happens to be approved or currently available.
         if area is not None and device is None and measurement is not None and matches:
