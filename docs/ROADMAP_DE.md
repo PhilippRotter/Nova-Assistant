@@ -1,6 +1,6 @@
 # Nova Assistant – verbindlicher Entwicklungsfahrplan
 
-Stand: 13.12.2026. Vom Auftraggeber bestätigte Neuordnung; verbindlich für interaktive Entwicklung und die automatische Wartungsaufgabe. Diese Fassung ersetzt die bisherige Phasennummerierung. **Phase 2 – Datenqualität ist abgeschlossen (0.1.16).** Nächster Arbeitsschritt: Phase 3 – vollständige Geräte-/Entitätsauswahl und dynamische Intent-Architektur; noch nicht begonnen. Die technische Basis aus den früheren Prioritäten 1–3 ist weitgehend vorhanden.
+Stand: 13.12.2026. Vom Auftraggeber bestätigte Neuordnung; verbindlich für interaktive Entwicklung und die automatische Wartungsaufgabe. Diese Fassung ersetzt die bisherige Phasennummerierung. **Phase 2 – Datenqualität ist abgeschlossen (0.1.16).** Phase 3 – vollständige Geräte-/Entitätsauswahl und dynamische Intent-Architektur: erstes Umsetzungspaket in Entwicklung, noch nicht abgenommen. [Technischer Stand und Abnahmegrenzen](PHASE3_DYNAMIC_INTENTS_DE.md). Die technische Basis aus den früheren Prioritäten 1–3 ist weitgehend vorhanden.
 
 ## Reihenfolge und Abnahme
 
