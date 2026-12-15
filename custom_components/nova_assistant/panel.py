@@ -41,6 +41,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_approval_active_get)
     websocket_api.async_register_command(hass,ws_approval_activate)
     websocket_api.async_register_command(hass,ws_approval_suspend)
+    websocket_api.async_register_command(hass,ws_approval_revoke)
     websocket_api.async_register_command(hass,ws_approval_suggestions)
 
 def explicit_aliases(row):
@@ -755,3 +756,32 @@ async def ws_approval_suggestions(hass,connection,message):
     rows.sort(key=lambda r:r["entity_id"])
     offset=message["offset"]
     connection.send_result(message["id"],{"rows":rows[offset:offset+50],"total":len(rows)})
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/approval_revoke",
+    vol.Required("expected_active"):str,
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=3,max=255)),
+    vol.Required("confirm"):vol.In(["REVOKE_DIRECT"]),
+})
+@websocket_api.async_response
+async def ws_approval_revoke(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .approval_activation import active_digest,commit_active,revoke
+    from .approval_drafts import draft_store
+    from .approvals import ApprovalError
+    store=draft_store(hass,entry.entry_id)
+    try:
+        async with store.lock:
+            options=profile_options(entry)
+            if active_digest(options)!=message["expected_active"]:
+                connection.send_error(message["id"],"conflict","Active catalog changed")
+                return
+            updated=revoke(options,message["entity_id"])
+            commit_active(hass,entry,updated)
+        connection.send_result(message["id"],{"status":"active_read_only" if updated["approval_catalog"]["entity_permissions"] else "suspended",
+                                               "sha256":active_digest(updated)})
+    except ApprovalError:
+        connection.send_error(message["id"],"invalid_revoke","No matching active entitlement")
