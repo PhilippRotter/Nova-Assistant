@@ -1,7 +1,7 @@
 """Exercise the actual HA executor boundary; all fixtures are synthetic."""
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.nova_assistant.approvals import SCHEMA
 from custom_components.nova_assistant.core import Invalid, parse_rules
@@ -18,6 +18,9 @@ def catalog(status="active", entries=None):
 
 class ApprovalBoundaryTest(IsolatedAsyncioTestCase):
     def setUp(self):
+        policy=patch('custom_components.nova_assistant.executor.current_policy_matches',return_value=True)
+        policy.start()
+        self.addCleanup(policy.stop)
         self.permissions = Mock()
         self.permissions.check_entity.return_value = True
         self.user = SimpleNamespace(id="test_user", is_active=True, is_admin=True,
