@@ -110,6 +110,17 @@ class ApprovalTest(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             resolve_read(c, profiles, measurement="Temperature")
 
+    def test_primary_requires_explicit_choice_and_unique_area(self):
+        entries={"sensor.demo_temp":{"area":"demo","permission":"read","primary_measurement":"temperature"}}
+        c=parse_catalog(raw(entries))
+        self.assertEqual(resolve_read(c,[profile(),profile("sensor.denied")],area="Example",measurement="temperature"),"sensor.demo_temp")
+        with self.assertRaises(ApprovalError):
+            resolve_read(c,[profile(),profile("sensor.denied",area_id="other")],area="Example",measurement="temperature")
+        with self.assertRaises(ApprovalError):
+            resolve_read(c,[profile(),profile("sensor.denied")],area="Example",device="Thermometer",measurement="temperature")
+        with self.assertRaises(ApprovalError):
+            parse_catalog(raw({**entries,"sensor.second":{"area":"demo","permission":"read","primary_measurement":"temperature"}}))
+
     def test_no_guarded_generic_dynamic_reads(self):
         entries = {"sensor.demo_temp": {"area": "demo", "permission": "read", "implementation_guard": "requires validation"}}
         with self.assertRaises(ApprovalError):
