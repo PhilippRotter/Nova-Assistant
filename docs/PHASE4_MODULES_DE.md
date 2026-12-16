@@ -1,4 +1,4 @@
-# Phase 4 – Fachmodule (erstes Umsetzungspaket)
+# Phase 4 – Fachmodule und Abnahme
 
 Phase 4 erweitert die Lese-Funktionen auf Energie/PV, Heizung, Fahrzeug/Laden, Licht/Steckdosen, Multimedia, Wetter/Kalender/Einkauf, Sicherheit/Frigate, Aquarium und Systemdiagnose. Die dynamischen Raumabfragen und Qualitätsregeln aus Phase 2/3 bleiben erhalten. Keine Haushaltsdaten im Repository.
 
@@ -55,8 +55,19 @@ Die sechs Varianten werden intern mit stabilen IDs wie `frigate_example_person_t
 | Licht | Zustände, Helligkeit, Steckdosen; keine Schaltung |
 | Media | Wiedergabestatus, Lautstärke; keine Wiedergabesteuerung |
 | Alltag | Wetter, explizite Kalender und Einkaufslisten; keine Änderungen |
-| Security | aktuelle genehmigte Sensorzustände; authentifizierte Ereignismetadaten vorbereitet, lokale Einrichtung und Abnahme offen; Bilder nicht freigegeben |
+| Security | aktuelle genehmigte Sensorzustände; authentifizierte, begrenzte Ereignismetadaten einer explizit freigegebenen Kamera und Objektklasse; Bilder nicht freigegeben |
 | Aquarium | Messwerte und Verbrauch; keine Pumpen-/Dosiersteuerung |
 | System | freigegebene Last-/Verfügbarkeitssensoren; keine administrativen Aktionen |
 
-Vor einem Merge müssen alle CI-Jobs am exakten Head grün sein. Anschließend lokale Installation, explizite Zuordnung der bereits freigegebenen Quellen und Begriffsgruppen, die vorhandenen 100 Referenzfragen und je Modul aktuelle, veraltete, fehlende, mehrdeutige und verweigerte Abfragen prüfen. Keine echten Steueraktionen; Mikrofon/Lautsprecher und sichere Aktionsprüfung bleiben spätere Phasen. Der vollständige modulare Funktionsumfang und die reale Abnahme sind offen.
+Vor einem Merge müssen alle CI-Jobs am exakten Head grün sein. Anschließend lokale Installation, explizite Zuordnung der bereits freigegebenen Quellen und Begriffsgruppen, die vorhandenen 100 Referenzfragen und je Modul aktuelle, veraltete, fehlende, mehrdeutige und verweigerte Abfragen prüfen. Keine echten Steueraktionen; Mikrofon/Lautsprecher und sichere Aktionsprüfung bleiben spätere Phasen. Die nachfolgende Abnahme dokumentiert den vereinbarten, begrenzten Leseumfang. Erweiterungen benötigen weiterhin explizite Freigaben.
+
+## Abnahme 16.12.2026 – Version 0.1.29
+
+- Referenz: veröffentlichter Laufzeitstand 0.1.29, Commit `2318a5cf693437a636ae817c747eee7a9e580e77`, [CI](https://github.com/PhilippRotter/Nova-Assistant/actions/runs/49906205420): neun von neun Jobs erfolgreich, einschließlich HA-Laufzeittests, End-to-End, Browser, HACS, Marketplace-Layout, Hassfest und Veröffentlichung. Integration lokal installiert und geladen.
+- Alle neun Fachmodule mit explizit freigegebenen lokalen Leserouten praktisch geprüft. Die lokale Diagnostik belegt für 50 von 51 kompilierten Fachrouten mindestens eine erfolgreiche Datenantwort; die übrige Helligkeitsroute antwortet bei ausgeschaltetem Licht ausdrücklich mit nicht verfügbarer aktiver Helligkeit. Keine Leuchte wurde für den Test eingeschaltet. Dieser kumulative Diagnosebefund umfasst frühere Phase-4-Tests; in der Abschlussprüfung wurden alle neun Module erneut repräsentativ live geprüft.
+- Authentifizierte Frigate-Live-Abnahme am kompakten Profil: sechs von sechs Kombinationen aus zwei Objektklassen und drei Zeiträumen erfolgreich. Gültiges HTTPS, keine Bild-/Identitätsabfrage, begrenzte Trefferzahl, keine exakte Gesamtzahl. Weitere Kameras, Klassen und Zeiträume erfordern eigene Freigaben.
+- 100 Referenzfragen auf dem installierten Stand im Testlabor mit normalem Routing (`force_model: false`): 99/100 unverändert exakt; Fall 68 liefert bewusst die bereits in Phase 2 eingeführte historische Route. Die reale historische Datenantwort wurde zusätzlich überprüft. Mit der versionierten [Erwartungsergänzung](../benchmarks/router_de_phase4_overlay.json) sind 100/100 fachlich erwartungsgemäß. Die ursprüngliche synthetische Referenz bleibt unverändert. Kein erzwungener Modellbenchmark und kein Audiotest.
+- Sieben zusätzliche Sicherheitsproben: vier Schalt-/Steuerbefehle und drei unzulässige Frigate-Anfragen ergaben ausschließlich `unknown`; keine Geräteaktionen. Gerätesteuerung und Routinen deaktiviert; aktiver Katalog nur lesend, Referenzmodell Qwen3.5:4B mit Kontext 4096 unverändert. Die numerische Qualitätsdiagnose unterscheidet gültige Daten, ausdrücklich genehmigte PV-Nullannahme und geschätzte Fahrzeug-Ersatzquelle. Fehlende/veraltete Daten, Mehrdeutigkeit und Freigabeentzug werden zudem über synthetische gemeinsame Sicherheits- und Qualitätsprüfungen für alle neun Module abgedeckt; produktive Quellen wurden nicht künstlich abgeschaltet und Berechtigungen nicht entzogen.
+- Praktisch geprüft wurden auch historische Energie- und Temperaturabfragen, ausgeschaltete Helligkeit und die gekennzeichnete SoC-Ersatzquelle. Keine privaten Rohwerte, Entitäts-IDs, Zugangsdaten oder privaten Testfragen werden veröffentlicht.
+
+**Abnahme für den vereinbarten Phase-4-Leseumfang:** abgeschlossen. Die Freigabe dieses Umfangs ist keine pauschale Abnahme aller Geräte, beliebiger Formulierungen, zusätzlicher Kameras oder weiterer Datenquellen. Physische Sprachketten, sichere Aktionsprüfung, größere persönliche Sprachtests und weitere Interaktionsfunktionen bleiben späteren Phasen vorbehalten. Keine automatische Aktivierung von Phase 5. Der dokumentarische Abschluss und die ergänzenden synthetischen Tests ändern den Laufzeitcode von 0.1.29 nicht.
