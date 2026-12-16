@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.28 – Kompakte Frigate-Kameraprofile
+
+- Ein lokal konfiguriertes Kameraprofil kombiniert explizite Objektklassen und Zeiträume. Die begrenzt generierten Lesevarianten verwenden unverändert die Registry-, HA-Benutzer-, Kamera-/Objekt- und HTTPS-Prüfungen. Kein Modell erzeugt Entitäten oder Parameter. Bisherige Einzelregeln bleiben kompatibel; lokale Migration separat.
+- Maximal 60 gespeicherte Profile/Regeln, 240 kompilierte Varianten; kollidierende IDs und mehrdeutige Fragen werden verweigert. Nur eindeutige letzte Ereignisse/Existenzfragen, keine exakten Gesamtzahlen oder Identitäten. Kontextprüfung verwendet die tatsächlich gesendeten Legacy- bzw. Einzelmodulkataloge.
+
 ## 0.1.27 – Eigener Einstellungsdialog für Frigate
 
 - Frigate-Zugangsdaten lassen sich getrennt von Ollama, Prompt, Regeln und Freigaben speichern. Der native Dialog zeigt gezielte Eingabefehler statt einer allgemeinen Modell-/Konfigurationsmeldung.

@@ -369,9 +369,8 @@ async def ws_profile_activate(hass,connection,message):
         if options["router_prompt"]!=message["expected_active"]:
             raise Invalid("Profile revision conflict")
         rules={r.id:r for r in parse_rules(options["rules"]) if r.enabled}
-        prompt,_=resolve(options["prompt_profiles"],message["profile"],rules)
-        if len(prompt)>options["context"]*3:
-            raise Invalid("Intent catalog exceeds the configured context budget")
+        from .prompt_profiles import validate_scoped_budget
+        validate_scoped_budget(options["prompt_profiles"],message["profile"],rules,options["context"])
         options["router_prompt"]=message["profile"]
         commit_profile_options(hass,entry,options)
         # Clear outstanding confirmations when switching classification policy.

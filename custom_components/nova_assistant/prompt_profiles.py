@@ -86,6 +86,14 @@ def resolve(records,profile,rules):
         prompt= instructions+"\n"+build_prompt(rules,"legacy").rsplit("\n",1)[1]
     return prompt,digest(instructions)
 
+def validate_scoped_budget(records,profile,rules,context):
+    """The provider sends legacy rules together, or exactly one scoped module."""
+    catalogs=[{rid:r for rid,r in rules.items() if not r.module}]
+    catalogs.extend({rid:r} for rid,r in rules.items() if r.module)
+    if any(len(resolve(records,profile,candidate)[0])>context*3 for candidate in catalogs):
+        raise Invalid("Intent catalog exceeds the configured context budget")
+
+
 def export_profile(records,profile):
     row=next((r for r in catalog(records) if r["id"]==profile),None)
     if row is None:
