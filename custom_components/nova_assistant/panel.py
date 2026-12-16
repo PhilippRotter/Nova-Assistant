@@ -168,7 +168,9 @@ async def ws_test(hass,connection,message):
             provider.options={**provider.options,"router_prompt":message["prompt_profile"]}
         if "keep_alive" in message:
             provider.options={**provider.options,"keep_alive":message["keep_alive"]}
-        rules=await eligible(hass,Context(user_id=connection.user.id),parse_rules(options["rules"]),options)
+        configured=parse_rules(options["rules"])
+        module_configured={r.id:r for r in configured if r.enabled or r.module}
+        rules=await eligible(hass,Context(user_id=connection.user.id),configured,options)
         from .history_query import match_history
         from homeassistant.util import dt as dt_util
         samples=[]
@@ -179,7 +181,7 @@ async def ws_test(hass,connection,message):
                 result=[(historical.route,None)] if historical.window else [("unknown",None)]
                 metrics={"source":"history"}
             else:
-                result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True))
+                result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True),configured_rules=module_configured)
                 metrics=dict(provider.last_metrics)
             samples.append({"plan":result,"seconds":round(time.monotonic()-start,3),"metrics":metrics})
         # Same temporary provider for repetitions; never warm the live intent cache.

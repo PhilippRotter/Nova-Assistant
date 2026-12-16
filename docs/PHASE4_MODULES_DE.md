@@ -1,0 +1,43 @@
+# Phase 4 – Fachmodule (erstes Umsetzungspaket)
+
+Phase 4 erweitert die Lese-Funktionen auf Energie/PV, Heizung, Fahrzeug/Laden, Licht/Steckdosen, Multimedia, Wetter/Kalender/Einkauf, Sicherheit/Frigate, Aquarium und Systemdiagnose. Die dynamischen Raumabfragen und Qualitätsregeln aus Phase 2/3 bleiben erhalten. Keine Haushaltsdaten im Repository.
+
+## Lokale, explizite Modulprofile
+
+Eine vorhandene Regel kann optional `module` und `module_topics` erhalten. Beispiel (synthetische Quelle):
+
+```json
+{
+  "id":"example_flow",
+  "label":"Heizungsvorlauf",
+  "operation":"read",
+  "entities":["sensor.example_flow"],
+  "module":"heating",
+  "module_topics":[["heizung","vorlauf"],["vorlauftemperatur"]],
+  "aliases":["Wie warm ist der Heizungsvorlauf"],
+  "quality":{"unit":"°C","minimum":0,"maximum":95,"tolerance":0,"sources":[{"entity_id":"sensor.example_flow","clock":"reported","kind":"reported","max_age":300}]}
+}
+```
+
+- Zulässige Module: energy, heating, vehicle, lighting, media, daily, security, aquarium, system.
+- Gruppen sind Alternativen, Begriffe innerhalb einer Gruppe müssen vollständig vorkommen. Wortgrenzen, maximal zwölf Gruppen mit je vier Begriffen. Keine Modellwahl von Entitäten, Zeiträumen oder Diensten.
+- Exakte ganze Lese-Aliase haben Vorrang. Andernfalls muss ein Modulkandidat lokal eindeutig sein. Mehrere Kandidaten, fehlende Rechte, deaktivierte Regeln oder befehlsartige Modulfragen werden abgelehnt. Kein Ersatz durch Legacy oder Wissen. Bei nicht erkannter Gruppe bleiben Modulregeln außerhalb des Legacy-Modellkatalogs. Ohne Begriffsgruppe sind sie ausschließlich über exakte Phrasen bzw. ausdrücklich konfigurierte Historie erreichbar.
+- Bestehende Regeln ohne Modul bleiben kompatibel. Die bestehende Obergrenze von 60 Regeln bleibt in diesem Paket bestehen; weitere parametrisierte Modulprofile sind spätere Schritte der Phase.
+- Aktiver Lesekatalog, gebundene Registry-Identität, HA-Benutzerrechte, Gruppenprüfung und Qualitätsprofile gelten unverändert. Kein neuer Servicezugriff. Für Modulregeln sind zusätzlich ausgewählte skalare Domänen lesbar, etwa switch und number. Keine beliebigen Attribute.
+- Frigate-Ereignisse und Kamerabilder sind mit aktivem Katalog weiterhin gesperrt; HA-Statussensoren sind kein Ersatz für Frigate-Ereignishistorie. Eine eigene kamera- und ereignisbezogene Berechtigungsprüfung bleibt notwendig.
+
+## Abnahmematrix
+
+| Modul | Lesefunktionen, fachlich lokal zu prüfen |
+|---|---|
+| Energie | Leistungsbilanz, Preis, Ertrag, Einspeisung und historische Zähler |
+| Heizung | Vor-/Rücklauf, Warmwasser, Leistung, COP, Betriebszustände; keine Regelung |
+| Fahrzeug | SoC-Qualität, Ladeplan, Status, Energie/Kosten; keine Ladebefehle |
+| Licht | Zustände, Helligkeit, Steckdosen; keine Schaltung |
+| Media | Wiedergabestatus, Lautstärke; keine Wiedergabesteuerung |
+| Alltag | Wetter, explizite Kalender und Einkaufslisten; keine Änderungen |
+| Security | aktuelle genehmigte Sensorzustände; direkte Frigate-Historie und Bilder offen |
+| Aquarium | Messwerte und Verbrauch; keine Pumpen-/Dosiersteuerung |
+| System | freigegebene Last-/Verfügbarkeitssensoren; keine administrativen Aktionen |
+
+Vor einem Merge müssen alle CI-Jobs am exakten Head grün sein. Anschließend lokale Installation, explizite Zuordnung der bereits freigegebenen Quellen und Begriffsgruppen, die vorhandenen 100 Referenzfragen und je Modul aktuelle, veraltete, fehlende, mehrdeutige und verweigerte Abfragen prüfen. Keine echten Steueraktionen; Mikrofon/Lautsprecher und sichere Aktionsprüfung bleiben spätere Phasen. Der vollständige modulare Funktionsumfang und die reale Abnahme sind offen.

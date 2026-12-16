@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.16 – installierbare Testversion für die kontrollierte Inbetriebnahme.**
+**0.1.20 – Entwicklungsstand Phase 4; lokale Abnahme ausstehend.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -75,6 +75,10 @@ Eine fehlende PV-Leistungsmessung bleibt nicht verfügbar, wenn keine fachlich g
 ## Optionale PV-Nullannahme (0.1.16)
 
 Ein Administrator kann bei einer Anlage, deren Wechselrichter bei fehlender Produktion keine Leistung meldet, im PV-Qualitätsprofil ausdrücklich `"pv_missing_zero":true` setzen. Diese Option nimmt bei fehlendem gültigem Mess- oder Ersatzwert 0 W an – unabhängig vom Sonnenstand. Sie ist standardmäßig deaktiviert und gilt nur für nichtnegative Leistungsprofile; innerhalb einer Bilanz ausschließlich für den Erzeugungsoperand. Die Annahme kann einen Kommunikationsausfall tagsüber nicht von tatsächlicher Nullerzeugung unterscheiden. Antworten und Diagnose kennzeichnen sie als angenommen, nicht gemessen. Keine Änderung der Recorder-Energiewerte, keine Geräteaktion, keine zusätzlichen Entitäten. Bei widersprüchlichen gültigen Quellen bleibt die konfigurierte Konfliktpolitik maßgeblich.
+
+## Lesemodule (Phase 4)
+
+Optional können bestehende Leseregeln einem Fachmodul und expliziten lokalen Begriffsgruppen zugeordnet werden. Das Modell erhält bei einer eindeutig eingegrenzten Modulfrage nur die lokal ausgewählte, berechtigte Regel. Ungetaggte Regeln behalten ihr bisheriges Verhalten. Modulregeln benötigen den aktiven Lesekatalog; kein neuer Schreibzugriff. [Details und Abnahme](docs/PHASE4_MODULES_DE.md).
 
 ## Testlabor
 

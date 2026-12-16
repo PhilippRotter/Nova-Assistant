@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.20 – Phase 4: Lesemodule (erstes Entwicklungspaket)
+
+- Optionale lokale Modulzuordnung und explizite Begriffsgruppen pro Leseregel. Exakte Phrasen bleiben deterministisch; bei semantischen Modulfragen erhält das Modell höchstens eine lokal ausgewählte Regel. Mehrdeutige oder verweigerte Modulziele führen nicht auf den Legacy-Katalog zurück.
+- Modulregeln benötigen einen aktiven Lesekatalog und die vorhandene Identitäts-, Gruppen-, Benutzer- und Qualitätsprüfung. Zusätzliche skalare HA-Domänen nur für Modulregeln; keine neuen Dienste, Steueroperationen oder automatischen Freigaben.
+- Filter und Modulzuordnung im Intent-Editor, synthetische Regressionstests und Abnahmeplan. Bestehende Regeln ohne Modul bleiben kompatibel; lokale Modulkonfiguration und Vor-Ort-Abnahme ausstehend.
+
 ## 0.1.19 – Phase 3: Raumklima und Sprachvarianten
 
 - Atmosphärischer Luftdruck und technischer Druck werden anhand der tatsächlichen HA Device Class getrennt; technische Druckabfragen benötigen eine Geräteangabe. Geprüfte Einheiten auch für Recorder-Statistiken.
