@@ -25,6 +25,22 @@ class PromptBenchmark(unittest.TestCase):
                 plan=parse_plan(json.dumps({"routes":[{"id":rid,"value":None} for rid in c["expected"]]}),self.rules)
                 self.assertEqual([rid for rid,_ in guard_plan(c["text"],plan,self.rules)],c["expected"])
         self.assertEqual({c["category"] for c in cases},{"single","multi","unknown","knowledge"})
+    def test_phase4_local_expectation_overlay(self):
+        overlay=json.loads((ROOT/"benchmarks/router_de_phase4_overlay.json").read_text(encoding="utf-8"))
+        self.assertEqual(overlay["version"],1)
+        self.assertEqual(overlay["base_fixture"],"router_de.json")
+        self.assertEqual(overlay["base_fixture_version"],self.fixture["version"])
+        self.assertEqual(len(overlay["overrides"]),1)
+        entry=overlay["overrides"][0]
+        self.assertEqual(entry["case_index"],68)
+        case=self.fixture["cases"][entry["case_index"]-1]
+        self.assertEqual(entry["text"],case["text"])
+        self.assertEqual(entry["original_expected"],case["expected"])
+        self.assertEqual(entry["original_expected"],["unknown"])
+        self.assertEqual(entry["expected"],["house_power"])
+        self.assertEqual(entry["required_source"],"history")
+        self.assertIn("house_power",self.rules)
+
     def test_profiles(self):
         self.assertEqual(PROFILES,("legacy","qwen_de_v1","qwen_v2","qwen_v2_scope"))
         a,b,c,d=(build_prompt(self.rules,p) for p in PROFILES)
