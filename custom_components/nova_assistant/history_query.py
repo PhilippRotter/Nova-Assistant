@@ -126,11 +126,11 @@ def period_window(text,now):
 
 # Flexible but closed vocabulary: topic groups and aggregation choices are admin authored.
 # No fuzzy matching or model-generated time/target; unmatched modifiers are rejected.
-_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert durchschnittliche durchschnittlichen mittlere mittleren im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste minimale minimalen minimale minimalen maximum maximal höchstens höchste höchsten maximale maximalen maximale maximalen insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total min max".split())
+_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert durchschnittliche durchschnittlichen mittlere mittleren im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste minimale minimalen maximum maximal höchstens höchste höchsten maximale maximalen insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total min max".split())
 _METRIC={
     "mean":set("durchschnitt durchschnittlich durchschnittliche durchschnittlichen mittlere mittleren mittelwert average mean".split()),
-    "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste min".split()),
-    "max":set("maximum maximal höchstens höchste höchsten max".split()),
+    "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste minimale minimalen min".split()),
+    "max":set("maximum maximal höchstens höchste höchsten maximale maximalen max".split()),
 }
 def words(text):
     return re.findall(r"[\w]+(?:-[\w]+)*",text.casefold())
