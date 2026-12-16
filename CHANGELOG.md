@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.30 – Stabilisierung vor Phase 5
+
+- Begrenzte zusätzliche Ganzsatzmuster für aktuelle Raumtemperatur und Luftfeuchtigkeit sowie eindeutige historische Satzstellungen, Minimum und Maximum. Keine automatische Geräte- oder Raumfreigabe.
+- Explizite deutsche Wortbeugungen bei Aquarium und Arbeitsspeicher im Fachmodul-Resolver. Keine unscharfe Namenssuche; Security-Profile unverändert.
+- Überlappende historische Vorlagen derselben Route verdecken keine eindeutige gültige Zeitangabe mehr. Konkurrierende gültige Resultate und andere Routen bleiben gesperrt.
+- Verständliche Rückmeldungen bei uneindeutigen Messparametern und Modell-Timeouts. Regressionstests für die neuen Satzmuster und Ablehnungsgrenzen.
+- Separate Nova-Testpipeline ohne bevorzugte native Intents empfohlen. Keine Aktivierung der Steuerung, Änderung der HA-Freigaben oder automatische Migration. Sensorverfügbarkeit und lokale Nachprüfung bleiben separat.
+
 ## 0.1.29 – Frigate-Routinggrenzen präzisiert
 
 - Explizite Frigate-Komposita wie Frigate-Aufnahmen und nicht unterstützte Kamera-/Medienanfragen werden lokal abgegrenzt, statt unnötig an den allgemeinen Modellrouter weitergeleitet zu werden. Mehrere bekannte Kamerastandorte in einer nicht exakt definierten Frage werden abgelehnt.

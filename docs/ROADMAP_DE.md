@@ -1,6 +1,6 @@
 # Nova Assistant – verbindlicher Entwicklungsfahrplan
 
-Stand: 16.12.2026 (Phase-4-Abnahme; Phasenreihenfolge unverändert). Vom Auftraggeber bestätigte Neuordnung; verbindlich für interaktive Entwicklung und die automatische Wartungsaufgabe. Diese Fassung ersetzt die bisherige Phasennummerierung. **Phase 2 – Datenqualität ist abgeschlossen (0.1.16).** Phase 3 – vollständige Geräte-/Entitätsauswahl und dynamische Intent-Architektur: Lese-Teststand mit dynamischer Architektur und lokaler Katalogverwaltung vorbereitet, Vor-Ort-Abnahme ausstehend. [Technischer Stand und Abnahmegrenzen](PHASE3_DYNAMIC_INTENTS_DE.md). Die technische Basis aus den früheren Prioritäten 1–3 ist weitgehend vorhanden.
+Stand: 17.12.2026 (Stabilisierung vor Phase 5; Phasenreihenfolge unverändert). Vom Auftraggeber bestätigte Neuordnung; verbindlich für interaktive Entwicklung und die automatische Wartungsaufgabe. Diese Fassung ersetzt die bisherige Phasennummerierung. **Phase 2 – Datenqualität ist abgeschlossen (0.1.16).** Phase 3 – vollständige Geräte-/Entitätsauswahl und dynamische Intent-Architektur: Lese-Teststand mit dynamischer Architektur und lokaler Katalogverwaltung vorbereitet, Vor-Ort-Abnahme ausstehend. [Technischer Stand und Abnahmegrenzen](PHASE3_DYNAMIC_INTENTS_DE.md). Die technische Basis aus den früheren Prioritäten 1–3 ist weitgehend vorhanden.
 
 ## Reihenfolge und Abnahme
 
@@ -31,3 +31,7 @@ Stand: 16.12.2026 (Phase-4-Abnahme; Phasenreihenfolge unverändert). Vom Auftrag
 - Phase 3: dynamische Lese-Architektur, private Entwurfsverwaltung und explizite Lesekatalog-Aktivierung implementiert; CI und Vor-Ort-Abnahme am installierten Stand erforderlich. Keine automatische Freigabe, keine neuen produktiven Gerätesteuerungen. Siehe Abnahmegrenzen in PHASE3_DYNAMIC_INTENTS_DE.md. Phase 4: vereinbarter Leseumfang mit 0.1.29 am 16.12.2026 lokal abgenommen. Neun Fachmodule, 100 Referenzfragen (99 unverändert, eine versionierte historische Erweiterung), sechs authentifizierte Frigate-Live-Abfragen und zusätzliche Sicherheitstests. [Modulplan und Abnahme](PHASE4_MODULES_DE.md). Phasen 5–8: offen; nicht automatisch beginnen, vorhandene Modulgrundlagen weiterverwenden.
 - Zurückgestellt auf ausdrücklichen Wunsch: Modellverarbeitung unter 1,5 s, GPU-Konkurrenz, separate Whisper-/Piper-Latenzmessung. Nicht als erledigt markieren. Persönlichen Sprachbenchmark mit 300 Beispielen lokal behalten; erste 30 erzwungene Modelltests 27/30 korrekt, keine Modellgewichte verändert. Große Trainingsrunde erst in Phase 6.
 
+
+### Stabilisierung 0.1.30
+
+Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappende Historienvorlagen und Fehlerantworten verbessert. Native Assist-Intents sind von Nova-Katalogrechten zu unterscheiden; die isolierte Testpipeline soll keine native Vorverarbeitung bevorzugen. Andere Pipelines und HA-Freigaben unverändert lassen. Keine neue Steuerfreigabe. Lokale Nachprüfung, Primärquellen und Sensorverfügbarkeit getrennt dokumentieren; parallele Modelllast und reale Benutzerrechte vor produktiven Aktionen in Phase 5 gezielt prüfen. Kein umfangreiches Sprachtraining vorziehen.

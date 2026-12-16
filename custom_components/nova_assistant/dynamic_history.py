@@ -9,6 +9,7 @@ from .data_quality import QualityError
 
 _KINDS={alias:kind for kind,aliases in MEASUREMENTS.items() for alias in aliases}
 _METRICS={"durchschnittliche":"mean","mittlere":"mean","niedrigste":"min","höchste":"max",
+          "maximale":"max","minimale":"min","durchschnittlichen":"mean","mittleren":"mean",
           "average":"mean","mean":"mean","minimum":"min","maximum":"max"}
 _MEAS="|".join(re.escape(x) for x in sorted(_KINDS,key=len,reverse=True))
 _METRIC="|".join(re.escape(x) for x in _METRICS)
@@ -27,7 +28,24 @@ def parse_dynamic_history(text, now):
         return None
     phrase=normalize(text).replace(","," ")
     phrase=" ".join(phrase.split())
+    # Explicit compounds carry both measurement and aggregation.
+    # Expand only these fixed phrases, not arbitrary room or device labels.
+    phrase=re.sub(r"^((?:wie hoch war|was war)(?: .+?)? (?:die|der)) (mindesttemperatur|höchsttemperatur) (?=(?:im|in der|in dem|in) )",
+                  lambda m: m[1]+(" niedrigste temperatur " if m[2]=="mindesttemperatur" else " höchste temperatur "),phrase)
     match=_PATTERN.fullmatch(phrase)
+    # A complete time phrase before the measurement, e.g. "Was war gestern
+    # die höchste Temperatur im Raum?". No arbitrary tokens are dropped.
+    if not match:
+        front=re.fullmatch(r"(?:wie hoch war|was war) (.+?) (?:die|der) ("+_METRIC+r") ("+_MEAS+r") (?:im|in der|in dem|in) (.+)",phrase)
+        if front:
+            period,metric,measurement,area=front.groups()
+            if _KINDS[measurement]=="battery":
+                raise ApprovalError("Unsupported historical measurement")
+            try:
+                window=period_window(period,now)
+            except (QualityError,ValueError,OverflowError) as err:
+                raise ApprovalError("Invalid historical period") from err
+            return HistoricalMeasurement(Request(_KINDS[measurement],_selector(area)),_METRICS[metric],window)
     if not match:
         # Closed flexible word-order variants for temperature. Every token
         # must be accounted for as a literal, a period or an exact room.
@@ -42,9 +60,13 @@ def parse_dynamic_history(text, now):
             period,metric,area=m.groups()
         else:
             m=re.fullmatch(prefix+r" "+scope+r" (.+?) ("+metrics+r") (.+)",body)
-            if not m:
-                return None
-            area,metric,period=m.groups()
+            if m:
+                area,metric,period=m.groups()
+            else:
+                m=re.fullmatch(prefix+r" (.+?) "+scope+r" (.+?) ("+metrics+r")",body)
+                if not m:
+                    return None
+                period,area,metric=m.groups()
         try:
             window=period_window(period,now)
         except (QualityError,ValueError,OverflowError) as err:

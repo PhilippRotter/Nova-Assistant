@@ -43,7 +43,8 @@ _WORDS = "|".join(sorted((re.escape(v) for a in MEASUREMENTS.values() for v in a
                          key=len, reverse=True))
 _KIND = {alias: key for key, aliases in MEASUREMENTS.items() for alias in aliases}
 _PATTERNS = (
-    (re.compile(r"wie (?:warm|kalt) ist es (?:gerade )?((?:im|in der|in dem|in|vom|von|des) .+)"), "temperature"),
+    (re.compile(r"wie (?:warm|kalt) ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei|vom|von|des) .+)"), "temperature"),
+    (re.compile(r"wie feucht ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei) .+)"), "humidity"),
     (re.compile(r"wie viele grad (?:haben wir|sind es|hat es) ((?:im|in der|in dem|in) .+)"), "temperature"),
     (re.compile(r"how (?:warm|cold) is it (?:right now )?(in (?:the )?.+)"), "temperature"),
     (re.compile(r"(?:wie hoch ist (?:die|der)|was ist (?:die|der)) ("+_WORDS+r") (.+)"), None),
@@ -100,7 +101,7 @@ def parse_request(text):
         if m:
             device, rest = _selector(m[1]), m[2]
         else:
-            m = re.fullmatch(r"(?:im|in der|in dem|in the|in) (.+)", rest)
+            m = re.fullmatch(r"(?:im|in der|in dem|in the|in|bei) (.+)", rest)
             if not m:
                 return None
             rest = m[1]
