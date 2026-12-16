@@ -46,6 +46,22 @@
   "options": {
     "step": {
       "init": {
+        "title": "Nova Assistant settings",
+        "menu_options": {
+          "frigate": "Frigate connection",
+          "general": "General settings (advanced)"
+        }
+      },
+      "frigate": {
+        "title": "Protected Frigate connection",
+        "description": "Only Frigate login settings. Other Nova settings stay unchanged. Re-enter the password when changing the URL or username. Clear both URL and username to remove the connection.",
+        "data": {
+          "frigate_url": "Frigate HTTPS base URL (optional, valid TLS certificate)",
+          "frigate_username": "Frigate read-only user (optional, not admin)",
+          "frigate_password": "Frigate password (blank keeps unchanged login; clear username to remove)"
+        }
+      },
+      "general": {
         "title": "Nova Assistant",
         "data": {
           "url": "Ollama URL",
@@ -73,7 +89,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Invalid configuration or model unavailable."
+      "cannot_connect": "Invalid configuration or model unavailable.",
+      "invalid_frigate_login": "A valid HTTPS URL without embedded credentials, non-admin user and password are required. Re-enter the password if the URL or username changed."
     }
   }
 }

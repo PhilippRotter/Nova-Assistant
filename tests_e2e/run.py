@@ -327,7 +327,9 @@ template:
                             assert not (await ws.receive_json())["success"]
                         await req("POST","/api/states/sensor.nova_test_power",headers=headers,json={"state":"123.4","attributes":{"unit_of_measurement":"W","device_class":"power","friendly_name":"CI power"}})
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
-                        assert flow["type"]=="form",flow
+                        assert flow["type"]=="menu" and "general" in flow["menu_options"],flow
+                        flow=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"next_step_id":"general"})
+                        assert flow["type"]=="form" and flow["step_id"]=="general",flow
                         options={"url":"http://127.0.0.1:11434","router_model":MODEL,"knowledge_model":MODEL,"context":4096,"keep_alive":-1,"timeout":20,"max_routes":3,"history":0,"allow_knowledge":False,"allow_control":True,"exposure":"nova","rules":rules,"diagnostic_days":7,"diagnostic_text":False,"allow_routines":False,"frigate_url":"http://127.0.0.1:11434","knowledge_agent":"","confirm_semantic_writes":True}
                         result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json=options)
                         assert result["type"]=="create_entry",result
@@ -399,7 +401,9 @@ template:
                         # Phase 3 activation on disposable HA only, after old controls
                         # and legacy data regression have been exercised.
                         flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
-                        assert flow["type"]=="form",flow
+                        assert flow["type"]=="menu" and "general" in flow["menu_options"],flow
+                        flow=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"next_step_id":"general"})
+                        assert flow["type"]=="form" and flow["step_id"]=="general",flow
                         result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
                         assert result["type"]=="create_entry",result
                         for _ in range(20):
@@ -446,7 +450,32 @@ template:
                             assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
                             denied=await say("Legacy test temperature")
                             assert "21.4" not in denied["response"]["speech"]["plain"]["speech"],denied
-                        print("PASS: HA setup/options/reload, real template light confirmation, active registry-bound catalog, semantic/dynamic reads and suspension")
+                        # Dedicated credential form is independent of model and rule settings.
+                        flow=await req("POST","/api/config/config_entries/options/flow",headers=headers,json={"handler":entry_id})
+                        assert flow["type"]=="menu" and "frigate" in flow["menu_options"],flow
+                        flow=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"next_step_id":"frigate"})
+                        assert flow["type"]=="form" and flow["step_id"]=="frigate",flow
+                        assert {field["name"] for field in flow["data_schema"]}=={"frigate_url","frigate_username","frigate_password"},flow
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"frigate_url":"https://frigate.example.test","frigate_username":"reader","frigate_password":"ci-only"})
+                        assert result["type"]=="create_entry",result
+                        for _ in range(20):
+                            entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
+                            if any(x.get("entry_id")==entry_id and x.get("state")=="loaded" for x in entries):
+                                break
+                            await asyncio.sleep(1)
+                        async with session.ws_connect(BASE+"/api/websocket") as ws:
+                            assert (await ws.receive_json())["type"]=="auth_required"
+                            await ws.send_json({"type":"auth","access_token":token["access_token"]})
+                            assert (await ws.receive_json())["type"]=="auth_ok"
+                            await ws.send_json({"id":1,"type":"nova_assistant/get"})
+                            saved=await ws.receive_json()
+                            assert saved["success"],saved
+                            o=saved["result"]["options"]
+                            assert o["frigate_auth_configured"] and o["frigate_url"]=="https://frigate.example.test"
+                            assert "frigate_password" not in o and "frigate_username" not in o
+                            assert o["allow_control"] is False and not o["approval_catalog"]["entity_permissions"]
+                            assert o["rules"][0]["id"]=="legacy_temp"
+                        print("PASS: HA setup/options/reload, dedicated Frigate login, real template light confirmation, active registry-bound catalog, semantic/dynamic reads and suspension")
                 except Exception:
                     stream.flush()
                     print(log.read_text(errors="replace")[-20000:],file=sys.stderr)

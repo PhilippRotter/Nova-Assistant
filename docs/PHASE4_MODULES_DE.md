@@ -33,6 +33,8 @@ Ab 0.1.25 öffnet das Zahnrad am Nova-Integrationseintrag wieder den nativen Ein
 
 Ab 0.1.26 werden TLS-, Verbindungs-, Anmelde-, Rollen-/Kamera- und API-Fehler getrennt und ohne Geheimnisse gemeldet. Bei selbstsigniertem Zertifikat ist eine von Home Assistant vertrauenswürdig überprüfbare HTTPS-Adresse erforderlich; kein Abschalten der Zertifikatsprüfung. Die isolierte Sitzung wird nach jeder Abfrage vom gemeinsamen HA-Connector getrennt.
 
+Ab 0.1.27 im nativen Nova-Einstellungsmenü **Frigate-Verbindung** wählen. Dieser separate Dialog speichert ausschließlich die drei Frigate-Felder und benötigt keine Ollama-Verfügbarkeit. Die tatsächliche TLS-, Anmelde- und Rollenprüfung erfolgt weiterhin bei der Ereignisabfrage. Allgemeine Einstellungen bleiben separat erreichbar.
+
 ## Abnahmematrix
 
 | Modul | Lesefunktionen, fachlich lokal zu prüfen |

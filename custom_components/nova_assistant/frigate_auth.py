@@ -35,6 +35,20 @@ def merge_login(old, changes):
     return merged
 
 
+def dedicated_login_options(old, changes):
+    """Update only Frigate login fields; no model, prompt or catalog mutation."""
+    fields={"frigate_url","frigate_username","frigate_password"}
+    if set(changes)-fields:
+        raise ValueError("Invalid Frigate login fields")
+    merged=merge_login(old,changes)
+    if not merged.get("frigate_url") and not merged.get("frigate_username"):
+        merged["frigate_password"]=""
+        return merged
+    if not auth_ready(merged):
+        raise ValueError("Invalid Frigate login")
+    return merged
+
+
 def profile_allows(profile,username,camera):
     if not isinstance(profile,dict):
         return False

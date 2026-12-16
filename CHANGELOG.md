@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.27 – Eigener Einstellungsdialog für Frigate
+
+- Frigate-Zugangsdaten lassen sich getrennt von Ollama, Prompt, Regeln und Freigaben speichern. Der native Dialog zeigt gezielte Eingabefehler statt einer allgemeinen Modell-/Konfigurationsmeldung.
+- Bei geänderter URL oder geändertem Benutzer bleibt die erneute Passworteingabe erforderlich. Keine Zugangsdaten in Panelantworten; keine Änderung von Gerätefreigaben, Modell oder TLS-Prüfung.
+
 ## 0.1.26 – Geschützte Frigate-Verbindung diagnostizieren
 
 - Unterscheidet TLS-Vertrauensfehler, Verbindungsfehler, Login-/Tokenfehler, Weiterleitungen, Rollen-/Kameraabweichungen, Rate Limits und nicht erreichbare API-Endpunkte anhand fester Meldungen ohne Zugangsdaten oder rohe Antworttexte.
