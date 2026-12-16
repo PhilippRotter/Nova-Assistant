@@ -457,10 +457,19 @@ def service_period(normalized):
     return matched[0]
 
 
+# Closed, explicit grammatical equivalents; no fuzzy matching or entity inference.
+_MODULE_INFLECTIONS = {"aquariums": "aquarium", "arbeitsspeichers": "arbeitsspeicher"}
+
+
 def module_topic_ids(text,configured):
-    joined = " " + " ".join(words(text)) + " "
+    tokens = words(text)
+    joined = " " + " ".join(tokens) + " "
+    inflected = " " + " ".join(_MODULE_INFLECTIONS.get(t,t) for t in tokens) + " "
     return tuple(r.id for r in configured.values() if r.module and
-                 any(all(" " + term + " " in joined for term in group)
+                 any(all(" " + term + " " in joined or
+                         (r.module != "security" and
+                          " " + " ".join(_MODULE_INFLECTIONS.get(t,t) for t in term.split()) + " " in inflected)
+                         for term in group)
                      for group in r.module_topics))
 
 
