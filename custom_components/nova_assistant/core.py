@@ -16,6 +16,7 @@ MAX_SOURCES = 5
 MODULES = frozenset({"energy", "heating", "vehicle", "lighting", "media", "daily", "security", "aquarium", "system"})
 MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events", "frigate_events"})
 from .frigate_scope import FRIGATE_LABELS
+from .frigate_profiles import compile_profiles, profile_request_safe
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
@@ -57,6 +58,7 @@ class Rule:
     module: str = ""
     module_topics: tuple[tuple[str,...],...] = ()
     state_labels: tuple[tuple[str,str],...] = ()
+    profile_location: str = ""
 
     @property
     def required_entities(self):
@@ -90,6 +92,10 @@ def bounded_text(value, limit, required=False):
 def parse_rules(raw):
     if not isinstance(raw, list) or len(raw) > MAX_RULES:
         raise Invalid("Rules must be a list of at most 60 entries")
+    try:
+        raw,origins=compile_profiles(raw)
+    except ValueError as err:
+        raise Invalid("Invalid compact Frigate profile") from err
     output, ids = [], set()
     for item in raw:
         if not isinstance(item, dict):
@@ -258,7 +264,7 @@ def parse_rules(raw):
                or not isinstance(v,str) or not v.strip() or len(v)>100 or not v.isprintable()
                for k,v in state_labels.items()):
             raise Invalid("Invalid module state label")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics,module,module_topics,tuple(sorted(state_labels.items()))))
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics,module,module_topics,tuple(sorted(state_labels.items())),origins.get(rid,"")))
     return output
 
 def schema(ids, limit):
@@ -477,11 +483,17 @@ def module_scope(text, configured):
         return None
     joined = " " + " ".join(words(text)) + " "
     matches = module_topic_ids(text,configured)
+    profiles=tuple(r for r in configured.values() if r.profile_location)
+    profile_request=any(" "+r.profile_location+" " in joined for r in profiles) or (
+        bool(profiles) and " frigate " in joined)
     if not matches:
-        return None
+        return () if profile_request and (" frigate " in joined or
+            any(" "+term+" " in joined for term in ("person","personen","fahrzeug","fahrzeuge","erkannt","hund","hunde","katze","katzen","fahrrad","fahrräder","motorrad","motorräder","lkw","bus","busse"))) else None
     if len(matches) != 1:
         return ()
     rule = configured[matches[0]]
+    if rule.profile_location and not profile_request_safe(text,rule):
+        return ()
     # A current scalar is not a historical measurement or a forecast. Exact
     # administrator phrases and the separate history resolver are authoritative.
     if rule.operation in {"read", "sum", "balance"} and re.search(r"\b(?:gestern|vorgestern|morgen|übermorgen|damals|früher|historisch|durchschnitt(?:lich)?|yesterday|tomorrow|average|letzte[nrms]?|vergangene[nrms]?|last)\b", joined):

@@ -293,6 +293,13 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     else {const filter=this.field(sec,t('Regeln filtern','Filter rules'),this.ruleFilter,()=>{});const cards=this.node('div');filter.oninput=()=>{this.ruleFilter=filter.value;for(const c of cards.children)c.hidden=!c.dataset.search.includes(filter.value.toLowerCase());};sec.append(cards);for(const [index,r] of this.rules.entries()){
       const card=this.node('details'),summary=this.node('summary',r.label+' · '+r.operation+(r.module?' · '+r.module:''));card.append(summary);card.open=this.openRules.has(r.id);card.dataset.search=(r.label+' '+r.id+' '+(r.module||'')+' '+(r.entities||[]).join(' ')).toLowerCase();card.hidden=!card.dataset.search.includes(this.ruleFilter.toLowerCase());card.ontoggle=()=>{if(card.open)this.openRules.add(r.id);else this.openRules.delete(r.id);};
       this.field(card,t('Aktiv','Enabled'),r.enabled!==false,v=>r.enabled=v,'checkbox');
+      if(r.frigate_profile){
+        const p=r.frigate_profile;
+        card.append(this.node('p',t('Kompaktes Frigate-Kameraprofil','Compact Frigate camera profile')+': '+r.camera_name+' · '+p.location));
+        card.append(this.node('p',p.labels.join(', ')+' · '+p.periods.join(', ')+' · '+(p.labels.length*p.periods.length)+' '+t('Lesevarianten','read variants')));
+        card.append(this.node('p',t('Profilparameter im Experten-JSON bearbeiten. Freigaben bleiben separat.','Edit profile parameters in expert JSON. Permissions remain separate.')));
+        const remove=this.button(t('Profil entfernen','Remove profile'),()=>{if(confirm(t('Profil wirklich entfernen?','Remove profile?'))){this.rules.splice(index,1);this.render();}});remove.className='danger';card.append(remove);cards.append(card);continue;
+      }
       this.field(card,t('Name','Label'),r.label,v=>{r.label=v;summary.textContent=v+' · '+r.operation;});
       this.field(card,'ID',r.id,v=>r.id=v);
       this.pick(card,t('Lesemodul (optional)','Read module (optional)'),[['',t('Allgemein / Legacy','General / legacy')],['energy','Energie / Energy'],['heating','Heizung / Heating'],['vehicle','Fahrzeug / Vehicle'],['lighting','Licht / Lighting'],['media','Multimedia'],['daily','Alltag / Daily'],['security','Sicherheit / Security'],['aquarium','Aquarium'],['system','System']],r.module||'',v=>{r.module=v;if(!v)delete r.module_topics;this.render();});

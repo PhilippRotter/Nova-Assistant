@@ -7,7 +7,7 @@ from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
-from .prompt_profiles import choices, resolve
+from .prompt_profiles import choices, validate_scoped_budget
 from .frigate_auth import auth_ready, merge_login, dedicated_login_options
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,9 +53,7 @@ async def validate(hass,options):
         from .knowledge import trusted_agent
         trusted_agent(hass,options["knowledge_agent"])
     rules={r.id:r for r in parse_rules(options.get("rules",[])) if r.enabled}
-    prompt,_=resolve(options.get("prompt_profiles",[]),options["router_prompt"],rules)
-    if len(prompt)>options["context"]*3:
-        raise ValueError("Prompt exceeds context budget")
+    validate_scoped_budget(options.get("prompt_profiles",[]),options["router_prompt"],rules,options["context"])
     provider=Ollama(async_get_clientsession(hass),options)
     models=await provider.models()
     if options["router_model"] not in models or (options["allow_knowledge"] and not options["knowledge_agent"] and options["knowledge_model"] not in models):
