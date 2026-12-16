@@ -7,10 +7,11 @@ from homeassistant.util import dt as dt_util
 from datetime import date, timedelta, timezone
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
+from .frigate_auth import auth_ready
 from .approvals import legacy_read_allowed
 from .approval_activation import current_policy_matches
 from .data_quality import Sample, select_quality, timestamp, age_seconds
-from .module_state import state_stamp, translated_state
+from .module_state import state_stamp, translated_state, read_attribute_problem
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -33,11 +34,15 @@ def quality_failure(rule,err,details,language):
     """Explain only known quality failures, never raw exception text."""
     if not isinstance(err,Invalid):
         return None
-    if rule.module and str(err) in {"State is too old","Unavailable entity","Invalid timestamp value","Invalid Frigate event response"}:
+    if rule.module and str(err) in {"State is too old","Unavailable entity","Invalid timestamp value","Invalid Frigate event response","Frigate authentication or event request failed","Light is off","Invalid brightness value","Unavailable attribute"}:
         reasons={"State is too old":("HA-Datenstand veraltet oder ungültig.","HA timestamp stale or invalid."),
                  "Unavailable entity":("Datenquelle nicht verfügbar.","Data source unavailable."),
                  "Invalid timestamp value":("Zeitangabe fehlt oder ist ungültig.","Timestamp missing or invalid."),
-                 "Invalid Frigate event response":("Ereignisdaten nicht zuverlässig verfügbar.","Event data not reliably available.")}
+                 "Invalid Frigate event response":("Ereignisdaten nicht zuverlässig verfügbar.","Event data not reliably available."),
+                 "Frigate authentication or event request failed":("Geschützter Frigate-Zugriff nicht verfügbar.","Authenticated Frigate access unavailable."),
+                 "Light is off":("Licht ist aus; keine aktive Helligkeit verfügbar.","Light is off; no active brightness available."),
+                 "Invalid brightness value":("Helligkeitswert ungültig.","Invalid brightness value."),
+                 "Unavailable attribute":("Das erforderliche Attribut ist nicht verfügbar.","Required attribute unavailable.")}
         return rule.label+": "+msg(language,*reasons[str(err)])
     if not (rule.quality or rule.operand_quality):
         return None
@@ -76,7 +81,7 @@ async def allowed(hass, context, rule, options, *, preview=False):
         return False
     if rule.operation=="routine" and (not user.is_admin or not options["allow_routines"]):
         return False
-    if rule.operation=="frigate_events" and (not options["frigate_url"] or (not user.is_admin and not rule.users)):
+    if rule.operation=="frigate_events" and (not options["frigate_url"] or (rule.module and not auth_ready(options)) or (not user.is_admin and not rule.users)):
         return False
     entities=rule.required_entities
     for index,entity in enumerate(entities):
@@ -289,6 +294,10 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("events",[])
         return rule.label+": "+("; ".join((local_event_start(i.get("start"),language) if rule.module else str(i.get("start","")))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
+    if rule.module and op=="read" and rule.attribute:
+        problem=read_attribute_problem(eid.split(".",1)[0],rule.attribute,states[0].state,states[0].attributes.get(rule.attribute))
+        if problem:
+            raise Invalid(problem)
     values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]
     units=[s.attributes.get("unit_of_measurement","") for s in states]
     if op in {"sum","balance"} and (not units[0] or len(set(units))!=1):

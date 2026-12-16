@@ -27,6 +27,10 @@ Eine vorhandene Regel kann optional `module` und `module_topics` erhalten. Beisp
 - Ab 0.1.21 sind Frigate-Metadaten ausschließlich über ein security-Modul mit ausdrücklich genehmigter Kamera und Objektklasse zulässig. Im lokalen Katalog muss der Kameraeintrag `permission: read` und den exakten `implementation_guard: frigate_events:<camera>:<label>` haben; ein allgemeiner Kamera-/Bild-Guard reicht nicht. Kameraname und Objektklasse werden fest in der Regel konfiguriert; zulässige Klassen: person, car, dog, cat, bicycle, motorcycle, truck, bus. Lokale Frigate-URL separat konfigurieren; keine Bilder, Unterlabels, Identifikatoren oder Steuerung. Kein automatischer Umbau vorhandener Guards. Ab 0.1.22 kann der Administrator im Katalogentwurf eine explizite Metadatenfreigabe für eine Kamera mit mehreren einzeln benannten Objektklassen (`frigate_events:<camera>:person,car`) setzen. Die Aktivierung erfordert unverändert Prüfung, Speichern und separate Bestätigung. COP-Qualitätsprofile und lokale Darstellung ISO-Zeitstempel unterstützen Ladeplanung und Wärmepumpenabfragen.
 - Für feste Zeiträume (Kalender, Wetter, Frigate) exakte Lesephrasen konfigurieren oder eine eindeutige explizite Zeitangabe mit passender Begriffsgruppe nutzen (ab 0.1.22). Widersprüchliche und unpassende Zeitangaben werden verweigert. Historische skalare Fragen verwenden die separate Historienauflösung, nicht den aktuellen Messwert. EUR ist eine eigene Qualitätseinheit. Unveränderte Zustände verwenden, soweit vorhanden, `last_reported` als HA-Datenstand, nicht als garantierte Messzeit.
 
+## Authentifizierter Frigate-Zugriff ab 0.1.24
+
+Im nativen HA-Dialog für Nova eine Frigate-HTTPS-Basis-URL mit vertrauenswürdigem Zertifikat und einen eigenen Nicht-Admin-Lesebenutzer hinterlegen. Frigate muss dessen Kamerazugriff explizit zulassen; Nova prüft zusätzlich den lokalen Katalog-Guard und die HA-Benutzerrechte. Das Passwort ausschließlich dort eingeben (nicht im Chat, in GitHub oder in der URL). Leeres Passwort erhält die bisherige Anmeldung nur bei unveränderter URL und unverändertem Benutzer; leeres Benutzerfeld entfernt das Passwort. Native Frigate-Anmeldung mit Standard-Cookie `frigate_token` und Bearer-Token gemäß [Frigate-API-Dokumentation](https://docs.frigate.video/configuration/authentication/). Kein Weiterleitungs-Follow, kein TLS-Bypass und kein ungeschützter Port 5000. Pro Abfrage eine isolierte Anmeldung ohne persistierten Token; Login- oder Berechtigungsfehler werden nicht als leerer Ereigniszeitraum ausgegeben. Ein Frigate-Modul ohne Zugangsdaten bleibt gesperrt. Bestehende unmodularisierte Legacy-Regeln ohne aktiven Katalog bleiben kompatibel, werden nicht neu empfohlen.
+
 ## Abnahmematrix
 
 | Modul | Lesefunktionen, fachlich lokal zu prüfen |
@@ -37,7 +41,7 @@ Eine vorhandene Regel kann optional `module` und `module_topics` erhalten. Beisp
 | Licht | Zustände, Helligkeit, Steckdosen; keine Schaltung |
 | Media | Wiedergabestatus, Lautstärke; keine Wiedergabesteuerung |
 | Alltag | Wetter, explizite Kalender und Einkaufslisten; keine Änderungen |
-| Security | aktuelle genehmigte Sensorzustände; direkte Frigate-Historie und Bilder offen |
+| Security | aktuelle genehmigte Sensorzustände; authentifizierte Ereignismetadaten vorbereitet, lokale Einrichtung und Abnahme offen; Bilder nicht freigegeben |
 | Aquarium | Messwerte und Verbrauch; keine Pumpen-/Dosiersteuerung |
 | System | freigegebene Last-/Verfügbarkeitssensoren; keine administrativen Aktionen |
 

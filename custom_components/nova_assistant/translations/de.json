@@ -27,9 +27,11 @@
           "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
           "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
           "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
-          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "frigate_url": "Frigate-HTTPS-Basis-URL (optional, gültiges TLS-Zertifikat)",
           "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben",
-          "router_prompt": "Router-Prompt (legacy = Referenz, qwen_de_v1 = Testprofil)"
+          "router_prompt": "Router-Prompt (legacy = Referenz, qwen_de_v1 = Testprofil)",
+          "frigate_username": "Frigate-Lesebenutzer (optional, kein Administrator)",
+          "frigate_password": "Frigate-Passwort (leer lassen, um unveränderte Anmeldung zu behalten; Benutzer leeren zum Entfernen)"
         }
       }
     },
@@ -62,9 +64,11 @@
           "diagnostic_text": "Gesprächsinhalte lokal speichern (optional)",
           "knowledge_agent": "Optionaler vertrauenswürdiger Wissensagent (ohne Gerätesteuerung; kann Cloud nutzen)",
           "allow_routines": "Geprüfte Szenen/Skripte/Automatisierungen für Administratoren erlauben",
-          "frigate_url": "Frigate-Basis-URL (optional, nur vertrauenswürdiges lokales Netzwerk)",
+          "frigate_url": "Frigate-HTTPS-Basis-URL (optional, gültiges TLS-Zertifikat)",
           "confirm_semantic_writes": "Freie eindeutige Schaltanfragen nach Rückfrage erlauben",
-          "router_prompt": "Router-Prompt (legacy = Referenz, qwen_de_v1 = Testprofil)"
+          "router_prompt": "Router-Prompt (legacy = Referenz, qwen_de_v1 = Testprofil)",
+          "frigate_username": "Frigate-Lesebenutzer (optional, kein Administrator)",
+          "frigate_password": "Frigate-Passwort (leer lassen, um unveränderte Anmeldung zu behalten; Benutzer leeren zum Entfernen)"
         }
       }
     },

@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.24 – Phase 4: Geschützter Frigate-Zugriff und Messwertgrenzen
+
+- Fachmodul-Ereignisse benötigen HTTPS mit gültigem Zertifikat, einen dedizierten Frigate-Lesebenutzer und erfolgreiche Prüfung der entfernten Benutzerrolle und Kamerafreigabe. Login in separater HTTP-Session, keine Weiterleitungen, kein TLS-Bypass, kein ungeschützter Port 5000. Zugangsdaten nur im nativen lokalen HA-Dialog; nicht im Nova-Panel, Prompt oder Diagnoseexport. Kein automatischer Wechsel zu anonymer API.
+- Ausgeschaltete Leuchten melden explizit fehlende aktive Helligkeit, auch wenn ein alter Einstellwert vorhanden ist. Fehlende bzw. unplausible Attribute werden nicht als Messwerte ausgegeben.
+- Volumeneinheiten L, mL und m³ für explizite numerische Qualitätsprofile. Keine Vermischung mit Energie- oder Durchflusseinheiten.
+- Vollständige lokale Referenz-Routingprüfung auf 0.1.23: 100/100, 33 Fachprofile praktisch geprüft (32 gültige Datenantworten, eine korrekt nicht verfügbare Helligkeit). Installation und Abnahme von 0.1.24 sowie Frigate-Anmeldung stehen getrennt aus.
+
 ## 0.1.23 – Phase 4: Fachmodul- und Historienrouting
 
 - Exakte lokale Fachmodulfragen haben Vorrang vor unspezifischen historischen Mustern. Fachbezogene Historien bleiben separat möglich; Testlabor und reale Konversation nutzen dieselbe Auswahl. Keine Ausweichroute bei verweigerten oder mehrdeutigen Modulzielen.

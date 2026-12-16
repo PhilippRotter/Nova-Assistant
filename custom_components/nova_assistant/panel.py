@@ -99,7 +99,8 @@ async def ws_get(hass,connection,message):
                     "aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",eid),
                     "missing_state":True,"disabled":row.disabled_by is not None})
                 present.add(eid)
-    connection.send_result(message["id"],{"options":{**DEFAULTS,**entry.data,**entry.options},"entities":entities,"rules_sha256":rules_digest(profile_options(entry)["rules"]),"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
+    from .frigate_auth import public_options
+    connection.send_result(message["id"],{"options":public_options({**DEFAULTS,**entry.data,**entry.options}),"entities":entities,"rules_sha256":rules_digest(profile_options(entry)["rules"]),"stats":entry.runtime_data.diagnostics.snapshot() if getattr(entry,"runtime_data",None) else []})
 
 @websocket_api.websocket_command({"type":"nova_assistant/save",vol.Required("rules"):list,vol.Optional("expected_rules_sha256"):str})
 @websocket_api.async_response

@@ -27,9 +27,11 @@
           "diagnostic_text": "Store utterances and replies locally (optional)",
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
           "allow_routines": "Allow verified scenes/scripts/automations for administrators",
-          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "frigate_url": "Frigate HTTPS base URL (optional, valid TLS certificate)",
           "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation",
-          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)"
+          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)",
+          "frigate_username": "Frigate read-only user (optional, not admin)",
+          "frigate_password": "Frigate password (blank keeps unchanged login; clear username to remove)"
         }
       }
     },
@@ -62,9 +64,11 @@
           "diagnostic_text": "Store utterances and replies locally (optional)",
           "knowledge_agent": "Optional trusted knowledge agent (no device control; may use cloud)",
           "allow_routines": "Allow verified scenes/scripts/automations for administrators",
-          "frigate_url": "Frigate base URL (optional, trusted local network only)",
+          "frigate_url": "Frigate HTTPS base URL (optional, valid TLS certificate)",
           "confirm_semantic_writes": "Allow free-form ordinary controls after explicit confirmation",
-          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)"
+          "router_prompt": "Router prompt (legacy = reference, qwen_de_v1 = candidate)",
+          "frigate_username": "Frigate read-only user (optional, not admin)",
+          "frigate_password": "Frigate password (blank keeps unchanged login; clear username to remove)"
         }
       }
     },
