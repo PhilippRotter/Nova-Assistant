@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.29 – Phase 4 im vereinbarten Leseumfang lokal abgenommen.**
+**0.1.30 – Stabilisierung vor Phase 5; lokale Nachprüfung ausstehend.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -10,7 +10,7 @@ Nova Assistant wird im Auftrag von Philipp Rotter mit maßgeblicher Unterstützu
 
 Home Assistant Core ab 2026.8 und ein erreichbarer Ollama-Server mit installiertem Modell. Empfohlenes Referenzmodell: Qwen3.5:4B.
 
-Das Repository im Marketplace/HACS als benutzerdefinierte Integration hinzufügen, den Hauptbranch herunterladen und HA neu starten. Anschließend Nova unter Geräte & Dienste einrichten und eine separate Assist-Pipeline für Tests verwenden. Die Gerätesteuerung zunächst deaktiviert lassen.
+Das Repository im Marketplace/HACS als benutzerdefinierte Integration hinzufügen, den Hauptbranch herunterladen und HA neu starten. Anschließend Nova unter Geräte & Dienste einrichten und eine separate Assist-Pipeline für Tests verwenden. Die Gerätesteuerung zunächst deaktiviert lassen. Für eine isolierte Nova-Testpipeline auch „Lokale Intents bevorzugen“ deaktivieren: Native Assist-Intents können sonst außerhalb des Nova-Katalogs ausgeführt werden. Andere Pipelines und deren HA-Freigaben werden nicht automatisch verändert.
 
 [Deutsche Installationsanleitung](docs/INSTALLATION_DE.md)
 
