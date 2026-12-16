@@ -79,6 +79,19 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
             await authenticated_events(s,{**OPTIONS,"frigate_url":"http://frigate.example.test"},"front",PARAMS)
         self.assertEqual(s.calls,[])
 
+    async def test_fixed_error_codes_no_secret_or_body(self):
+        for kwargs,reason in (
+            ({"login":401},"Frigate login refused"),
+            ({"login":302},"Frigate redirect refused"),
+            ({"login":429},"Frigate rate limited"),
+            ({"login":404},"Frigate login endpoint unavailable"),
+            ({"cookie":None},"Frigate login token missing"),
+            ({"profile":{**PROFILE,"allowed_cameras":["back"]}},"Frigate scope refused"),
+            ({"event_status":500},"Frigate events unavailable"),
+        ):
+            with self.assertRaisesRegex(ValueError,"^"+reason+"$"):
+                await authenticated_events(FakeSession(**kwargs),OPTIONS,"front",PARAMS)
+
     async def test_event_failure_not_empty_success(self):
         s=FakeSession(event_status=403)
         with self.assertRaises(ValueError):
