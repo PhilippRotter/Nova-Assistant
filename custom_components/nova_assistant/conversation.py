@@ -230,6 +230,14 @@ class NovaConversation(ConversationEntity):
                             outcome="partial_success"
                         answer=" ".join(answers)
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
+        except ApprovalError:
+            outcome="unresolved"
+            success=False
+            answer=msg(language,"Bitte formuliere die Messabfrage mit einem eindeutigen Raum, einer Messgröße und gegebenenfalls einem eindeutigen Zeitraum.","Please specify a unique room, measurement and, if needed, time period.")
+        except TimeoutError:
+            outcome="timeout"
+            success=False
+            answer=msg(language,"Das Sprachmodell hat nicht rechtzeitig geantwortet. Bitte versuche die Anfrage erneut.","The language model did not respond in time. Please try the request again.")
         except Exception as err:
             outcome=failure_outcome(err,stage)
             success=False
