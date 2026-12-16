@@ -21,6 +21,15 @@ class HATest(unittest.IsolatedAsyncioTestCase):
         self.hass.states.get.side_effect=self.states.get
     def r(self,**kw):
         return parse_rules([{"id":"test","label":"Test","entities":["sensor.power"],**kw}])[0]
+    async def test_sidebar_does_not_replace_native_options(self):
+        self.hass.http.async_register_static_paths=AsyncMock()
+        with patch.object(panel,"async_get_integration",new=AsyncMock(return_value=MagicMock(version="0.1.25"))), patch.object(panel.panel_custom,"async_register_panel",new=AsyncMock()) as register, patch.object(panel.websocket_api,"async_register_command"):
+            await panel.async_setup_panel(self.hass)
+        kwargs=register.call_args.kwargs
+        self.assertEqual(kwargs["frontend_url_path"],"nova-assistant")
+        self.assertTrue(kwargs["require_admin"])
+        self.assertNotIn("config_panel_domain",kwargs)
+
     async def test_real_state_read(self):
         self.states["sensor.power"]=State("sensor.power","123.45",{"unit_of_measurement":"W"})
         self.assertEqual(await executor.execute(self.hass,self.context,self.r(),None,self.opts,"power","en"),"Test: 123.5 W.")

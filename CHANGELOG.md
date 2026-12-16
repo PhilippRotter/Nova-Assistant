@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.25 – Nativer Einstellungsdialog wieder erreichbar
+
+- Nova bleibt als Administrator-Oberfläche in der Seitenleiste erreichbar. Das Zahnrad am Integrationseintrag öffnet wieder den nativen Home-Assistant-Einstellungsdialog statt des Nova-Panels. Dadurch kann die lokale Frigate-Anmeldung ohne Weitergabe von Zugangsdaten eingerichtet werden.
+- HA-Laufzeittest sichert die getrennte Panelregistrierung ab. Keine Änderung der bestehenden Regeln, Berechtigungen oder Zugangsdaten.
+
 ## 0.1.24 – Phase 4: Geschützter Frigate-Zugriff und Messwertgrenzen
 
 - Fachmodul-Ereignisse benötigen HTTPS mit gültigem Zertifikat, einen dedizierten Frigate-Lesebenutzer und erfolgreiche Prüfung der entfernten Benutzerrolle und Kamerafreigabe. Login in separater HTTP-Session, keine Weiterleitungen, kein TLS-Bypass, kein ungeschützter Port 5000. Zugangsdaten nur im nativen lokalen HA-Dialog; nicht im Nova-Panel, Prompt oder Diagnoseexport. Kein automatischer Wechsel zu anonymer API.
