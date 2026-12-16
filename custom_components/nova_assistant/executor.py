@@ -17,7 +17,15 @@ def msg(language,de,en):
 
 def quality_failure(rule,err,details,language):
     """Explain only known quality failures, never raw exception text."""
-    if not isinstance(err,Invalid) or not (rule.quality or rule.operand_quality):
+    if not isinstance(err,Invalid):
+        return None
+    if rule.module and str(err) in {"State is too old","Unavailable entity","Invalid timestamp value","Invalid Frigate event response"}:
+        reasons={"State is too old":("HA-Datenstand veraltet oder ungültig.","HA timestamp stale or invalid."),
+                 "Unavailable entity":("Datenquelle nicht verfügbar.","Data source unavailable."),
+                 "Invalid timestamp value":("Zeitangabe fehlt oder ist ungültig.","Timestamp missing or invalid."),
+                 "Invalid Frigate event response":("Ereignisdaten nicht zuverlässig verfügbar.","Event data not reliably available.")}
+        return rule.label+": "+msg(language,*reasons[str(err)])
+    if not (rule.quality or rule.operand_quality):
         return None
     if str(err)=="Source timestamps differ":
         return rule.label+": "+msg(language,"Messwerte zeitlich nicht vergleichbar; keine Berechnung.","Source timestamps are not comparable; no calculation.")
@@ -150,7 +158,7 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         raise Invalid("Unavailable entity")
     if rule.max_age:
         ages=[age_seconds(dt_util.utcnow(),state_stamp(s, bool(rule.module))) for s in states]
-        if any(age is None or age>rule.max_age for age in ages):
+        if any(age is None or not 0<=age<=rule.max_age for age in ages):
             raise Invalid("State is too old")
     if op in CONTROL_OPS:
         if not options["allow_control"] or not (command_matches(text,rule,value) or (confirmed and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS)):
@@ -280,7 +288,12 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             result=result.replace(".",",")
         except ValueError:
             pass
-    if rule.module and op=="read" and language.startswith("de"):
+    if rule.module and op=="read" and not rule.attribute and states[0].attributes.get("device_class")=="timestamp":
+        event_time=timestamp(values[0])
+        if event_time is None:
+            raise Invalid("Invalid timestamp value")
+        result=dt_util.as_local(event_time).strftime("%d.%m.%Y um %H:%M Uhr" if language.startswith("de") else "%Y-%m-%d %H:%M")
+    elif rule.module and op=="read" and language.startswith("de"):
         result=translated_state(eid.split(".",1)[0], states[0].attributes.get("device_class",""),rule.attribute,result)
     unit=rule.unit or (units[0] if not rule.attribute else "")
     stamp=dt_util.as_local(state_stamp(states[0],bool(rule.module))).strftime("%d.%m. %H:%M")

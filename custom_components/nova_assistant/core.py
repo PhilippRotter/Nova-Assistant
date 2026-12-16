@@ -15,7 +15,7 @@ MAX_RULES = 60
 MAX_SOURCES = 5
 MODULES = frozenset({"energy", "heating", "vehicle", "lighting", "media", "daily", "security", "aquarium", "system"})
 MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events", "frigate_events"})
-FRIGATE_LABELS = frozenset({"person", "car", "dog", "cat", "bicycle", "motorcycle", "truck", "bus"})
+from .frigate_scope import FRIGATE_LABELS
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
@@ -420,6 +420,26 @@ def exact_read(text,rules):
         return [("unknown",None)]
     return [(matches[0],None)] if len(matches)==1 else None
 
+def service_period(normalized):
+    """Select one explicit fixed period, refusing contradictory time words."""
+    patterns = {
+        "today": r"\b(?:heute|today)\b",
+        "tomorrow": r"\b(?:morgen|tomorrow|morgigen tag)\b",
+        "yesterday": r"\b(?:gestern|yesterday)\b",
+        "last24h": r"\b(?:letzte[nr]? 24 stunden|last 24 hours)\b",
+        "next24h": r"\b(?:nächste[nr]? 24 stunden|next 24 hours)\b",
+        "next7d": r"\b(?:nächste[nr]? (?:7|sieben) tage[n]?|next 7 days)\b",
+    }
+    matched = [period for period,pattern in patterns.items() if re.search(pattern, normalized)]
+    if len(matched)!=1 or re.search(r"\b(?:vorgestern|übermorgen|damals|früher|letzte woche|letzten monat|nächste woche|nächsten monat|last week|next week)\b",normalized):
+        return None
+    if re.search(r"\b(?:seit|zwischen|bis|since|between|until|uhr)\b",normalized):
+        return None
+    if re.search(r"\b\d+\b", re.sub(r"\b(?:24 stunden|24 hours|7 tage[n]?|7 days)\b","",normalized)):
+        return None
+    return matched[0]
+
+
 def module_scope(text, configured):
     """Local, explicit per-rule scope. None = legacy path; () = refuse.
 
@@ -450,9 +470,9 @@ def module_scope(text, configured):
     # administrator phrases and the separate history resolver are authoritative.
     if rule.operation in {"read", "sum", "balance"} and re.search(r"\b(?:gestern|vorgestern|morgen|übermorgen|damals|früher|historisch|durchschnitt(?:lich)?|yesterday|tomorrow|average|letzte[nrms]?|vergangene[nrms]?|last)\b", joined):
         return ()
-    # Fixed-period services only use explicitly authored phrases. Never silently
-    # select a different period based on a loosely matching topic.
-    if rule.operation in {"forecast", "events", "frigate_events"}:
+    # Topic-based fixed-period service reads require exactly one explicit
+    # period that agrees with the configured rule. No implicit date selection.
+    if rule.operation in {"forecast", "events", "frigate_events"} and service_period(joined) != rule.period:
         return ()
     return matches
 

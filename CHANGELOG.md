@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.22 – Phase 4: Fachliche Zeit- und Qualitätsprüfung
+
+- COP als eigenständige Qualitätseinheit; lokale, zeitzonenbewusste Darstellung von Zeitstempeln (z. B. Ladeplan). Zukünftige HA-Empfangszeitstempel nicht als frisch akzeptieren; verständliche Fehler bei veralteten/fehlenden Quellen.
+- Feste Zeiträume bei eindeutig erkannten Modul-Begriffsgruppen zulassen, widersprüchliche Zeitangaben verweigern.
+- Frigate-Metadatenfreigabe als expliziter Kamera-/Objektklassenentwurf im Admin-Panel; mehrere einzeln benannte Klassen, keine Wildcards. Falsch zugeordnete oder ungültige Ereignisdaten nicht als leeren Zeitraum ausgeben; keine Bild-, Identitäts- oder Steuerdaten.
+
 ## 0.1.21 – Phase 4: Fachliche Lesegrenzen und Frigate-Metadaten
 
 - Deutsche Zustandsausgabe für bekannte Zustände, HA-Zeitstempel und Aktualitätsprüfung auch bei unverändert gemeldeten Modulwerten; EUR als eigene Dimension, keine Umrechnung in Strompreise.
