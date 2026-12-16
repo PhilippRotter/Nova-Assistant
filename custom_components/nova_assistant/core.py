@@ -9,7 +9,7 @@ import math
 import re
 from urllib.parse import urlsplit
 from .data_quality import Quality, QualityError, parse_quality, quality_entities, UNITS
-from .history_query import HistoryPhrase, parse_phrases, parse_topics, words
+from .history_query import HistoryPhrase, parse_phrases, parse_topics, words, match_history
 
 MAX_RULES = 60
 MAX_SOURCES = 5
@@ -56,6 +56,7 @@ class Rule:
     history_topics: tuple[tuple[str,...],...] = ()
     module: str = ""
     module_topics: tuple[tuple[str,...],...] = ()
+    state_labels: tuple[tuple[str,str],...] = ()
 
     @property
     def required_entities(self):
@@ -247,7 +248,17 @@ def parse_rules(raw):
                     (p.aggregation!="energy" and (op!="read" or not entities[0].startswith("sensor.")))
                     for p in phrases)):
             raise Invalid("Historical questions require approved read sources")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics,module,module_topics))
+        state_labels=item.get("state_labels",{})
+        if not isinstance(state_labels,dict) or len(state_labels)>16:
+            raise Invalid("Invalid module state labels")
+        if state_labels and (not module or op!="read" or quality or attribute or factor!=1 or unit or
+                domain not in {"sensor","binary_sensor","light","switch","input_boolean","media_player","select","cover","vacuum","climate","water_heater"}):
+            raise Invalid("State labels require a scalar module state read")
+        if any(not isinstance(k,str) or not k or len(k)>80 or k in {"unknown","unavailable"} or not k.isprintable()
+               or not isinstance(v,str) or not v.strip() or len(v)>100 or not v.isprintable()
+               for k,v in state_labels.items()):
+            raise Invalid("Invalid module state label")
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics,module,module_topics,tuple(sorted(state_labels.items()))))
     return output
 
 def schema(ids, limit):
@@ -440,6 +451,13 @@ def service_period(normalized):
     return matched[0]
 
 
+def module_topic_ids(text,configured):
+    joined = " " + " ".join(words(text)) + " "
+    return tuple(r.id for r in configured.values() if r.module and
+                 any(all(" " + term + " " in joined for term in group)
+                     for group in r.module_topics))
+
+
 def module_scope(text, configured):
     """Local, explicit per-rule scope. None = legacy path; () = refuse.
 
@@ -458,9 +476,7 @@ def module_scope(text, configured):
     if not isinstance(text, str) or len(text) > 350 or not all(c.isprintable() for c in text):
         return None
     joined = " " + " ".join(words(text)) + " "
-    matches = tuple(r.id for r in configured.values() if r.module and
-                    any(all(" " + term + " " in joined for term in group)
-                        for group in r.module_topics))
+    matches = module_topic_ids(text,configured)
     if not matches:
         return None
     if len(matches) != 1:
@@ -475,6 +491,26 @@ def module_scope(text, configured):
     if rule.operation in {"forecast", "events", "frigate_events"} and service_period(joined) != rule.period:
         return ()
     return matches
+
+def module_aware_history(text, configured, history_rules, now):
+    """Preserve historical rules, but do not let generic history hijack a module.
+
+    Exact local module aliases are explicit admin definitions, including denied
+    and disabled targets. Topic matches may use history only for their own
+    uniquely identified profile, never a competing legacy measurement.
+    """
+    scope=module_scope(text,configured)
+    if scope is None:
+        return match_history(text,history_rules,now)
+    if exact_read(text,configured) is not None:
+        return None
+    historical=match_history(text,history_rules,now)
+    if historical is None or historical.window is None:
+        return None
+    if len(scope)==1:
+        return historical if historical.route==scope[0] else None
+    return historical if module_topic_ids(text,configured)==(historical.route,) else None
+
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
