@@ -14,7 +14,8 @@ from .history_query import HistoryPhrase, parse_phrases, parse_topics, words
 MAX_RULES = 60
 MAX_SOURCES = 5
 MODULES = frozenset({"energy", "heating", "vehicle", "lighting", "media", "daily", "security", "aquarium", "system"})
-MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events"})
+MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events", "frigate_events"})
+FRIGATE_LABELS = frozenset({"person", "car", "dog", "cat", "bicycle", "motorcycle", "truck", "bus"})
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
@@ -184,6 +185,8 @@ def parse_rules(raw):
         if op=="frigate_events":
             if not re.fullmatch(r"[a-zA-Z0-9_-]+",camera) or camera.lower()=="all" or (event_label and (event_label.lower()=="all" or not re.fullmatch(r"[a-zA-Z0-9_-]+",event_label))):
                 raise Invalid("Choose one explicit Frigate camera and optional object label")
+        if module and op=="frigate_events" and (module!="security" or event_label not in FRIGATE_LABELS):
+            raise Invalid("Security module requires one explicit supported Frigate object class")
         response_template=bounded_text(item.get("response_template",""),500)
         if response_template:
             if op not in {"read","sum","balance"} or any(ch in re.sub(r"\{(?:label|value|unit|timestamp)\}","",response_template) for ch in "{}"):
@@ -440,7 +443,18 @@ def module_scope(text, configured):
                         for group in r.module_topics))
     if not matches:
         return None
-    return matches if len(matches) == 1 else ()
+    if len(matches) != 1:
+        return ()
+    rule = configured[matches[0]]
+    # A current scalar is not a historical measurement or a forecast. Exact
+    # administrator phrases and the separate history resolver are authoritative.
+    if rule.operation in {"read", "sum", "balance"} and re.search(r"\b(?:gestern|vorgestern|morgen|übermorgen|damals|früher|historisch|durchschnitt(?:lich)?|yesterday|tomorrow|average|letzte[nrms]?|vergangene[nrms]?|last)\b", joined):
+        return ()
+    # Fixed-period services only use explicitly authored phrases. Never silently
+    # select a different period based on a loosely matching topic.
+    if rule.operation in {"forecast", "events", "frigate_events"}:
+        return ()
+    return matches
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
