@@ -41,6 +41,8 @@ def quality_failure(rule,err,details,language):
 async def allowed(hass, context, rule, options, *, preview=False):
     # An explicitly installed catalog is authoritative. A malformed/draft
     # catalog never falls back to legacy permissions. No new writes yet.
+    if getattr(rule,"module","") and "approval_catalog" not in options:
+        return False
     if "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule):
         return False
     # Fail closed for callers without an authenticated HA user.

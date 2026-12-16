@@ -19,7 +19,7 @@ from .dynamic_query import parse_request
 from .dynamic_access import read_dynamic, read_dynamic_history, profiles
 from .dynamic_history import parse_dynamic_history
 from .semantic_query import candidate as semantic_candidate
-from .core import exact_read
+from .core import exact_read, module_scope
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -55,6 +55,8 @@ class NovaConversation(ConversationEntity):
             # removed them. Never reinterpret a denied exact/historical request.
             configured_enabled={r.id:r for r in configured if r.enabled}
             strict_catalog="approval_catalog" in options
+            module_configured={r.id:r for r in configured if r.enabled or r.module}
+            scoped_module=module_scope(user_input.text,module_configured)
             legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
@@ -112,7 +114,7 @@ class NovaConversation(ConversationEntity):
             elif legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
-            elif strict_catalog and not legacy_exact and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
+            elif strict_catalog and not legacy_exact and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="dynamic_history"
                 timings["routing_seconds"]=0
@@ -135,7 +137,7 @@ class NovaConversation(ConversationEntity):
                 except (ApprovalError, Invalid, QualityError):
                     outcome="data_unavailable"
                     answer=msg(language,"Keine eindeutigen freigegebenen und belastbaren historischen Werte.","No unique approved reliable historical values.")
-            elif (strict_catalog and not legacy_exact
+            elif (strict_catalog and not legacy_exact and scoped_module is None
                   and ((request:=parse_request(user_input.text)) is not None
                        or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None)):
                 stage="execution"
@@ -173,7 +175,7 @@ class NovaConversation(ConversationEntity):
                 stage="routing"
                 route_start=time.monotonic()
                 try:
-                    plan=await self.provider.classify(user_input.text,rules,history)
+                    plan=await self.provider.classify(user_input.text,rules,history,configured_rules=module_configured)
                 finally:
                     timings["routing_seconds"]=time.monotonic()-route_start
                     metrics=dict(self.provider.last_metrics)

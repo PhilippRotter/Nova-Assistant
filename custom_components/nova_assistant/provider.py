@@ -4,7 +4,7 @@ from collections import deque, OrderedDict
 from contextvars import ContextVar
 import hashlib
 import time
-from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan, CONTROL_OPS, looks_like_read_command
+from .core import schema, parse_plan, validate_url, Invalid, exact_read, guard_plan, CONTROL_OPS, looks_like_read_command, module_scope
 from .prompt_profiles import resolve
 
 CACHE_LIMIT = 128
@@ -95,8 +95,18 @@ class Ollama:
         return [{k:m[k] for k in ("name","size","size_vram","context_length","expires_at") if k in m}
                 for m in body.get("models",[]) if isinstance(m,dict)]
 
-    async def classify(self, text, rules, history=(), *, force_model=False):
+    async def classify(self, text, rules, history=(), *, force_model=False, configured_rules=None):
         self.last_metrics={"source":"ollama"}
+        configured = rules if configured_rules is None else configured_rules
+        scope = module_scope(text, configured)
+        if scope is not None:
+            if len(scope) != 1 or scope[0] not in rules or looks_like_read_command(text):
+                self.last_metrics={"source":"module_rejected"}
+                return [("unknown", None)]
+            rules = {scope[0]: rules[scope[0]]}
+        else:
+            # New module profiles never inflate the legacy model catalog.
+            rules = {rid: rule for rid, rule in rules.items() if not rule.module}
         if not force_model:
             direct=exact_read(text,rules)
             if direct:
@@ -121,6 +131,8 @@ class Ollama:
         messages=[{"role":"system","content":prompt},*history,{"role":"user","content":text[:2000]}]
         raw=await self._chat(self.options["router_model"],messages,schema(list(rules),self.options["max_routes"]))
         plan = guard_plan(text,parse_plan(raw,rules,self.options["max_routes"]),rules)
+        if scope is not None and plan != [(scope[0], None)]:
+            plan = [("unknown", None)]
         # Cache only validated, single read mappings; never fallbacks or multi-action plans.
         if key is not None and len(plan)==1 and all(rid in rules and rules[rid].operation not in CONTROL_OPS
                                                    and value is None for rid,value in plan):

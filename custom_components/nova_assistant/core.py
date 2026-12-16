@@ -9,10 +9,13 @@ import math
 import re
 from urllib.parse import urlsplit
 from .data_quality import Quality, QualityError, parse_quality, quality_entities, UNITS
-from .history_query import HistoryPhrase, parse_phrases, parse_topics
+from .history_query import HistoryPhrase, parse_phrases, parse_topics, words
 
 MAX_RULES = 60
 MAX_SOURCES = 5
+MODULES = frozenset({"energy", "heating", "vehicle", "lighting", "media", "daily", "security", "aquarium", "system"})
+MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events"})
+MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
 CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
@@ -50,6 +53,8 @@ class Rule:
     history_sources: tuple[str,...] = ()
     history_phrases: tuple[HistoryPhrase,...] = ()
     history_topics: tuple[tuple[str,...],...] = ()
+    module: str = ""
+    module_topics: tuple[tuple[str,...],...] = ()
 
     @property
     def required_entities(self):
@@ -99,6 +104,15 @@ def parse_rules(raw):
         op = item.get("operation", "read")
         if not isinstance(op, str) or op not in OPS:
             raise Invalid("Unknown operation")
+        module = item.get("module", "")
+        if not isinstance(module, str) or (module and (module not in MODULES or op not in MODULE_READ_OPS)):
+            raise Invalid("Invalid read-only module")
+        try:
+            module_topics = parse_topics(item.get("module_topics", []))
+        except QualityError as err:
+            raise Invalid("Invalid module topics") from err
+        if module_topics and not module:
+            raise Invalid("Module topics require a read-only module")
         fast_aliases = item.get("fast_aliases", [])
         if not isinstance(fast_aliases, list) or len(fast_aliases) > 24:
             raise Invalid("Invalid fast aliases")
@@ -108,7 +122,7 @@ def parse_rules(raw):
         entities = item.get("entities")
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
             raise Invalid("Choose one to five entities")
-        if any(not isinstance(e, str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in READ_DOMAINS for e in entities):
+        if any(not isinstance(e, str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in (READ_DOMAINS | MODULE_EXTRA_DOMAINS if module else READ_DOMAINS) for e in entities):
             raise Invalid("Unsupported entity")
         if len(set(entities)) != len(entities):
             raise Invalid("Duplicate sources")
@@ -230,7 +244,7 @@ def parse_rules(raw):
                     (p.aggregation!="energy" and (op!="read" or not entities[0].startswith("sensor.")))
                     for p in phrases)):
             raise Invalid("Historical questions require approved read sources")
-        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics))
+        output.append(Rule(rid,label,aliases,op,tuple(entities),unit,factor,decimals,attribute,period,enabled,commands,users,max_age,verify_states,camera,event_label,response_template,fast_aliases,quality,operands,skew,tuple(history),phrases,topics,module,module_topics))
     return output
 
 def schema(ids, limit):
@@ -402,6 +416,31 @@ def exact_read(text,rules):
     if len(matches)>1:
         return [("unknown",None)]
     return [(matches[0],None)] if len(matches)==1 else None
+
+def module_scope(text, configured):
+    """Local, explicit per-rule scope. None = legacy path; () = refuse.
+
+    Include disabled and denied module profiles in the ambiguity check.
+    A module is not a permission grant. Whole aliases keep their precedence;
+    topic groups narrow a semantic query to exactly one local candidate.
+    """
+    if not any(r.module for r in configured.values()):
+        return None
+    direct = exact_read(text, configured)
+    if direct:
+        rid = direct[0][0]
+        if rid == "unknown":
+            return ()
+        return (rid,) if configured[rid].module else None
+    if not isinstance(text, str) or len(text) > 350 or not all(c.isprintable() for c in text):
+        return None
+    joined = " " + " ".join(words(text)) + " "
+    matches = tuple(r.id for r in configured.values() if r.module and
+                    any(all(" " + term + " " in joined for term in group)
+                        for group in r.module_topics))
+    if not matches:
+        return None
+    return matches if len(matches) == 1 else ()
 
 def guard_plan(text,plan,rules):
     """A clear imperative must not silently become an unrelated read or knowledge answer."""
