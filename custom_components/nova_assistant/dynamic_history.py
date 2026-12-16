@@ -28,6 +28,10 @@ def parse_dynamic_history(text, now):
         return None
     phrase=normalize(text).replace(","," ")
     phrase=" ".join(phrase.split())
+    # Explicit compounds carry both measurement and aggregation.
+    # Expand only these fixed phrases, not arbitrary room or device labels.
+    phrase=re.sub(r"^((?:wie hoch war|was war)(?: .+?)? (?:die|der)) (mindesttemperatur|höchsttemperatur) (?=(?:im|in der|in dem|in) )",
+                  lambda m: m[1]+(" niedrigste temperatur " if m[2]=="mindesttemperatur" else " höchste temperatur "),phrase)
     match=_PATTERN.fullmatch(phrase)
     # A complete time phrase before the measurement, e.g. "Was war gestern
     # die höchste Temperatur im Raum?". No arbitrary tokens are dropped.
