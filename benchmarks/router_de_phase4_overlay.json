@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "base_fixture": "router_de.json",
+  "base_fixture_version": 1,
+  "scope": "Lokale Regression mit aktivierter historischer Hausverbrauchsroute ab Phase 2; keine Änderung der synthetischen Benchmark-Referenz.",
+  "overrides": [
+    {
+      "case_index": 68,
+      "text": "Wie viel Strom haben wir gestern verbraucht?",
+      "original_expected": [
+        "unknown"
+      ],
+      "expected": [
+        "house_power"
+      ],
+      "required_source": "history",
+      "reason": "Explizit freigegebene historische Hausverbrauchsroute; keine Auswertung als aktueller Leistungswert."
+    }
+  ]
+}
