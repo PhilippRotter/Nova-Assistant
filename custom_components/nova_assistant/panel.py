@@ -171,14 +171,15 @@ async def ws_test(hass,connection,message):
         configured=parse_rules(options["rules"])
         module_configured={r.id:r for r in configured if r.enabled or r.module}
         rules=await eligible(hass,Context(user_id=connection.user.id),configured,options)
-        from .history_query import match_history
+        from .core import module_aware_history
         from homeassistant.util import dt as dt_util
         samples=[]
         for _ in range(message.get("repetitions",1)):
             start=time.monotonic()
-            historical=None if message.get("force_model",True) else match_history(message["text"],rules,dt_util.now())
+            history_rules={r.id:r for r in configured if r.enabled} if "approval_catalog" in options else rules
+            historical=None if message.get("force_model",True) else module_aware_history(message["text"],module_configured,history_rules,dt_util.now())
             if historical is not None:
-                result=[(historical.route,None)] if historical.window else [("unknown",None)]
+                result=[(historical.route,None)] if historical.window and historical.route in rules else [("unknown",None)]
                 metrics={"source":"history"}
             else:
                 result=await provider.classify(message["text"],rules,force_model=message.get("force_model",True),configured_rules=module_configured)

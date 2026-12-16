@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.23 – Phase 4: Fachmodul- und Historienrouting
+
+- Exakte lokale Fachmodulfragen haben Vorrang vor unspezifischen historischen Mustern. Fachbezogene Historien bleiben separat möglich; Testlabor und reale Konversation nutzen dieselbe Auswahl. Keine Ausweichroute bei verweigerten oder mehrdeutigen Modulzielen.
+- Optionale explizite deutsche Zustandsbezeichnungen für skalare Modulquellen (z. B. Person erkannt statt allgemeine Bewegung). Keine Ausführung oder Modellinterpretation der Bezeichnungen.
+- Modul-Kalenderantworten lokalisieren Startzeiten und kennzeichnen ganztägige oder unbekannte Zeiten. Rollierende 24-Stunden-/7-Tage-Abfragen verwenden tatsächliche UTC-Zeitspannen.
+
 ## 0.1.22 – Phase 4: Fachliche Zeit- und Qualitätsprüfung
 
 - COP als eigenständige Qualitätseinheit; lokale, zeitzonenbewusste Darstellung von Zeitstempeln (z. B. Ladeplan). Zukünftige HA-Empfangszeitstempel nicht als frisch akzeptieren; verständliche Fehler bei veralteten/fehlenden Quellen.

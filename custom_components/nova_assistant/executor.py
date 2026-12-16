@@ -4,7 +4,7 @@ from homeassistant.auth.permissions.const import POLICY_READ, POLICY_CONTROL
 from homeassistant.helpers import entity_registry as er
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.util import dt as dt_util
-from datetime import timedelta
+from datetime import date, timedelta, timezone
 from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 from .approvals import legacy_read_allowed
@@ -14,6 +14,20 @@ from .module_state import state_stamp, translated_state
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
+
+def local_event_start(value,language):
+    """Format a date-only calendar event or a timezone-aware timestamp."""
+    if isinstance(value,str) and len(value)==10:
+        try:
+            day=date.fromisoformat(value)
+            return day.strftime("%d.%m.%Y (ganztägig)" if language.startswith("de") else "%Y-%m-%d (all day)")
+        except ValueError:
+            pass
+    stamp=timestamp(value)
+    if stamp is not None:
+        return dt_util.as_local(stamp).strftime("%d.%m.%Y um %H:%M Uhr" if language.startswith("de") else "%Y-%m-%d %H:%M")
+    return msg(language,"Zeit unbekannt","Time unknown")
+
 
 def quality_failure(rule,err,details,language):
     """Explain only known quality failures, never raw exception text."""
@@ -269,12 +283,12 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         start=dt_util.now()
         if rule.period in {"today","tomorrow"}:
             start=start.replace(hour=0,minute=0,second=0,microsecond=0)+timedelta(days=rule.period=="tomorrow")
-        end=start+timedelta(days=7 if rule.period=="next7d" else 1)
+        end=(start.astimezone(timezone.utc)+timedelta(days=7 if rule.period=="next7d" else 1)) if rule.period in {"next24h","next7d"} else start+timedelta(days=1)
         result=await hass.services.async_call("calendar","get_events",{"entity_id":eid,"start_date_time":start.isoformat(),"end_date_time":end.isoformat()},blocking=True,return_response=True,context=context)
         if not await allowed(hass,context,rule,options):
             raise Invalid("Permission denied")
         items=(result or {}).get(eid,{}).get("events",[])
-        return rule.label+": "+("; ".join(str(i.get("start",""))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
+        return rule.label+": "+("; ".join((local_event_start(i.get("start"),language) if rule.module else str(i.get("start","")))+" "+str(i.get("summary",""))[:100] for i in items[:5]) or msg(language,"Keine Termine im gewählten Zeitraum.","No events in the selected period."))
     values=[s.attributes.get(rule.attribute) if rule.attribute else s.state for s in states]
     units=[s.attributes.get("unit_of_measurement","") for s in states]
     if op in {"sum","balance"} and (not units[0] or len(set(units))!=1):
@@ -294,7 +308,7 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             raise Invalid("Invalid timestamp value")
         result=dt_util.as_local(event_time).strftime("%d.%m.%Y um %H:%M Uhr" if language.startswith("de") else "%Y-%m-%d %H:%M")
     elif rule.module and op=="read" and language.startswith("de"):
-        result=translated_state(eid.split(".",1)[0], states[0].attributes.get("device_class",""),rule.attribute,result)
+        result=dict(rule.state_labels).get(str(values[0]),translated_state(eid.split(".",1)[0], states[0].attributes.get("device_class",""),rule.attribute,result))
     unit=rule.unit or (units[0] if not rule.attribute else "")
     stamp=dt_util.as_local(state_stamp(states[0],bool(rule.module))).strftime("%d.%m. %H:%M")
     suffix=("; "+msg(language,"HA-Stand","HA timestamp")+" "+stamp) if rule.module or states[0].attributes.get("device_class")=="battery" else ""
@@ -305,4 +319,4 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         if suffix and "{timestamp}" not in rule.response_template:
             response+=suffix
         return response
-    return f"{rule.label}: {result} {unit}{suffix}.".replace(" .",".")
+    return f"{rule.label}: {result}"+(f" {unit}" if unit else "")+suffix+"."

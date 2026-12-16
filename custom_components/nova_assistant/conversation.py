@@ -9,7 +9,7 @@ from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_c
 from .confirmation import question
 from .feedback import failure_outcome
 from .executor import eligible, execute, msg, quality_failure
-from .history_query import match_history
+from .core import module_aware_history
 from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
@@ -80,7 +80,7 @@ class NovaConversation(ConversationEntity):
                     answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
-            elif (historical:=match_history(user_input.text,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
+            elif (historical:=module_aware_history(user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="history"
                 timings["routing_seconds"]=0
