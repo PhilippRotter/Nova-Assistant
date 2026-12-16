@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.20 – Entwicklungsstand Phase 4; lokale Abnahme ausstehend.**
+**0.1.29 – Phase 4 im vereinbarten Leseumfang lokal abgenommen.**
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 
@@ -78,7 +78,7 @@ Ein Administrator kann bei einer Anlage, deren Wechselrichter bei fehlender Prod
 
 ## Lesemodule (Phase 4)
 
-Optional können bestehende Leseregeln einem Fachmodul und expliziten lokalen Begriffsgruppen zugeordnet werden. Das Modell erhält bei einer eindeutig eingegrenzten Modulfrage nur die lokal ausgewählte, berechtigte Regel. Ungetaggte Regeln behalten ihr bisheriges Verhalten. Modulregeln benötigen den aktiven Lesekatalog; kein neuer Schreibzugriff. [Details und Abnahme](docs/PHASE4_MODULES_DE.md).
+Optional können bestehende Leseregeln einem Fachmodul und expliziten lokalen Begriffsgruppen zugeordnet werden. Das Modell erhält bei einer eindeutig eingegrenzten Modulfrage nur die lokal ausgewählte, berechtigte Regel. Ungetaggte Regeln behalten ihr bisheriges Verhalten. Modulregeln benötigen den aktiven Lesekatalog; kein neuer Schreibzugriff. [Details und dokumentierte Abnahme](docs/PHASE4_MODULES_DE.md). Die Freigabe umfasst die neun Fachmodule mit ausdrücklich konfigurierten Leseprofilen; keine pauschale Gerätefreigabe. Phase 5 ist nicht aktiviert.
 
 ## Testlabor
 
