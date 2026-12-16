@@ -8,6 +8,7 @@ from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
 from .prompt_profiles import choices, resolve
+from .frigate_auth import auth_ready, merge_login
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,6 +32,8 @@ def fields(o, include_rules=False, models=None):
         vol.Optional("allow_routines",default=o["allow_routines"]):bool,
         vol.Optional("confirm_semantic_writes",default=o["confirm_semantic_writes"]):bool,
         vol.Optional("frigate_url",default=o["frigate_url"]):str,
+        vol.Optional("frigate_username",default=o.get("frigate_username","")):str,
+        vol.Optional("frigate_password"):selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
     }
     if include_rules:
         schema[vol.Required("rules",default=o["rules"])]=selector.ObjectSelector()
@@ -44,6 +47,8 @@ async def validate(hass,options):
         raise ValueError("Invalid router prompt profile")
     if options["frigate_url"]:
         validate_url(options["frigate_url"])
+    if (options.get("frigate_username") or options.get("frigate_password")) and not auth_ready(options):
+        raise ValueError("Invalid Frigate authentication configuration")
     if options["knowledge_agent"]:
         from .knowledge import trusted_agent
         trusted_agent(hass,options["knowledge_agent"])
@@ -104,7 +109,7 @@ class NovaOptions(config_entries.OptionsFlowWithReload):
         errors={}
         if user_input is not None:
             snapshot=dict(self.config_entry.options)
-            options.update(user_input)
+            options=merge_login(options,user_input)
             try:
                 await validate(self.hass,options)
                 if snapshot!=dict(self.config_entry.options):

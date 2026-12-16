@@ -25,3 +25,15 @@ def translated_state(domain, device_class, attribute, value):
     if domain == "sensor" and device_class == "enum":
         return {"unplugged":"nicht angeschlossen","charging":"lädt","connected":"verbunden","disconnected":"getrennt","plugged":"angeschlossen","paused":"pausiert"}.get(value,value)
     return value
+
+
+def read_attribute_problem(domain,attribute,state,value):
+    """Do not present a remembered setting as active light output."""
+    if domain=="light" and attribute=="brightness":
+        if state=="off":
+            return "Light is off"
+        if value is not None and (type(value) not in {int,float} or not 0<=value<=255):
+            return "Invalid brightness value"
+    if value is None or value in ("unknown","unavailable",""):
+        return "Unavailable attribute"
+    return None

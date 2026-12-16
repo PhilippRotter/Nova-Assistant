@@ -21,5 +21,7 @@ DEFAULTS = {
     "allow_routines": False,
     "confirm_semantic_writes": True,
     "frigate_url": "",
+    "frigate_username": "",
+    "frigate_password": "",
 }
 PLATFORMS = ["conversation"]
