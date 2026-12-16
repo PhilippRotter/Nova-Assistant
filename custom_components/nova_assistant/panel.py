@@ -16,7 +16,9 @@ async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
     module_url = f"/nova_assistant/panel-{integration.version}.js"
     await hass.http.async_register_static_paths([StaticPathConfig(module_url,str(Path(__file__).parent/"panel.js"),False)])
-    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url=module_url,require_admin=True,config={},config_panel_domain=DOMAIN)
+    # Keep the native config-entry options dialog reachable via its gear icon.
+    # The independent sidebar panel is still available to administrators.
+    await panel_custom.async_register_panel(hass,webcomponent_name="nova-assistant-panel",frontend_url_path="nova-assistant",sidebar_title="Nova Assistant",sidebar_icon="mdi:robot-outline",module_url=module_url,require_admin=True,config={})
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
