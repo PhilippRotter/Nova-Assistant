@@ -40,7 +40,7 @@ class CompactProfiles(unittest.TestCase):
         rules=parse_rules([profile(enabled=False)])
         self.assertTrue(all(not r.enabled for r in rules))
         raw={"schema":"nova.phase3.approval_draft.v1","status":"active","default_permission":"none",
-             "entity_permissions":{"camera.example":{"permission":"read","area":"","implementation_guard":"frigate_events:example:person"}}}
+             "entity_permissions":{"camera.example":{"permission":"read","area":"example","implementation_guard":"frigate_events:example:person"}}}
         # Only one explicitly approved class, despite two configured classes.
         self.assertTrue(all(legacy_read_allowed(raw,r)==(r.event_label=="person") for r in rules))
 

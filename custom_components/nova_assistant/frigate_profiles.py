@@ -40,7 +40,7 @@ def compile_profiles(raw):
         p=row["frigate_profile"]
         if (set(row)-{"id","label","module","operation","entities","camera_name","enabled","users","frigate_profile"}
                 or row.get("module")!="security" or row.get("operation")!="frigate_events"
-                or not re.fullmatch(r"[a-z][a-z0-9_]{0,27}",row["id"])
+                or not re.fullmatch(r"[a-z][a-z0-9_]{0,26}",row["id"])
                 or not isinstance(p,dict) or set(p)!={"location","location_phrase","labels","periods"}):
             raise ValueError("Invalid Frigate profile fields")
         loc,phrase=p["location"],p["location_phrase"]
