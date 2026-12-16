@@ -126,9 +126,9 @@ def period_window(text,now):
 
 # Flexible but closed vocabulary: topic groups and aggregation choices are admin authored.
 # No fuzzy matching or model-generated time/target; unmatched modifiers are rejected.
-_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste maximum maximal höchstens höchste höchsten insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total min max".split())
+_FILLER=set("wie viel viele hoch warm kalt war waren ist sind hat haben wurde wurden betrug lag aus wir die der das den dem des es im in am an vom von bis zu für unser unsere unserer unseren unseres meinem bitte mir sag sage nenne zeige kannst du mir und grad gerade durchschnittlich durchschnitt mittelwert durchschnittliche durchschnittlichen mittlere mittleren im durchschnitt minimum minimal mindestens niedrigste niedrigsten tiefste minimale minimalen minimale minimalen maximum maximal höchstens höchste höchsten maximale maximalen maximale maximalen insgesamt gesamt eigentlich denn noch how much many was were is the a of in on for our we did please tell me average mean minimum maximum total min max".split())
 _METRIC={
-    "mean":set("durchschnitt durchschnittlich mittelwert average mean".split()),
+    "mean":set("durchschnitt durchschnittlich durchschnittliche durchschnittlichen mittlere mittleren mittelwert average mean".split()),
     "min":set("minimum minimal mindestens niedrigste niedrigsten tiefste min".split()),
     "max":set("maximum maximal höchstens höchste höchsten max".split()),
 }
@@ -229,9 +229,12 @@ def match_history(text,rules,now):
                 except (QualityError,ValueError,OverflowError):
                     window=None
                 matches.append(HistoryRequest(rule.id,item.aggregation,window))
-    unique=set(matches)
-    if len(unique)==1 and matches[0].window is not None:
-        return matches[0]
+    valid={m for m in matches if m.window is not None}
+    # A specific phrase can overlap a broader template of the same route.
+    # Reject competing routes and conflicting valid results, but do not let an
+    # invalid period captured by the broader template mask a valid match.
+    if len(valid)==1 and len({m.route for m in matches})==1:
+        return next(iter(valid))
     if matches:
         return HistoryRequest("","",None)
     return flexible_history(text,rules,now)
