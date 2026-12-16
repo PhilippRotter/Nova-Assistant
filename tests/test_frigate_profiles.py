@@ -36,6 +36,23 @@ class CompactProfiles(unittest.TestCase):
                      "Wann hat Frigate morgen eine Person am Eingang erkannt?"):
             self.assertEqual(module_scope(text,rules),(),text)
 
+    def test_compound_and_unsupported_camera_requests_fail_locally(self):
+        rules={r.id:r for r in parse_rules([profile()])}
+        for question in ("Lösche die Frigate-Aufnahmen am Eingang von heute",
+                         "Zeige die Aufnahmen am Eingang",
+                         "Frigate-Video von gestern",
+                         "Frigate-Kennzeichen heute"):
+            self.assertEqual(module_scope(question,rules),(),question)
+        self.assertIsNone(module_scope("Wie warm ist es am Eingang?",rules))
+        other=profile(id="frigate_second",camera_name="second",
+                      entities=["camera.second"],frigate_profile={
+                          "location":"Garten","location_phrase":"im Garten",
+                          "labels":["car"],"periods":["today"]})
+        rules={r.id:r for r in parse_rules([profile(),other])}
+        self.assertEqual(module_scope("Wann wurde heute eine Person am Eingang im Garten erkannt?",rules),())
+        self.assertEqual(module_scope("Wann wurde heute zuletzt eine Person am Eingang erkannt?",rules),
+                         ("frigate_example_person_today",))
+
     def test_scope_and_disabled_variants(self):
         rules=parse_rules([profile(enabled=False)])
         self.assertTrue(all(not r.enabled for r in rules))

@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.29 – Frigate-Routinggrenzen präzisiert
+
+- Explizite Frigate-Komposita wie Frigate-Aufnahmen und nicht unterstützte Kamera-/Medienanfragen werden lokal abgegrenzt, statt unnötig an den allgemeinen Modellrouter weitergeleitet zu werden. Mehrere bekannte Kamerastandorte in einer nicht exakt definierten Frage werden abgelehnt.
+- Synthetische Regressionstests für zusammengesetzte Begriffe, unzulässige Medienabfragen und mehrdeutige Standorte. Keine zusätzlichen Freigaben oder Geräteaktionen.
+
 ## 0.1.28 – Kompakte Frigate-Kameraprofile
 
 - Ein lokal konfiguriertes Kameraprofil kombiniert explizite Objektklassen und Zeiträume. Die begrenzt generierten Lesevarianten verwenden unverändert die Registry-, HA-Benutzer-, Kamera-/Objekt- und HTTPS-Prüfungen. Kein Modell erzeugt Entitäten oder Parameter. Bisherige Einzelregeln bleiben kompatibel; lokale Migration separat.

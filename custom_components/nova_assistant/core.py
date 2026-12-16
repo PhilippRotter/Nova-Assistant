@@ -484,15 +484,21 @@ def module_scope(text, configured):
     joined = " " + " ".join(words(text)) + " "
     matches = module_topic_ids(text,configured)
     profiles=tuple(r for r in configured.values() if r.profile_location)
-    profile_request=any(" "+r.profile_location+" " in joined for r in profiles) or (
-        bool(profiles) and " frigate " in joined)
+    locations={r.profile_location for r in profiles if " "+r.profile_location+" " in joined}
+    # Split punctuation for boundary detection only. The actual configured
+    # topic matching still uses the original, stricter tokenizer.
+    tokens=set(re.findall(r"\w+",text.casefold()))
+    frigate_mentioned=bool(profiles) and "frigate" in tokens
+    event_terms={"person","personen","fahrzeug","fahrzeuge","erkannt","hund","hunde",
+                 "katze","katzen","fahrrad","fahrräder","motorrad","motorräder",
+                 "lkw","bus","busse","aufnahme","aufnahmen","ereignis","ereignisse",
+                 "kennzeichen","gesicht","gesichter","kamera","kameras","video","videos"}
     if not matches:
-        return () if profile_request and (" frigate " in joined or
-            any(" "+term+" " in joined for term in ("person","personen","fahrzeug","fahrzeuge","erkannt","hund","hunde","katze","katzen","fahrrad","fahrräder","motorrad","motorräder","lkw","bus","busse"))) else None
+        return () if frigate_mentioned or (locations and tokens & event_terms) else None
     if len(matches) != 1:
         return ()
     rule = configured[matches[0]]
-    if rule.profile_location and not profile_request_safe(text,rule):
+    if rule.profile_location and (len(locations)!=1 or not profile_request_safe(text,rule)):
         return ()
     # A current scalar is not a historical measurement or a forecast. Exact
     # administrator phrases and the separate history resolver are authoritative.
