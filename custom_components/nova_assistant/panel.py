@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS, CONTROL_OPS
+from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
@@ -82,7 +82,7 @@ async def ws_get(hass,connection,message):
     configured={eid for rule in parse_rules(profile_options(entry)["rules"]) for eid in rule.required_entities}
     entities=[]
     for state in hass.states.async_all():
-        if (state.domain not in READ_DOMAINS and state.entity_id not in configured) or not connection.user.permissions.check_entity(state.entity_id,"read"):
+        if (state.domain not in (READ_DOMAINS | MODULE_EXTRA_DOMAINS) and state.entity_id not in configured) or not connection.user.permissions.check_entity(state.entity_id,"read"):
             continue
         row=registry.async_get(state.entity_id)
         entities.append({"id":state.entity_id,"label":state.name,"aliases":explicit_aliases(row),"exposed":async_should_expose(hass,"conversation",state.entity_id)})

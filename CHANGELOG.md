@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.21 – Phase 4: Fachliche Lesegrenzen und Frigate-Metadaten
+
+- Deutsche Zustandsausgabe für bekannte Zustände, HA-Zeitstempel und Aktualitätsprüfung auch bei unverändert gemeldeten Modulwerten; EUR als eigene Dimension, keine Umrechnung in Strompreise.
+- Zusätzliche skalare Quellen im Admin-Editor sichtbar. Keine automatische Entitätsfreigabe.
+- Zeitlich mehrdeutige skalare Modulfragen werden nicht mit aktuellen Werten beantwortet; feste Zeiträume bei Kalender, Wetter und Frigate erfordern exakte Phrasen, getrennte Historienauflösung bleibt erhalten.
+- Frigate ausschließlich Metadaten einer explizit freigegebenen Kamera und Objektklasse mit exakt passendem Katalog-Guard. Keine Bilder, Kennzeichen, Gesichter oder Steuerung. Berechtigung nach HTTP-Abruf erneut prüfen. Lokale Einrichtung und Abnahme offen.
+
 ## 0.1.20 – Phase 4: Lesemodule (erstes Entwicklungspaket)
 
 - Optionale lokale Modulzuordnung und explizite Begriffsgruppen pro Leseregel. Exakte Phrasen bleiben deterministisch; bei semantischen Modulfragen erhält das Modell höchstens eine lokal ausgewählte Regel. Mehrdeutige oder verweigerte Modulziele führen nicht auf den Legacy-Katalog zurück.

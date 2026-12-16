@@ -10,6 +10,7 @@ from .frigate import query_events
 from .approvals import legacy_read_allowed
 from .approval_activation import current_policy_matches
 from .data_quality import Sample, select_quality, timestamp, age_seconds
+from .module_state import state_stamp, translated_state
 
 def msg(language,de,en):
     return de if language.startswith("de") else en
@@ -147,8 +148,10 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
     states = [hass.states.get(e) for e in rule.entities]
     if any(s is None or s.state=="unavailable" or (s.state=="unknown" and not (op=="routine" and i==0 and eid.startswith("scene."))) for i,s in enumerate(states)):
         raise Invalid("Unavailable entity")
-    if rule.max_age and any((dt_util.utcnow()-s.last_updated).total_seconds()>rule.max_age for s in states):
-        raise Invalid("State is too old")
+    if rule.max_age:
+        ages=[age_seconds(dt_util.utcnow(),state_stamp(s, bool(rule.module))) for s in states]
+        if any(age is None or age>rule.max_age for age in ages):
+            raise Invalid("State is too old")
     if op in CONTROL_OPS:
         if not options["allow_control"] or not (command_matches(text,rule,value) or (confirmed and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS)):
             raise Invalid("Action not explicitly allowed")
@@ -250,7 +253,10 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
         items=(result or {}).get(eid,{}).get("items",[])
         return rule.label+": "+(", ".join(str(i.get("summary",""))[:100] for i in items[:10]) or msg(language,"Keine offenen Einträge.","No open items."))
     if op == "frigate_events":
-        return await query_events(hass,rule,options,language)
+        result=await query_events(hass,rule,options,language)
+        if not await allowed(hass,context,rule,options):
+            raise Invalid("Permission denied")
+        return result
     if op == "events":
         start=dt_util.now()
         if rule.period in {"today","tomorrow"}:
@@ -274,9 +280,11 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             result=result.replace(".",",")
         except ValueError:
             pass
+    if rule.module and op=="read" and language.startswith("de"):
+        result=translated_state(eid.split(".",1)[0], states[0].attributes.get("device_class",""),rule.attribute,result)
     unit=rule.unit or (units[0] if not rule.attribute else "")
-    stamp=dt_util.as_local(states[0].last_updated).strftime("%d.%m. %H:%M")
-    suffix=("; "+msg(language,"HA-Stand","HA updated")+" "+stamp) if states[0].attributes.get("device_class")=="battery" else ""
+    stamp=dt_util.as_local(state_stamp(states[0],bool(rule.module))).strftime("%d.%m. %H:%M")
+    suffix=("; "+msg(language,"HA-Stand","HA timestamp")+" "+stamp) if rule.module or states[0].attributes.get("device_class")=="battery" else ""
     if rule.response_template:
         import re
         values={"label":rule.label,"value":result,"unit":unit,"timestamp":stamp}

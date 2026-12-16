@@ -18,7 +18,7 @@ SCALAR_DOMAINS = frozenset({
     "number", "input_number", "input_boolean", "input_text", "select",
     "cover", "vacuum", "water_heater", "time",
 })
-READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events"})
+READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events", "frigate_events"})
 
 
 class ApprovalError(ValueError):
@@ -110,8 +110,8 @@ def legacy_read_allowed(raw: object, rule) -> bool:
     """Fail closed for all dependencies, including history and quality sources.
 
     Phase 3's first increment admits only existing read operations. Writes,
-    routines, image access and direct Frigate access remain blocked when a
-    catalog is present. The old (no-catalog) configuration is handled by the
+    routines and image access remain blocked. Frigate metadata requires an
+    exact additional camera/object guard. The old configuration is handled by the
     caller for compatibility.
     """
     try:
@@ -125,6 +125,15 @@ def legacy_read_allowed(raw: object, rule) -> bool:
         for entity in targets:
             entry = catalog.entries[entity]
             domain = entity.split(".", 1)[0]
+            if rule.operation == "frigate_events":
+                # A generic camera entitlement, including image-only guards, is
+                # never a Frigate grant. Camera and object class must both match.
+                if (domain != "camera" or getattr(rule,"module","") != "security"
+                        or entry.members or entry.permission != "read"
+                        or not getattr(rule,"event_label","")
+                        or entry.guard != f"frigate_events:{rule.camera_name}:{rule.event_label}"):
+                    return False
+                continue
             if rule.operation == "forecast":
                 if domain != "weather":
                     return False

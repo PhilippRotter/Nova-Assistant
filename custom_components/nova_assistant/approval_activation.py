@@ -132,7 +132,7 @@ def current_policy_matches(hass, options, rule):
     current={**DEFAULTS,**entry.data,**entry.options}
     if "approval_catalog" not in current and "approval_catalog" not in options:
         return True
-    keys=("approval_catalog","approval_registry_bindings","allow_control","exposure","rules")
+    keys=("approval_catalog","approval_registry_bindings","allow_control","exposure","rules","frigate_url")
     if any(current.get(k)!=options.get(k) for k in keys):
         return False
     if "approval_catalog" not in current or current["allow_control"]:
