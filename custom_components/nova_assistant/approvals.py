@@ -9,6 +9,7 @@ from types import MappingProxyType
 from collections.abc import Mapping, Iterable
 import re
 import unicodedata
+from .frigate_scope import parse_frigate_guard
 
 SCHEMA = "nova.phase3.approval_draft.v1"
 MAX_ENTITIES = 4096
@@ -94,6 +95,9 @@ def parse_catalog(raw: object) -> Catalog:
         guard = item.get("implementation_guard", "")
         if not isinstance(guard, str) or len(guard) > 500:
             raise ApprovalError("Invalid implementation guard")
+        if guard.startswith("frigate_events:"):
+            if not entity.startswith("camera.") or permission!="read" or members or parse_frigate_guard(guard) is None:
+                raise ApprovalError("Invalid explicit Frigate metadata scope")
         primary = item.get("primary_measurement", "")
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
             raise ApprovalError("Invalid primary measurement")
@@ -128,10 +132,10 @@ def legacy_read_allowed(raw: object, rule) -> bool:
             if rule.operation == "frigate_events":
                 # A generic camera entitlement, including image-only guards, is
                 # never a Frigate grant. Camera and object class must both match.
+                scope = parse_frigate_guard(entry.guard)
                 if (domain != "camera" or getattr(rule,"module","") != "security"
-                        or entry.members or entry.permission != "read"
-                        or not getattr(rule,"event_label","")
-                        or entry.guard != f"frigate_events:{rule.camera_name}:{rule.event_label}"):
+                        or entry.members or entry.permission != "read" or scope is None
+                        or scope[0] != rule.camera_name or rule.event_label not in scope[1]):
                     return False
                 continue
             if rule.operation == "forecast":

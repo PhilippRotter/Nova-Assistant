@@ -4,11 +4,12 @@ from datetime import datetime, timezone, timedelta
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 from .core import Invalid, finite, validate_url
+from .frigate_scope import filtered_metadata
 
 async def query_events(hass,rule,options,language):
     base=validate_url(options["frigate_url"])
     now=dt_util.now()
-    start=now-timedelta(days=1)
+    start=now.astimezone(timezone.utc)-timedelta(days=1)
     end=now
     if rule.period in {"today","yesterday"}:
         start=now.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=rule.period=="yesterday")
@@ -37,11 +38,16 @@ async def query_events(hass,rule,options,language):
             events.append((stamp,label))
         except Invalid:
             continue
+    if rule.module:
+        try:
+            events=filtered_metadata(raw,rule.camera_name,rule.event_label,start.timestamp(),end.timestamp())
+        except ValueError as err:
+            raise Invalid("Invalid Frigate event response") from err
     de=language.startswith("de")
     if not events:
         return rule.label+": "+("Keine passenden gespeicherten Ereignisse im Zeitraum." if de else "No matching stored events in the period.")
     stamp,label=max(events,key=lambda e:e[0])
-    labels={"person":"Person","car":"Fahrzeug","dog":"Hund","cat":"Katze","bicycle":"Fahrrad","motorcycle":"Motorrad"}
+    labels={"person":"Person","car":"Fahrzeug","dog":"Hund","cat":"Katze","bicycle":"Fahrrad","motorcycle":"Motorrad","truck":"Lkw","bus":"Bus"}
     if de:
         label=labels.get(label,label)
     date=dt_util.as_local(datetime.fromtimestamp(stamp,timezone.utc)).strftime("%d.%m. %H:%M")

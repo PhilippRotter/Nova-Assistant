@@ -64,6 +64,22 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
         select.disabled=busy;
+        if(id.startsWith('camera.')){
+          const scope=this.node('details');scope.append(this.node('summary',t('Frigate-Ereignismetadaten (Entwurf)','Frigate event metadata (draft)')));
+          const parts=(item.implementation_guard||'').split(':');
+          const camera=this.field(scope,t('Exakter Frigate-Kameraname','Exact Frigate camera name'),parts[0]==='frigate_events'?parts[1]:'',()=>{});
+          const labels=this.field(scope,t('Objektklassen (Komma-getrennt)','Object classes (comma-separated)'),parts[0]==='frigate_events'?parts[2]:'',()=>{});
+          scope.append(this.node('p',t('Nur Metadaten: person, car, dog, cat, bicycle, motorcycle, truck, bus. Kein Bildzugriff. Bestehende Kamera-Sondergrenze wird nur im Entwurf ersetzt.','Metadata only: person, car, dog, cat, bicycle, motorcycle, truck, bus. No image access. Existing camera guard is replaced in the draft only.')));
+          const apply=this.button(t('Metadatenfreigabe in Entwurf setzen','Set metadata scope in draft'),()=>{
+            try{
+              const name=camera.value.trim(),classes=labels.value.split(',').map(s=>s.trim());
+              if(!/^[a-zA-Z0-9_-]{1,80}$/.test(name)||name.toLowerCase()==='all'||!classes.length||new Set(classes).size!==classes.length||classes.some(x=>!['person','car','dog','cat','bicycle','motorcycle','truck','bus'].includes(x)))throw Error(t('Kameraname oder Objektklasse ungültig','Invalid camera name or object class'));
+              if(!confirm(t('Diese Metadatenfreigabe ausschließlich in den Entwurf übernehmen? Die aktive Freigabe bleibt unverändert.','Set this metadata scope in the draft only? Active permission stays unchanged.')))return;
+              const raw=readEditor(),entry=raw.entity_permissions[id];entry.permission='read';entry.implementation_guard='frigate_events:'+name+':'+classes.join(',');
+              delete raw.areas;delete raw.counts;editor.value=JSON.stringify(raw,null,2);invalidate();status.textContent=t('Geändert – erneut prüfen','Changed – review again');refreshRows();
+            }catch(e){status.textContent=e.message||'Error';}
+          });apply.disabled=busy;camera.disabled=busy;labels.disabled=busy;scope.append(apply);row.append(scope);
+        }
         if(id.startsWith('sensor.')&&!item.implementation_guard&&!item.area.startsWith('module:')){
           const primary=this.pick(row,t('Primäre Messquelle im Raum','Primary measurement in room'),[['',t('Keine Festlegung','No selection')],['temperature',t('Temperatur','Temperature')],['humidity',t('Luftfeuchtigkeit','Humidity')],['pressure',t('Luftdruck','Air pressure')],['battery',t('Batteriestand','Battery level')]],item.primary_measurement||'',v=>{
             try{
