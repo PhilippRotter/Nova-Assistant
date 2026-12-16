@@ -7,7 +7,7 @@ import unittest
 package=types.ModuleType("nova_frigate_auth_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_frigate_auth_test.frigate_auth import auth_ready, merge_login, public_options, authenticated_events
+from nova_frigate_auth_test.frigate_auth import auth_ready, merge_login, public_options, authenticated_events, dedicated_login_options
 from nova_frigate_auth_test.module_state import read_attribute_problem
 from nova_frigate_auth_test.data_quality import convert, QualityError
 
@@ -54,6 +54,19 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
         for patch in ({"frigate_url":"https://other.example.test"},{"frigate_username":"other"},{"frigate_username":""}):
             self.assertEqual(merge_login(OPTIONS,patch)["frigate_password"],"")
         self.assertEqual(merge_login(OPTIONS,{"frigate_password":"new"})["frigate_password"],"new")
+
+    def test_dedicated_login_does_not_change_other_options(self):
+        old={**OPTIONS,"rules":[{"id":"test"}],"allow_control":False,"router_model":"unavailable"}
+        changed=dedicated_login_options(old,{"frigate_url":"https://other.example.test","frigate_username":"reader","frigate_password":"test-only"})
+        self.assertTrue(auth_ready(changed))
+        self.assertEqual(changed["rules"],old["rules"])
+        self.assertEqual(changed["router_model"],old["router_model"])
+        self.assertEqual(changed["allow_control"],old["allow_control"])
+        self.assertEqual(dedicated_login_options(old,{"frigate_password":""}),old)
+        self.assertEqual(dedicated_login_options(old,{"frigate_url":"","frigate_username":""})["frigate_password"],"")
+        for patch in ({"frigate_url":"https://other.example.test"},{"frigate_username":"admin"},{"frigate_url":"http://other.example.test","frigate_password":"test"},{"allow_control":True},{"frigate_username":""}):
+            with self.assertRaises(ValueError):
+                dedicated_login_options(old,patch)
 
     async def test_authenticated_request(self):
         s=FakeSession()

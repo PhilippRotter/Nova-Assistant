@@ -8,7 +8,7 @@ from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, validate_url
 from .provider import Ollama
 from .prompt_profiles import choices, resolve
-from .frigate_auth import auth_ready, merge_login
+from .frigate_auth import auth_ready, merge_login, dedicated_login_options
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +105,27 @@ class ConfigFlow(config_entries.ConfigFlow,domain=DOMAIN):
 
 class NovaOptions(config_entries.OptionsFlowWithReload):
     async def async_step_init(self,user_input=None):
+        return self.async_show_menu(step_id="init",menu_options=["frigate","general"])
+
+    async def async_step_frigate(self,user_input=None):
+        options={**DEFAULTS,**self.config_entry.data,**self.config_entry.options}
+        errors={}
+        if user_input is not None:
+            try:
+                updated=dedicated_login_options(options,user_input)
+            except ValueError:
+                errors["base"]="invalid_frigate_login"
+            else:
+                return self.async_create_entry(title="",data=updated)
+        shown={**options,**(user_input or {})}
+        schema=vol.Schema({
+            vol.Optional("frigate_url",default=shown["frigate_url"]):str,
+            vol.Optional("frigate_username",default=shown["frigate_username"]):str,
+            vol.Optional("frigate_password"):selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
+        })
+        return self.async_show_form(step_id="frigate",data_schema=schema,errors=errors)
+
+    async def async_step_general(self,user_input=None):
         options={**DEFAULTS,**self.config_entry.data,**self.config_entry.options}
         errors={}
         if user_input is not None:
@@ -119,4 +140,4 @@ class NovaOptions(config_entries.OptionsFlowWithReload):
                 errors["base"]="cannot_connect"
             else:
                 return self.async_create_entry(title="",data=options)
-        return self.async_show_form(step_id="init",data_schema=fields(options,True),errors=errors)
+        return self.async_show_form(step_id="general",data_schema=fields(options,True),errors=errors)
