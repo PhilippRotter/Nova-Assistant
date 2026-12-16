@@ -45,6 +45,20 @@ def profile_allows(profile,username,camera):
             and isinstance(cameras,list) and camera in cameras)
 
 
+class FrigateAuthError(ValueError):
+    """Fixed diagnostic codes only; no response body or credential data."""
+
+
+def status_error(status,stage):
+    if 300<=status<400:
+        return FrigateAuthError("Frigate redirect refused")
+    if status==429:
+        return FrigateAuthError("Frigate rate limited")
+    if status in {401,403}:
+        return FrigateAuthError("Frigate login refused" if stage=="login" else "Frigate scope refused")
+    return FrigateAuthError({"login":"Frigate login endpoint unavailable","profile":"Frigate profile unavailable","events":"Frigate events unavailable"}[stage])
+
+
 async def authenticated_events(session,options,camera,params):
     """Log in, verify the actual remote role/camera, and GET only event metadata.
     
@@ -53,22 +67,24 @@ async def authenticated_events(session,options,camera,params):
     Never follow redirects or disable TLS verification.
     """
     if not auth_ready(options):
-        raise ValueError("Invalid Frigate authentication")
+        raise FrigateAuthError("Frigate authentication or event request failed")
     base=options["frigate_url"].rstrip("/")
     username=options["frigate_username"]
     async with session.post(base+"/api/login",json={"user":username,"password":options["frigate_password"]},
                             allow_redirects=False) as response:
         if response.status!=200:
-            raise ValueError("Frigate authentication failed")
+            raise status_error(response.status,"login")
         cookie=response.cookies.get("frigate_token")
         token=cookie.value if cookie is not None else ""
         if not re.fullmatch(r"[A-Za-z0-9._~-]{1,8192}",token):
-            raise ValueError("Frigate authentication failed")
+            raise FrigateAuthError("Frigate login token missing")
     headers={"Authorization":"Bearer "+token}
     async with session.get(base+"/api/profile",headers=headers,allow_redirects=False) as response:
-        if response.status!=200 or not profile_allows(await response.json(),username,camera):
-            raise ValueError("Frigate authentication failed")
+        if response.status!=200:
+            raise status_error(response.status,"profile")
+        if not profile_allows(await response.json(),username,camera):
+            raise FrigateAuthError("Frigate scope refused")
     async with session.get(base+"/api/events",headers=headers,params=params,allow_redirects=False) as response:
         if response.status!=200:
-            raise ValueError("Frigate event request failed")
+            raise status_error(response.status,"events")
         return await response.json()

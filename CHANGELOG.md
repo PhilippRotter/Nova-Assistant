@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.26 – Geschützte Frigate-Verbindung diagnostizieren
+
+- Unterscheidet TLS-Vertrauensfehler, Verbindungsfehler, Login-/Tokenfehler, Weiterleitungen, Rollen-/Kameraabweichungen, Rate Limits und nicht erreichbare API-Endpunkte anhand fester Meldungen ohne Zugangsdaten oder rohe Antworttexte.
+- Isolierte Frigate-Sitzung wird vom gemeinsamen HA-Connector getrennt statt den Connector zu schließen. Keine Änderung der TLS-Prüfung.
+- Laufende Anfragen berücksichtigen auch Änderungen des Frigate-Logins in der Freigabeprüfung.
+
 ## 0.1.25 – Nativer Einstellungsdialog wieder erreichbar
 
 - Nova bleibt als Administrator-Oberfläche in der Seitenleiste erreichbar. Das Zahnrad am Integrationseintrag öffnet wieder den nativen Home-Assistant-Einstellungsdialog statt des Nova-Panels. Dadurch kann die lokale Frigate-Anmeldung ohne Weitergabe von Zugangsdaten eingerichtet werden.

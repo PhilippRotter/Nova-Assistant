@@ -34,12 +34,23 @@ def quality_failure(rule,err,details,language):
     """Explain only known quality failures, never raw exception text."""
     if not isinstance(err,Invalid):
         return None
-    if rule.module and str(err) in {"State is too old","Unavailable entity","Invalid timestamp value","Invalid Frigate event response","Frigate authentication or event request failed","Light is off","Invalid brightness value","Unavailable attribute"}:
+    if rule.module and str(err) in {"State is too old","Unavailable entity","Invalid timestamp value","Invalid Frigate event response","Frigate authentication or event request failed","Frigate TLS verification failed","Frigate connection timed out","Frigate connection or response failed","Frigate login refused","Frigate login token missing","Frigate scope refused","Frigate redirect refused","Frigate rate limited","Frigate login endpoint unavailable","Frigate profile unavailable","Frigate events unavailable","Light is off","Invalid brightness value","Unavailable attribute"}:
         reasons={"State is too old":("HA-Datenstand veraltet oder ungültig.","HA timestamp stale or invalid."),
                  "Unavailable entity":("Datenquelle nicht verfügbar.","Data source unavailable."),
                  "Invalid timestamp value":("Zeitangabe fehlt oder ist ungültig.","Timestamp missing or invalid."),
                  "Invalid Frigate event response":("Ereignisdaten nicht zuverlässig verfügbar.","Event data not reliably available."),
                  "Frigate authentication or event request failed":("Geschützter Frigate-Zugriff nicht verfügbar.","Authenticated Frigate access unavailable."),
+                 "Frigate TLS verification failed":("Frigate-TLS-Zertifikat konnte nicht verifiziert werden. Vertrauenswürdige HTTPS-Adresse erforderlich.","Frigate TLS certificate verification failed. A trusted HTTPS endpoint is required."),
+                 "Frigate connection timed out":("Frigate-Verbindung hat das Zeitlimit überschritten.","Frigate connection timed out."),
+                 "Frigate connection or response failed":("Frigate-Verbindung oder API-Antwort fehlgeschlagen.","Frigate connection or API response failed."),
+                 "Frigate login refused":("Frigate-Anmeldung verweigert.","Frigate login refused."),
+                 "Frigate login token missing":("Frigate liefert keinen gültigen Anmeldungstoken.","Frigate did not issue a valid login token."),
+                 "Frigate scope refused":("Frigate-Lesebenutzer oder Kamerafreigabe nicht bestätigt.","Frigate read-only user or camera scope not confirmed."),
+                 "Frigate redirect refused":("Frigate leitet die API-Anfrage um; Weiterleitung verweigert.","Frigate API redirected the request; redirect refused."),
+                 "Frigate rate limited":("Frigate begrenzt die Anfragen.","Frigate rate limit reached."),
+                 "Frigate login endpoint unavailable":("Frigate-Anmelde-Endpunkt nicht verfügbar.","Frigate login endpoint unavailable."),
+                 "Frigate profile unavailable":("Frigate-Benutzerprofil nicht verfügbar.","Frigate user profile unavailable."),
+                 "Frigate events unavailable":("Frigate-Ereignisabfrage nicht verfügbar.","Frigate event endpoint unavailable."),
                  "Light is off":("Licht ist aus; keine aktive Helligkeit verfügbar.","Light is off; no active brightness available."),
                  "Invalid brightness value":("Helligkeitswert ungültig.","Invalid brightness value."),
                  "Unavailable attribute":("Das erforderliche Attribut ist nicht verfügbar.","Required attribute unavailable.")}
