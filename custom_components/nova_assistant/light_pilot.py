@@ -16,6 +16,7 @@ from .approval_activation import binding, group_members_match
 from .const import DEFAULTS
 from . import light_settings as settings
 from . import light_wrappers as wrappers
+from . import light_curves as curves
 
 ARM_TTL=120
 CONFIRM_TTL=30
@@ -78,13 +79,17 @@ def phrases(review):
 
 def question(review,language):
     de,en=phrases(review)
-    if review.operation not in ('on','off','brightness','kelvin','color') or review.transition is not None:
+    if review.operation not in ('on','off','brightness','kelvin','color') or review.transition is not None or any(op in ('brightness_raw','off') for _,ops,_,_ in review.leaf_plan for op,_ in ops) and review.operation not in ('on','off'):
         count=f' (alle {len(review.members)} Leuchten)' if review.members else ''
         if review.operation=='brightness_step':
-            vals=[ops[0][1] for _,ops,_,_ in review.leaf_plan]
+            vals=[0 if ops[0][0]=='off' else round(ops[0][1]*100/255) if ops[0][0]=='brightness_raw' else ops[0][1] for _,ops,_,_ in review.leaf_plan]
             target=str(vals[0]) if len(set(vals))==1 else ', '.join(map(str,vals))
             de+=f' (Zielwerte {target} Prozent)'
             en+=f' (targets {target} percent)'
+        elif review.curve_stamp and review.operation in ('brightness','combined'):
+            vals=[next((0 if op=='off' else round(v*100/255) if op=='brightness_raw' else v for op,v in ops if op in ('off','brightness','brightness_raw')),None) for _,ops,_,_ in review.leaf_plan]
+            de+=f' (Mitglieds-Helligkeiten: {vals} Prozent)'
+            en+=f' (member brightness: {vals} percent)'
         elif review.operation=='toggle':
             de+=f' (Ziel: {"ein" if review.effective_operation=="on" else "aus"})'
             en+=f' (target: {review.effective_operation})'
@@ -112,6 +117,9 @@ def matches(state,operation,value):
     if state.state!='on':
         return False
     attrs=state.attributes
+    if operation=='brightness_raw':
+        b=attrs.get('brightness')
+        return numeric(b) and 1<=b<=255 and abs(b-value)<=5
     if operation=='brightness':
         b=attrs.get('brightness')
         return numeric(b) and 1<=b<=255 and abs(b*100/255-value)<=2
@@ -233,6 +241,7 @@ class Review:
     initial_snapshots: tuple = ()
     policy_stamp: str = ''
     regular: bool = False
+    curve_stamp: tuple | None = None
 
 
 async def review(hass,entry,user_id,eid,operation,value=None,transition=None,regular=False):
@@ -314,11 +323,13 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
         if len(states)!=1:
             raise ApprovalError('Toggle requires uniform starting state')
         effective_operation='off' if states=={'on'} else 'on'
+    curve_stamp=curves.curves(hass,row,members) if members and row.platform=='lightener' else None
+    curve_map=dict(curve_stamp[1]) if curve_stamp else {}
     leaf_plan=[]
     for mid,s,_ in targets:
         ops=settings.components(effective_operation,effective_value)
         if operation=='brightness_step':
-            ops=(('brightness',settings.relative_target(s,value)),)
+            ops=(('brightness',settings.relative_target(state if curve_stamp else s,value)),)
         if transition is not None and (any(op in ('effect','flash') for op,_ in ops) or not settings.feature(s,32)):
             raise ApprovalError('Transition not supported by every target')
         if not all(capability(s,op,v) for op,v in ops):
@@ -326,6 +337,13 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
         modes=[color_mode(s) for op,v in ops if op in settings.COLOR_OPS]
         transport=modes[0] if modes else None
         effect=next((settings.effect_name(s,v) for op,v in ops if op=='effect'),None)
+        # Apply the exact configured curve to a logical group brightness.
+        points=curve_map.get(mid,())
+        if any(x!=y for x,y in points):
+            b=next((v for op,v in ops if op=='brightness'),None)
+            if b is not None:
+                raw=curves.translated(points,b)
+                ops=(('off',None),) if raw==0 else tuple(('brightness_raw',raw) if op=='brightness' else (op,v) for op,v in ops)
         leaf_plan.append((mid,ops,transport,effect))
     if all(all(matches(s,op,v) for op,v in ops) for (_,s,_),(_,ops,_,_) in zip(targets,leaf_plan)):
         raise ApprovalError("Already satisfied target")
@@ -360,12 +378,12 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
     snapshots=tuple((mid,identity,state_snapshot(s)) for mid,s,identity in targets)
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
                                 state_snapshot(state),members,snapshots,transport,transition,effective_operation,effective_value,effect,relay,
-                                state_snapshot(hass.states.get(relay['source'])) if relay else None,leaf_plan,regular)).encode()).hexdigest()
+                                state_snapshot(hass.states.get(relay['source'])) if relay else None,leaf_plan,regular,curve_stamp)).encode()).hexdigest()
     return Review(eid,label,state.state,operation,digest,value,members,transport,
                   tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None,
                   transition,effective_operation,effective_value,effect,
                   relay['source'] if relay else None,relay['source_identity'] if relay else None,
-                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular)
+                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular,curve_stamp)
 
 
 class Pilot:
@@ -457,7 +475,9 @@ def state_snapshot(s):
 def leaf_service(ops,transport,effect,transition):
     data={}
     for op,value in ops:
-        if op=="brightness":
+        if op=="brightness_raw":
+            data["brightness"]=value
+        elif op=="brightness":
             data["brightness_pct"]=value
         elif op=="kelvin":
             data["color_temp_kelvin"]=value
@@ -485,6 +505,13 @@ def still_bound(hass,current):
     if current.members and (binding(hass,current.entity)!=current.group_identity
             or not group_members_match(hass,current.entity,current.members)):
         return False
+    if current.curve_stamp:
+        from homeassistant.helpers import entity_registry as er
+        try:
+            if curves.curves(hass,er.async_get(hass).async_get(current.entity),current.members)!=current.curve_stamp:
+                return False
+        except ApprovalError:
+            return False
     if current.relay and (binding(hass,current.relay)!=current.relay_identity
             or not wrappers.relation_matches(hass,current.entity,current.relay)):
         return False
