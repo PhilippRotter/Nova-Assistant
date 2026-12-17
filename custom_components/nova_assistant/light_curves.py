@@ -7,6 +7,8 @@ from .approvals import ApprovalError
 
 
 def curves(hass,row,members):
+    if row is None:
+        raise ApprovalError('Lightener registry entry missing')
     if row.platform!="lightener":
         return None
     entry_id=getattr(row,"config_entry_id",None)
