@@ -12,6 +12,7 @@ from .followups import normalize
 from .light_pilot import review,request_key,canonical_value,DIRECT_PLATFORMS,GROUP_PLATFORMS,PLATFORMS,DIM_MODES,color_mode
 from .light_settings import OPERATIONS,feature,components
 from . import light_wrappers as wrappers
+from . import light_curves as curves
 
 KEY="light_regular"
 PROFILES="light_user_profiles"
@@ -115,6 +116,8 @@ def capabilities(hass,options,user,eid,grant,row):
     if grant.members:
         if not group_members_match(hass,eid,grant.members):
             return [],[],None
+        if row.platform=='lightener':
+            curves.curves(hass,row,grant.members)
         catalog=parse_catalog(options["approval_catalog"])
         for mid in grant.members:
             child=registry.async_get(mid)
