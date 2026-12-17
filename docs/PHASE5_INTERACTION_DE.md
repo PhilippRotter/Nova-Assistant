@@ -20,3 +20,15 @@
 - Abnahmegrenzen: synthetische Unit- und HA-End-to-End-Tests für Sitzungstrennung, Ablauf, Konfigurationswechsel, Überlappung, Verweigerung und erfolgreiche Folgefragen. Installation und reale Prüfung mit separater Nova-Pipeline ausstehend; reale Benutzer-/Geräteidentität und physische Sprachkette nicht durch synthetische Tests belegt.
 
 Qwen3.5:4B, 4096 Kontext und bestehende Freigaben bleiben unverändert. Persönliche Sprachbeispiele und lokale Konfigurationen bleiben außerhalb des Repositories. Entwicklung im Auftrag des Maintainers mit KI-Unterstützung.
+
+
+## Paket 2 – 0.1.32: historische Folgefragen und gezielte Rückfragen
+
+- Eine kurze, ausdrücklich erkannte aktuelle Messfrage ohne Raum (beispielsweise „Wie warm ist es?“) führt zu „In welchem Raum?“. Die Antwort muss eine vollständige lokale Raumbezeichnung mit passender Präposition enthalten. Keine automatische Raumwahl, kein alternativer Modellpfad für erkannte Fortsetzungsfragmente. Unbekannte oder nicht freigegebene Ziele werden durch den normalen Resolver abgewiesen.
+- Nach einer erfolgreichen dynamischen Raumabfrage kann eine Folgefrage den historischen Zeitraum und die Auswertungsart explizit nennen, beispielsweise „Und gestern maximal?“. Ist nur ein gültiger Zeitraum genannt, fragt Nova nach Mittelwert, Minimum oder Maximum. Die Antwort muss einer dieser ausdrücklich unterstützten Varianten entsprechen. Kein impliziter Mittelwert.
+- Nach erfolgreicher generischer Historienabfrage darf eine Folgefrage den Zeitraum ändern und die bereits festgelegte Auswertungsart übernehmen oder bei unverändertem Zeitraum ausdrücklich eine andere Auswertungsart wählen. Es werden nur die bisherigen drei generischen Raummessarten unterstützt. Keine historische Batterieabfrage, kein Ausweichen auf eine aktuelle Messung, keine Überschreitung der bestehenden Recorder-Zeitraum- und Abdeckungsgrenzen.
+- Dedizierte Legacy-Historienprofile und Fachmodule behalten ihre eigenen Zugriffs- und Qualitätsgrenzen; der generische Folgepfad darf sie nicht umgehen. Erfolgreiche generische Abfragen sind Voraussetzung für den gespeicherten Kontext; offene Rückfragen sind ausdrücklich typisierte, einmalig konsumierte Ausnahmen.
+- Rückfragen und historische Parameter bleiben im gleichen flüchtigen, 90 Sekunden gültigen benutzer-/sitzungs-/gerätegebundenen Speicher. Keine freie Parameterinterpretation, keine Messwertspeicherung oder Änderung von Berechtigungen. Das Testlabor simuliert keine authentifizierte Gesprächsfortsetzung; erkannte Fragmente melden dort unresolved, sofern kein erzwungener Modelltest gewählt wird.
+- Unit-Tests für historische Parameter, Zeitraumgrenzen, Abbruch durch unzulässige Eingaben und Raumklärung; isolierter HA-End-to-End-Test für vollständige Rückfragekette und Ablehnung fehlender Recorder-Daten. Die erfolgreiche lokale Historien-Folgeantwort auf vorhandenen Statistiken und die physische Sprachkette bleiben separat abzunehmen.
+
+Paket 1 ist als 0.1.31 veröffentlicht. Paket 2 wird als 0.1.32 vorbereitet. Keine neuen Steueraktionen oder Rechte; Installation und lokale Nachprüfung separat. Die übrigen Teilpakete der Phase 5 sind offen.
