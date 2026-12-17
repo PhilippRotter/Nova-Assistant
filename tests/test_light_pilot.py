@@ -184,7 +184,8 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_action_scope(self):
         self.assertEqual(m.command("Bitte schalte Example Light aus"),("example light","off"))
         self.assertEqual(m.command("Turn Example Light on"),("example light","on"))
-        for q in ("Und schalte Example Light ein","Dimme Example Light auf 50 Prozent",
+        self.assertEqual(m.command("Dimme Example Light auf 50 Prozent"),("example light","brightness",50))
+        for q in ("Und schalte Example Light ein","Dimme Example Light um 50 Prozent",
                   "Turn Example Light on?","What is Example Light?"):
             self.assertIsNone(m.command(q))
         await self.challenge()
@@ -285,3 +286,16 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(m.matches(self.state,"color","rot"))
         self.state.attributes["hs_color"]=(0,30)
         self.assertFalse(m.matches(self.state,"color","rot"))
+
+    async def test_unverified_parameter_never_retried(self):
+        self.dimmable()
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"brightness",40)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Dimme Example Light auf 40 Prozent"))
+        seq,pending=self.pilot.begin(self.key)
+        self.hass.services.async_call.side_effect=None
+        with patch.object(m.asyncio,"sleep",new_callable=AsyncMock):
+            self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertFalse(self.pilot.status()["armed"])
