@@ -180,6 +180,7 @@ async def ws_test(hass,connection,message):
         rules=await eligible(hass,Context(user_id=connection.user.id),configured,options)
         from .core import module_aware_history, exact_read, module_scope
         from .followups import is_followup, is_aggregation_reply, missing_room, known_room_reply
+        from .light_pilot import command as light_command
         from .dynamic_access import profiles
         from homeassistant.util import dt as dt_util
         samples=[]
@@ -189,7 +190,10 @@ async def ws_test(hass,connection,message):
             historical=None if message.get("force_model",True) else module_aware_history(message["text"],module_configured,history_rules,dt_util.now())
             text=message["text"]
             explicit=exact_read(text,history_rules) or module_scope(text,module_configured) is not None
-            if ("approval_catalog" in options and not message.get("force_model",True)
+            if "approval_catalog" in options and not message.get("force_model",True) and light_command(text) is not None:
+                result=[("unknown",None)]
+                metrics={"source":"light_pilot"}
+            elif ("approval_catalog" in options and not message.get("force_model",True)
                     and (is_followup(text) or is_aggregation_reply(text)
                          or (not explicit and (missing_room(text) or known_room_reply(text,profiles(hass)))))):
                 result=[("unknown",None)]
