@@ -8,8 +8,9 @@ from .approval_drafts import digest
 from .approvals import ApprovalError,parse_catalog
 from .const import DEFAULTS
 from .followups import normalize
-from .light_pilot import review,request_key,PLATFORMS,GROUP_PLATFORMS
+from .light_pilot import review,request_key,DIRECT_PLATFORMS,GROUP_PLATFORMS
 from .light_settings import OPERATIONS
+from . import light_wrappers as wrappers
 
 KEY="light_regular"
 ALLOWED=frozenset(OPERATIONS)-{"flash"}|{"transition"}
@@ -60,13 +61,19 @@ def build(hass,options,user,targets):
         row=registry.async_get(eid)
         if (not isinstance(eid,str) or not eid.startswith("light.") or grant is None
                 or grant.permission!="control" or grant.guard or row is None or row.disabled_by is not None
-                or row.platform not in (GROUP_PLATFORMS if grant.members else PLATFORMS)
+                or row.platform not in (GROUP_PLATFORMS if grant.members else DIRECT_PLATFORMS)
                 or not user.permissions.check_entity(eid,"read") or not user.permissions.check_entity(eid,"control")
                 or not binding(hass,eid) or options.get("approval_registry_bindings",{}).get(eid)!=binding(hass,eid)
                 or not isinstance(ops,list) or not ops or len(ops)>len(ALLOWED)
                 or any(not isinstance(op,str) or op not in ALLOWED for op in ops)
                 or len(set(ops))!=len(ops)):
             raise ApprovalError("Invalid regular light target or operation")
+        if row.platform=='switch_as_x':
+            wrappers.approved(hass,options,user,eid)
+            if set(ops)-{'on','off','toggle'}:
+                raise ApprovalError('Relay supports switching only')
+        if row.platform=='reolink' and set(ops)-{'on','off','toggle','brightness','brightness_step'}:
+            raise ApprovalError('Camera light supports switching and brightness only')
         reviewed[eid]=sorted(ops)
     return {"owner":user.id,"catalog_sha256":active_digest(options),"targets":reviewed}
 
