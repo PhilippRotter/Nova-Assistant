@@ -60,6 +60,11 @@ async def main():
     package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
     sys.modules[package.__name__]=package
     from nova_ci_light_pilot.light_pilot import xy_target
+    from nova_ci_light_pilot.light_curves import translated
+    from homeassistant.util.color import value_to_brightness
+    assert translated(((1,0),(40,0),(100,100)),20)==0
+    assert translated(((1,1),(40,20),(100,100)),100)==255
+    assert abs(translated(((1,1),(40,20),(100,100)),40)-value_to_brightness((1,100),20))<=2
     red,green,blue=(xy_target(c) for c in ("rot","grün","blau"))
     assert red[0]>green[0]>blue[0] and green[1]>red[1]>blue[1],(red,green,blue)
     app=web.Application()
@@ -502,6 +507,7 @@ template:
                             assert regular["result"]["targets"]=={},regular
                             inventory=await command("nova_assistant/light_inventory")
                             assert inventory["success"] and not inventory["result"]["enabled"],inventory
+                            assert any(u["id"]==inventory["result"]["user_id"] for u in inventory["result"]["users"]),inventory
                             assert all(not row["operations"] for row in inventory["result"]["rows"] if row["entity_id"]==light),inventory
                             wrapper=await command("nova_assistant/light_wrapper_preview",entity_id=light)
                             assert not wrapper["success"] and wrapper["error"]["code"]=="invalid_light_wrapper",wrapper
@@ -518,6 +524,8 @@ template:
                             for op,value,phrase in (("brightness",40,"Set Nova CI Light to 40 percent brightness"),
                                 ("kelvin",3000,"Set Nova CI Light to 3000 kelvin"),("color","red","Set Nova CI Light to red"),
                                 ("rgb","128,64,0","Set Nova CI Light to RGB 128,64,0"),
+                                ("combined","40;kelvin;2700","Set Nova CI Light to 40 percent and 2700 kelvin"),
+                                ("rgbw","12,34,56,78","Set Nova CI Light to RGBW 12,34,56,78"),
                                 ("brightness_step",10,"Brighten Nova CI Light by 10 percent"),
                                 ("effect","bloom","Set Nova CI Light to effect bloom"),
                                 ("toggle",None,"Toggle Nova CI Light"),
