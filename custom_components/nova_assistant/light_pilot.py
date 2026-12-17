@@ -113,7 +113,8 @@ class Pilot:
                 "running":self.running}
 
     def enable(self,user,review):
-        if self.running:
+        self.clean()
+        if self.running or self.arm is not None:
             raise ApprovalError("Pilot busy")
         self.clear()
         self.arm=(self.clock()+ARM_TTL,user,review)
@@ -154,7 +155,7 @@ class Pilot:
 async def prepare(hass,entry,pilot,key,seq,parsed):
     wanted=pilot.target(key,seq,parsed)
     current=await review(hass,entry,key[0],wanted.entity,wanted.operation)
-    if current!=wanted:
+    if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")
     pilot.challenge(key,seq,current)
@@ -164,7 +165,7 @@ async def prepare(hass,entry,pilot,key,seq,parsed):
 async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
     wanted=pending[2]
     current=await review(hass,entry,key[0],wanted.entity,wanted.operation)
-    if current!=wanted:
+    if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")
     pilot.consume(key,seq,pending,current)
