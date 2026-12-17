@@ -33,11 +33,11 @@ def canonical(operation,value):
         name=DE.get(normalize(value),normalize(value))
         if name in NAMED_RGB:
             return name
-    if operation=="combined" and isinstance(value,str):
+    if operation=="combined" and isinstance(value,str) and len(value)<=100:
         parts=value.split(";")
-        if len(parts)==3 and parts[0].isdigit() and parts[1] in ("kelvin","color","rgb","rgbw","rgbww"):
+        if len(parts)==3 and 1<=len(parts[0])<=3 and parts[0].isdigit() and parts[1] in ("kelvin","color","rgb","rgbw","rgbww"):
             op=parts[1]
-            v=canonical(op,int(parts[2]) if op=="kelvin" and parts[2].isdigit() else parts[2])
+            v=canonical(op,int(parts[2]) if op=="kelvin" and 1<=len(parts[2])<=5 and parts[2].isdigit() else parts[2])
             return f"{canonical('brightness',int(parts[0]))};{op};{v}"
     if operation in ("rgbw","rgbww") and isinstance(value,str):
         parts=[p.strip() for p in value.split(",")]
