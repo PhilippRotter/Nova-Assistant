@@ -172,8 +172,8 @@ def _command(text):
         return (m[1],m[2])
     for pattern,op in ((r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) prozent helligkeit','brightness'),
                        (r'(?:please )?set (.+) to ([0-9]{1,3}) percent brightness','brightness'),
-                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3}) (?:prozent|%)','brightness'),
-                       (r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) (?:prozent|%)','brightness'),
+                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3})(?: prozent|\s*%)','brightness'),
+                       (r'(?:bitte )?stelle (.+) auf ([0-9]{1,3})(?: prozent|\s*%)','brightness'),
                        (r'(?:please )?dim (.+) to ([0-9]{1,3}) percent','brightness'),
                        (r'(?:bitte )?stelle (.+) auf ([0-9]{1,5}) kelvin','kelvin'),
                        (r'(?:please )?set (.+) to ([0-9]{1,5}) kelvin','kelvin'),
@@ -478,7 +478,9 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
                     or not group_members_match(hass,current.entity,current.members)):
                 return False
             if current.relay and (binding(hass,current.relay)!=current.relay_identity
-                    or not matches(hass.states.get(current.relay),op,value)):
+                    or not wrappers.relation_matches(hass,current.entity,current.relay)):
+                return False
+            if current.relay and not matches(hass.states.get(current.relay),op,value):
                 await asyncio.sleep(.2)
                 continue
             if all(matches(hass.states.get(mid),op,value)
