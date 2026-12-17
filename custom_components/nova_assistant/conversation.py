@@ -24,9 +24,24 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
                         room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
-from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question
+from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
 _LOGGER=logging.getLogger(__name__)
+
+def light_feedback(result,reviewed,language):
+    """Separate service acceptance from physical state verification."""
+    count=len(reviewed.members)
+    if result is ExecutionResult.VERIFIED:
+        answer=msg(language,f"Lichtgruppe: Zielzustand aller {count} Leuchten in Home Assistant bestätigt.",f"Light group: target state verified for all {count} lights in Home Assistant.") if count else msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.")
+        return True,"success",answer
+    if result is ExecutionResult.SENT:
+        answer=msg(language,f"Lichteffekt-Befehl für {count} Leuchten von Home Assistant angenommen. Ausführung am Gerät nicht überprüfbar.",f"Home Assistant accepted the light effect command for {count} lights. Device execution cannot be verified.") if count else msg(language,"Lichteffekt-Befehl von Home Assistant angenommen. Ausführung am Gerät nicht überprüfbar.","Home Assistant accepted the light effect command. Device execution cannot be verified.")
+        return False,"command_sent",answer
+    if result is ExecutionResult.FAILED:
+        return False,"execution_error",msg(language,"Lichtaktion: Dienstaufruf fehlgeschlagen. Teiländerungen sind möglich. Bitte prüfe die Leuchten.","Light action: service call failed. Partial changes are possible. Please check the lights.")
+    answer=msg(language,"Lichtgruppe: Nicht alle Zielzustände bestätigt. Teiländerungen sind möglich. Bitte prüfe alle Leuchten.","Light group: not all target states verified. Partial changes are possible. Please check all lights.") if count else msg(language,"Lichtaktion: Zielzustand nicht bestätigt. Bitte prüfe das Gerät.","Light action: target state not verified. Please check the device.")
+    return False,"unverified",answer
+
 
 async def async_setup_entry(hass,entry,async_add_entities):
     async_add_entities([NovaConversation(entry)])
@@ -120,14 +135,8 @@ class NovaConversation(ConversationEntity):
                 else:
                     stage="execution"
                     try:
-                        verified=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
-                        success=verified
-                        outcome="success" if verified else "unverified"
-                        if pilot_pending[2].members:
-                            count=len(pilot_pending[2].members)
-                            answer=msg(language,f"Lichtgruppe: Zielzustand aller {count} Leuchten in Home Assistant bestätigt.",f"Light group: target state verified for all {count} lights in Home Assistant.") if verified else msg(language,"Lichtgruppe: Nicht alle Zielzustände bestätigt. Teiländerungen sind möglich. Bitte prüfe alle Leuchten.","Light group: not all target states verified. Partial changes are possible. Please check all lights.")
-                        else:
-                            answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht bestätigt. Bitte prüfe das Gerät.","Light action: target state not verified. Please check the device.")
+                        result=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
+                        success,outcome,answer=light_feedback(result,pilot_pending[2],language)
                     except ApprovalError:
                         outcome="policy_rejected"
                         answer=msg(language,"Lichtaktion nicht mehr freigegeben. Keine Aktion ausgeführt.","Light action no longer approved. No action executed.")
@@ -147,10 +156,8 @@ class NovaConversation(ConversationEntity):
                         # lighting; use the same one-shot execution boundary.
                         seq,immediate=pilot.begin(key)
                         stage="execution"
-                        verified=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
-                        success=verified
-                        outcome="success" if verified else "unverified"
-                        answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht vollständig bestätigt. Teiländerungen sind möglich.","Light action: target state not fully verified. Partial changes are possible.")
+                        result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
+                        success,outcome,answer=light_feedback(result,reviewed,language)
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.")
