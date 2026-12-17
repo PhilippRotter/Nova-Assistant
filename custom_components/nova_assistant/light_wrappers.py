@@ -5,14 +5,14 @@ from .approvals import ApprovalError,parse_catalog
 
 KEY="light_wrapper_bindings"
 
-def review(hass,options,user,eid):
+def review(hass,options,user,eid,delegated=False):
     from homeassistant.helpers import entity_registry as er,device_registry as dr
     from homeassistant.components.homeassistant.exposed_entities import async_should_expose
     catalog=parse_catalog(options.get("approval_catalog"))
     grant=catalog.entries.get(eid)
     registry=er.async_get(hass)
     row=registry.async_get(eid)
-    if (catalog.status!="active" or not user.is_admin or not user.is_active
+    if (catalog.status!="active" or (not user.is_admin and not delegated) or not user.is_active
             or options["allow_control"] or options["allow_routines"]
             or not eid.startswith("light.") or not grant or grant.permission!="control" or grant.guard or grant.members
             or not row or row.platform!="switch_as_x" or row.disabled_by is not None
@@ -43,8 +43,8 @@ def review(hass,options,user,eid):
     return {"entity_id":eid,"source":source,"wrapper_identity":own,"source_identity":relay,
             "config_entry_id":row.config_entry_id,"catalog_sha256":active_digest(options)}
 
-def approved(hass,options,user,eid):
-    current=review(hass,options,user,eid)
+def approved(hass,options,user,eid,delegated=False):
+    current=review(hass,options,user,eid,delegated=delegated)
     saved=options.get(KEY,{})
     if not isinstance(saved,dict) or saved.get(eid)!=current:
         raise ApprovalError("Explicit relay binding required")
