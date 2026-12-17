@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 package=types.ModuleType("nova_light_pilot_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_light_pilot_test import light_pilot as m, light_regular as regular, light_settings as settings
+from nova_light_pilot_test import light_pilot as m, light_regular as regular, light_settings as settings, light_wrappers as wrappers
 from nova_light_pilot_test.approvals import ApprovalError, SCHEMA
 
 
@@ -42,7 +42,8 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.patches=[patch.dict(sys.modules,{"homeassistant.helpers":fake,
             "homeassistant.components.homeassistant.exposed_entities":exposed}),
             patch.object(m,"binding",return_value="identity"),
-            patch.object(regular,"binding",return_value="identity")]
+            patch.object(regular,"binding",return_value="identity"),
+            patch.object(wrappers,"binding",return_value="identity")]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
@@ -154,7 +155,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             await self.reviewed()
         row.pop("group_members_expected")
         row.pop("group_members_do_not_inherit_permission")
-        for platform in ("template","group","reolink","switch_as_x","lightener"):
+        for platform in ("template","group","switch_as_x","lightener"):
             self.row.platform=platform
             with self.assertRaises(ApprovalError):
                 await self.reviewed()
@@ -587,3 +588,84 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ApprovalError):
             await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
         self.hass.services.async_call.assert_not_called()
+
+
+    def relay_fixture(self):
+        source="switch.relay"
+        self.row.platform="switch_as_x"
+        self.row.config_entry_id="wrapper-entry"
+        self.state.attributes={"supported_color_modes":["onoff"]}
+        self.registry.entities[source]=NS(entity_id=source,platform="shelly",device_id="device",area_id="room",disabled_by=None)
+        self.states[source]=NS(entity_id=source,name="Relay",state="off",attributes={},last_changed="before")
+        # async_all("light") excludes source relay.
+        self.hass.states.async_all=lambda domain:[s for s in self.states.values() if s.entity_id.startswith(domain+".")]
+        entry=NS(domain="switch_as_x",state=NS(value="loaded"),data={},options={"entity_id":source,"invert":False,"target_domain":"light"})
+        self.hass.config_entries=NS(async_get_entry=lambda eid:entry if eid=="wrapper-entry" else None)
+        return source,entry
+
+    async def test_wrapper_explicit_binding_only_and_exact_service(self):
+        source,entry=self.relay_fixture()
+        options=m.DEFAULTS|self.entry.options
+        with self.assertRaises(ApprovalError):
+            await self.reviewed()
+        reviewed=wrappers.review(self.hass,options,self.user,self.eid)
+        self.assertEqual(reviewed["source"],source)
+        self.entry.options[wrappers.KEY]={self.eid:reviewed}
+        await self.challenge()
+        seq,pending=self.pilot.begin(self.key)
+        async def service(domain,action,data,**kwargs):
+            self.assertEqual((domain,action,data),("switch","turn_on",{"entity_id":source}))
+            self.states[source].state="on"
+            self.state.state="on"
+        self.hass.services.async_call.side_effect=service
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",source,"off")
+        self.assertNotIn(source,self.entry.options["approval_catalog"]["entity_permissions"])
+
+    async def test_wrapper_drift_and_conflicting_permission(self):
+        source,entry=self.relay_fixture()
+        self.entry.options[wrappers.KEY]={self.eid:wrappers.review(self.hass,m.DEFAULTS|self.entry.options,self.user,self.eid)}
+        await self.challenge()
+        seq,pending=self.pilot.begin(self.key)
+        entry.options["invert"]=True
+        with self.assertRaises(ApprovalError):
+            await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+        self.pilot.clear()
+        entry.options["invert"]=False
+        self.states[source].state="on"
+        with self.assertRaises(ApprovalError):
+            await self.reviewed()
+        self.states[source].state="off"
+        self.user.permissions.check_entity=lambda eid,policy:eid!=source or policy!="control"
+        with self.assertRaises(ApprovalError):
+            await self.reviewed()
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_reolink_light_only(self):
+        self.row.platform="reolink"
+        self.state.state="on"
+        self.state.attributes={"supported_color_modes":["brightness"],"brightness":255}
+        await self.extended_action("brightness",40,"Dimme Example Light auf 40 Prozent",{"brightness_pct":40})
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"effect","blink")
+
+    async def test_regular_inventory_and_exact_alias(self):
+        self.dimmable()
+        self.row.aliases=["Reading Lamp"]
+        self.state.attributes.update(supported_features=36,effect_list=["Bloom"])
+        rows=regular.inventory(self.hass,m.DEFAULTS|self.entry.options,self.user)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(set(rows[0]["operations"]),{"on","off","toggle","brightness","brightness_step","kelvin","color","rgb","effect","transition"})
+        self.assertEqual(rows[0]["effects"],["Bloom"])
+        self.assertEqual(rows[0]["kelvin"],[2000,6500])
+        self.entry.options[regular.KEY]=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,{self.eid:["brightness"]})
+        self.pilot.begin(self.key)
+        parsed=m.command("Dimme die Reading Lamp auf 40%")
+        reviewed=await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,parsed)
+        self.assertEqual(reviewed.entity,self.eid)
+        self.hass.services.async_call.assert_not_called()
+        self.pilot.clear()
+        self.registry.entities["light.duplicate"]=NS(entity_id="light.duplicate",name="Reading Lamp",original_name=None,aliases=[])
+        self.assertIsNone(regular.resolve_label(self.hass,"reading lamp"))
