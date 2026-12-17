@@ -47,8 +47,9 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
 
     async def change_state(self,domain,service,data,**kwargs):
-        self.assertEqual((domain,service,data),("light","turn_on",{"entity_id":self.eid}))
-        self.state.state="on"
+        self.assertEqual((domain,data),("light",{"entity_id":self.eid}))
+        self.assertIn(service,{"turn_on","turn_off"})
+        self.state.state=service.removeprefix("turn_")
 
     async def reviewed(self):
         return await m.review(self.hass,self.entry,"admin",self.eid,"on")
@@ -178,12 +179,23 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(m.command("Bitte schalte Example Light aus"),("example light","off"))
         self.assertEqual(m.command("Turn Example Light on"),("example light","on"))
         for q in ("Und schalte Example Light ein","Dimme Example Light auf 50 Prozent",
-                  "Turn Example Light on and off","What is Example Light?"):
+                  "Turn Example Light on?","What is Example Light?"):
             self.assertIsNone(m.command(q))
         await self.challenge()
         seq,_=self.pilot.begin(self.key)
         for q in ("Schalte light.example ein","Schalte Example Light und anderes Licht ein",
-                  "Schalte Example Light aus"):
+                  "Schalte Example Light aus","Turn Example Light on and off"):
             with self.assertRaises(ApprovalError):
                 await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command(q))
         self.hass.services.async_call.assert_not_called()
+
+    async def test_off_operation(self):
+        self.state.state="on"
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"off")
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Turn Example Light off"))
+        seq,pending=self.pilot.begin(self.key)
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.state.state,"off")
