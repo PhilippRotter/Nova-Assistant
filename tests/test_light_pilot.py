@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 package=types.ModuleType("nova_light_pilot_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_light_pilot_test import light_pilot as m
+from nova_light_pilot_test import light_pilot as m, light_regular as regular, light_settings as settings
 from nova_light_pilot_test.approvals import ApprovalError, SCHEMA
 
 
@@ -30,7 +30,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             "entity_permissions":{self.eid:{"area":"room","permission":"control"}}},
             "approval_registry_bindings":{self.eid:"identity"}},
             state=NS(value="loaded"),runtime_data=NS(light_pilot=self.pilot))
-        self.user=NS(is_admin=True,is_active=True,permissions=NS(check_entity=lambda eid,policy:True))
+        self.user=NS(id="admin",is_admin=True,is_active=True,permissions=NS(check_entity=lambda eid,policy:True))
         self.hass=NS(auth=NS(async_get_user=AsyncMock(side_effect=lambda uid:self.user if uid=="admin" else None)),
             states=NS(get=self.states.get,async_all=lambda domain:list(self.states.values())),
             services=NS(async_call=AsyncMock(side_effect=self.change_state)))
@@ -56,6 +56,10 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.state.attributes.update(color_mode="color_temp",color_temp_kelvin=data["color_temp_kelvin"])
         if "hs_color" in data:
             self.state.attributes.update(color_mode="hs",hs_color=data["hs_color"])
+        if "rgb_color" in data:
+            self.state.attributes.update(color_mode="rgb",rgb_color=data["rgb_color"])
+        if "effect" in data:
+            self.state.attributes["effect"]=data["effect"]
 
     async def reviewed(self):
         return await m.review(self.hass,self.entry,"admin",self.eid,"on")
@@ -243,7 +247,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.dimmable()
         for op,value in (("brightness",0),("brightness",101),("brightness",True),
                          ("brightness","40"),("kelvin",1900),("kelvin",6501),
-                         ("color","white"),("on",5),("brightness",100)):
+                         ("color","nonexistent"),("on",5),("brightness",100)):
             with self.subTest(op=op,value=value),self.assertRaises(ApprovalError):
                 await m.review(self.hass,self.entry,"admin",self.eid,op,value)
         self.state.state="off"
@@ -255,7 +259,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         for op,value in (("brightness",40),("kelvin",3000),("color","blau")):
             with self.assertRaises(ApprovalError):
                 await m.review(self.hass,self.entry,"admin",self.eid,op,value)
-        self.state.attributes["supported_color_modes"]=["rgb"]
+        self.state.attributes["supported_color_modes"]=["rgbw"]
         with self.assertRaises(ApprovalError):
             await m.review(self.hass,self.entry,"admin",self.eid,"color","blau")
         self.hass.services.async_call.assert_not_called()
@@ -476,3 +480,109 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.state.name="light.example"
         with self.assertRaises(ApprovalError):
             await self.reviewed()
+
+
+    async def extended_action(self,op,value,phrase,expected,transition=None):
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,op,value,transition)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        self.assertEqual(await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command(phrase)),reviewed)
+        seq,pending=self.pilot.begin(self.key)
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.hass.services.async_call.await_args.args,("light","turn_off" if reviewed.effective_operation=="off" else "turn_on",{"entity_id":self.eid,**expected}))
+
+    async def test_native_rgb_values_and_named_colors(self):
+        self.dimmable()
+        self.state.attributes["supported_color_modes"]=["rgb"]
+        await self.extended_action("rgb","128,64,0","Stelle Example Light auf RGB 128,64,0",{"rgb_color":(255,128,0)})
+        self.assertEqual(settings.canonical("color","purple"),"lila")
+        self.assertEqual(m.command("Stelle Example Light auf warmweiß"),("example light","kelvin",2700))
+        self.assertEqual(m.command("Stelle Example Light auf türkis"),("example light","color","türkis"))
+        for value in ("256,1,1","0,0,0","1,2,-3","1,2,3,4"):
+            with self.assertRaises(ApprovalError):
+                settings.canonical("rgb",value)
+
+    async def test_relative_and_transition(self):
+        self.dimmable()
+        self.state.attributes.update(brightness=102,supported_features=32)
+        await self.extended_action("brightness_step",15,"Mache Example Light um 15 Prozent heller mit Übergang 2 Sekunden",
+                                  {"brightness_pct":55,"transition":2},2)
+        self.assertEqual(self.state.attributes["brightness"],140)
+
+    async def test_toggle(self):
+        self.dimmable()
+        await self.extended_action("toggle",None,"Schalte Example Light um",{})
+
+    async def test_named_effect(self):
+        self.dimmable()
+        self.state.attributes.update(supported_features=4,effect_list=["Warm Waves","Bloom"])
+        await self.extended_action("effect","Warm Waves","Stelle Example Light auf Effekt warm waves",{"effect":"Warm Waves"})
+
+    async def test_flash_never_claims_verified(self):
+        self.dimmable()
+        self.state.attributes["supported_features"]=8
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"flash","short")
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Lasse Example Light kurz blinken"))
+        self.assertIn("Achtung",m.question(reviewed,"de"))
+        seq,pending=self.pilot.begin(self.key)
+        self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.hass.services.async_call.await_args.args,("light","turn_on",{"entity_id":self.eid,"flash":"short"}))
+
+    async def test_extended_capability_denials(self):
+        self.dimmable()
+        for op,value,transition in (("effect","bloom",None),("flash","short",None),
+                                    ("brightness",40,3),("brightness",40,11),("brightness_step",101,None)):
+            with self.subTest(op=op),self.assertRaises(ApprovalError):
+                await m.review(self.hass,self.entry,"admin",self.eid,op,value,transition)
+        self.state.attributes.update(supported_features=4,effect_list=["Bloom","BLOOM"])
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"effect","bloom")
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_regular_explicit_profile_no_manual_arm_and_confirm(self):
+        self.dimmable()
+        seq,_=self.pilot.begin(self.key)
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,("example light","brightness",40))
+        policy=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,{self.eid:["brightness"]})
+        self.entry.options[regular.KEY]=policy
+        self.assertTrue(regular.status(m.DEFAULTS|self.entry.options)["enabled"])
+        seq,_=self.pilot.begin(self.key)
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,("example light","off"))
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,("example light","brightness",40,2))
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,("other","session","device"),self.pilot.seq,("example light","brightness",40))
+        reviewed=await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,("example light","brightness",40))
+        self.assertEqual(reviewed.value,40)
+        self.hass.services.async_call.assert_not_called()
+        seq,pending=self.pilot.begin(self.key)
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertFalse(self.pilot.status()["armed"])
+
+    async def test_regular_profile_rejects_flash_and_unlisted_members(self):
+        ids=self.group_fixture()
+        options=m.DEFAULTS|self.entry.options
+        for targets in ({self.eid:["flash"]},{ids[0]:["on"]},{self.eid:["unknown"]},{self.eid:["on","on"]}):
+            with self.assertRaises(ApprovalError):
+                regular.build(self.hass,options,self.user,targets)
+        self.entry.options[regular.KEY]=regular.build(self.hass,options,self.user,{self.eid:["on","off"]})
+        self.entry.options["approval_registry_bindings"]["light.outside"]="new"
+        self.assertFalse(regular.status(m.DEFAULTS|self.entry.options)["enabled"])
+
+    async def test_regular_revocation_after_challenge(self):
+        self.dimmable()
+        self.entry.options[regular.KEY]=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,{self.eid:["brightness"]})
+        self.pilot.begin(self.key)
+        await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,("example light","brightness",40))
+        seq,pending=self.pilot.begin(self.key)
+        self.entry.options.pop(regular.KEY)
+        with self.assertRaises(ApprovalError):
+            await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+        self.hass.services.async_call.assert_not_called()
