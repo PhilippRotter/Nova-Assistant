@@ -497,10 +497,10 @@ template:
                             assert not preview["success"],preview
                             arm=await command("nova_assistant/light_pilot_arm",entity_id=light,operation="on",expected_review="0"*64,confirm="ARM_ONE_LIGHT_ACTION")
                             assert not arm["success"],arm
-                            regular=await command("light_regular_status")
+                            regular=await command("nova_assistant/light_regular_status")
                             assert regular["success"] and not regular["result"]["enabled"],regular
                             assert regular["result"]["targets"]=={},regular
-                            invalid_profile=await command("light_regular_save",targets={light:["on"]},
+                            invalid_profile=await command("nova_assistant/light_regular_save",targets={light:["on"]},
                                 expected_active=regular["result"]["catalog_sha256"],
                                 expected_policy=regular["result"]["policy_sha256"],confirm="SAVE_EXPLICIT_LIGHT_PROFILE")
                             assert not invalid_profile["success"],invalid_profile
@@ -517,7 +517,7 @@ template:
                                 ("effect","bloom","Set Nova CI Light to effect bloom"),
                                 ("toggle",None,"Toggle Nova CI Light"),
                                 ("flash","short","Flash Nova CI Light short")):
-                                denied=await command("light_pilot_preview",entity_id=light,operation=op,**({"value":value} if value is not None else {}))
+                                denied=await command("nova_assistant/light_pilot_preview",entity_id=light,operation=op,**({"value":value} if value is not None else {}))
                                 assert not denied["success"],denied
                                 forbidden=await say(phrase)
                                 assert "not approved for the single-action pilot" in forbidden["response"]["speech"]["plain"]["speech"],forbidden
