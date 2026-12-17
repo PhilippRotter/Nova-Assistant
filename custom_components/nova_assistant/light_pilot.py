@@ -81,6 +81,7 @@ async def review(hass,entry,user_id,eid,operation):
                *(getattr(candidate,"aliases",()) or ())]
         if any(isinstance(n,str) and normalize(n)==label for n in names):
             matches.add(candidate.entity_id)
+    matches.update(s.entity_id for s in hass.states.async_all("light") if normalize(s.name)==label)
     if matches!={eid}:
         raise ApprovalError("Ambiguous light label")
     # Bind entire current configuration, registry identity and state. No
@@ -165,6 +166,8 @@ async def prepare(hass,entry,pilot,key,seq,parsed):
 
 
 async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
+    if pending is None or getattr(context,"user_id",None)!=key[0]:
+        raise ApprovalError("Confirmation identity changed")
     wanted=pending[2]
     current=await review(hass,entry,key[0],wanted.entity,wanted.operation)
     if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
