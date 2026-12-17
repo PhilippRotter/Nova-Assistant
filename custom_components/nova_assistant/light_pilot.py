@@ -164,15 +164,16 @@ def _command(text):
     if not isinstance(text,str) or len(text)>160 or "?" in text or not all(c.isprintable() for c in text):
         return None
     phrase=normalize(text)
-    m=re.fullmatch(r"(?:bitte )?schalte (.+) (ein|aus)",phrase)
+    m=re.fullmatch(r"(?:bitte )?(?:schalte|mach|mache) (.+) (ein|an|aus)",phrase)
     if m:
-        return (m[1],"on" if m[2]=="ein" else "off")
+        return (m[1],"off" if m[2]=="aus" else "on")
     m=re.fullmatch(r"(?:please )?turn (.+) (on|off)",phrase)
     if m:
         return (m[1],m[2])
     for pattern,op in ((r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) prozent helligkeit','brightness'),
                        (r'(?:please )?set (.+) to ([0-9]{1,3}) percent brightness','brightness'),
-                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3}) prozent','brightness'),
+                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3}) (?:prozent|%)','brightness'),
+                       (r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) (?:prozent|%)','brightness'),
                        (r'(?:please )?dim (.+) to ([0-9]{1,3}) percent','brightness'),
                        (r'(?:bitte )?stelle (.+) auf ([0-9]{1,5}) kelvin','kelvin'),
                        (r'(?:please )?set (.+) to ([0-9]{1,5}) kelvin','kelvin'),
