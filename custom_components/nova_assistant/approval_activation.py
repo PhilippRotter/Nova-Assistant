@@ -30,8 +30,8 @@ def active_digest(options):
 def group_members_match(hass, eid, members):
     """Verify explicitly reviewed flat groups; no member gets individual rights.
 
-    Native scalar groups are approved aggregate readings. Lightener light
-    groups are permitted for reading only; this release has no write path.
+    Native scalar groups are approved aggregate readings. Light groups may
+    also be reviewed by the separate explicitly armed light pilot.
     """
     from homeassistant.helpers import entity_registry as er
     registry=er.async_get(hass)
