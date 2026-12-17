@@ -314,12 +314,11 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
             if operation not in ('on','off','toggle') or transition is not None:
                 raise ApprovalError('Relay wrappers only support switching')
             relay=wrappers.approved(hass,options,user,eid,delegated=regular)
-        elif row.platform=='reolink' and operation not in ('on','off','toggle','brightness','brightness_step'):
+        elif row.platform=='reolink' and not {op for op,_ in settings.components(operation,value)}.issubset({'on','off','toggle','brightness','brightness_step'}):
             raise ApprovalError('Camera light supports only light switching and brightness')
         targets.append((eid,state,fingerprint))
     effective_operation,effective_value=operation,value
     if operation=='toggle':
-        states={s.state for _,s,_ in targets}
         effective_operation='off' if state.state=='on' else 'on'
     curve_stamp=curves.curves(hass,row,members) if members and row.platform=='lightener' else None
     curve_map=dict(curve_stamp[1]) if curve_stamp else {}
