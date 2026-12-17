@@ -19,7 +19,9 @@ from .approvals import ApprovalError, parse_catalog
 from .dynamic_query import parse_request
 from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolve_target
 from .dynamic_history import parse_dynamic_history
-from .followups import is_followup, resolve_followup, ROOM_MEASUREMENTS
+from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
+                        PeriodClarification, historical_followup, aggregation_reply, missing_room,
+                        room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 _LOGGER=logging.getLogger(__name__)
@@ -67,16 +69,39 @@ class NovaConversation(ConversationEntity):
             legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
             pending=self.provider.pending.pop(key)
-            continuation=strict_catalog and is_followup(user_input.text)
+            # Recognized short replies never go through the general router.
+            room_missing=missing_room(user_input.text) if strict_catalog and not legacy_exact and scoped_module is None else None
+            continuation=strict_catalog and (is_followup(user_input.text)
+                or is_aggregation_reply(user_input.text)
+                or is_room_reply(user_input.text))
+            # Full questions beginning with "in" may be ordinary configured
+            # queries. Only reserve explicit room replies or recognized fragments.
+            if continuation and is_room_reply(user_input.text) and not isinstance(anchor,Clarification):
+                continuation=known_room_reply(user_input.text,profiles(self.hass)) and not legacy_exact and scoped_module is None
             followup=None
+            history_followup=None
+            period_question=None
             if continuation and options["history"] and anchor is not None:
                 try:
-                    catalog=parse_catalog(options["approval_catalog"])
-                    if resolve_target(self.hass,catalog,anchor.request)==anchor.entity_id:
-                        followup=resolve_followup(user_input.text,anchor.request)
+                    if isinstance(anchor,Clarification):
+                        followup=room_reply(user_input.text,anchor.measurement)
+                    elif isinstance(anchor,Anchor):
+                        catalog=parse_catalog(options["approval_catalog"])
+                        if resolve_target(self.hass,catalog,anchor.request)==anchor.entity_id:
+                            if anchor.period is not None:
+                                history_followup=aggregation_reply(user_input.text,anchor.request,anchor.period)
+                            else:
+                                h=historical_followup(user_input.text,anchor.request,dt_util.now(),anchor.history)
+                                if isinstance(h,PeriodClarification):
+                                    period_question=h
+                                elif h is not None:
+                                    history_followup=h
+                                elif anchor.history is None:
+                                    followup=resolve_followup(user_input.text,anchor.request)
                 except ApprovalError:
                     pass
             request=followup
+            query=history_followup
             decision=confirmation_answer(user_input.text)
             if decision is not None:
                 stage="confirmation"
@@ -96,9 +121,20 @@ class NovaConversation(ConversationEntity):
                     answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
-            elif continuation and followup is None:
+            elif room_missing is not None:
+                timings["source"]="clarification"
+                if options["history"] and token is not None:
+                    self.provider.followups.clarify_room(key,token,room_missing,fingerprint)
+                    answer=msg(language,"In welchem Raum?","Which room?")
+                else:
+                    answer=msg(language,"Bitte nenne die Messgröße und den Raum in einer vollständigen Frage.","Please name the measurement and room in one complete question.")
+            elif period_question is not None:
+                timings["source"]="clarification"
+                self.provider.followups.remember(key,token,anchor.request,anchor.entity_id,fingerprint,period=period_question.window)
+                answer=msg(language,"Möchtest du den Mittelwert, das Minimum oder das Maximum?","Would you like the mean, minimum or maximum?")
+            elif continuation and followup is None and history_followup is None:
                 timings["source"]="followup_unresolved"
-                answer=msg(language,"Bitte nenne die Messgröße und den Raum vollständig. Es gibt keinen eindeutigen passenden Gesprächskontext.","Please name the measurement and room explicitly. There is no matching unambiguous conversation context.")
+                answer=msg(language,"Bitte nenne die Messgröße, den Raum und gegebenenfalls den Zeitraum vollständig. Es gibt keinen eindeutigen passenden Gesprächskontext.","Please name the measurement, room and, if needed, time period explicitly. There is no matching unambiguous conversation context.")
             elif not continuation and (historical:=module_aware_history(user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="history"
@@ -133,9 +169,10 @@ class NovaConversation(ConversationEntity):
             elif not continuation and legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
-            elif not continuation and strict_catalog and not legacy_exact and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
+            elif (history_followup is not None or (not continuation and strict_catalog and not legacy_exact
+                    and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None)):
                 stage="execution"
-                timings["source"]="dynamic_history"
+                timings["source"]="followup_history" if continuation else "dynamic_history"
                 timings["routing_seconds"]=0
                 try:
                     result=await read_dynamic_history(self.hass,self.entry,user_input.context,query,options,configured)
@@ -151,6 +188,9 @@ class NovaConversation(ConversationEntity):
                     answer=f'{label}, {a} – {b}: {value} {result["unit"]}.'
                     if result["status"]!="complete":
                         answer+=" "+msg(language,f'Teilwert: {result["coverage"]*100:.1f} Prozent Statistikabdeckung; nicht hochgerechnet.',f'Partial value: {result["coverage"]*100:.1f} percent statistical coverage; not extrapolated.')
+                    if options["history"] and query.request.device is None and query.request.measurement in ROOM_MEASUREMENTS:
+                        eid=resolve_target(self.hass,parse_catalog(options["approval_catalog"]),query.request)
+                        self.provider.followups.remember(key,token,query.request,eid,fingerprint,history=query)
                     success=True
                     outcome="success"
                 except (ApprovalError, Invalid, QualityError):

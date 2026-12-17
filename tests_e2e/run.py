@@ -462,6 +462,21 @@ template:
                             expired=await say("And the humidity?",session_id)
                             assert "no matching unambiguous" in expired["response"]["speech"]["plain"]["speech"],expired
                             assert len(CALLS)==n_calls
+                            clarification=await say("How warm is it?")
+                            assert "Which room?" in clarification["response"]["speech"]["plain"]["speech"],clarification
+                            orphan=await say("In CI Room")
+                            assert "no matching unambiguous" in orphan["response"]["speech"]["plain"]["speech"],orphan
+                            clarified=await say("In CI Room",clarification["conversation_id"])
+                            assert "21.4 °C" in clarified["response"]["speech"]["plain"]["speech"],clarified
+                            period=await say("And yesterday?",clarified["conversation_id"])
+                            assert "mean, minimum or maximum" in period["response"]["speech"]["plain"]["speech"],period
+                            # No yesterday statistics in this fresh disposable HA.
+                            historical_reply=await say("Maximum",period["conversation_id"])
+                            assert "historical values" in historical_reply["response"]["speech"]["plain"]["speech"],historical_reply
+                            assert "21.4" not in historical_reply["response"]["speech"]["plain"]["speech"],historical_reply
+                            no_period=await say("Maximum",period["conversation_id"])
+                            assert "no matching unambiguous" in no_period["response"]["speech"]["plain"]["speech"],no_period
+                            assert len(CALLS)==n_calls
                             semantic=await say("Tell me the temperature in CI Room now")
                             assert "21.4 °C" in semantic["response"]["speech"]["plain"]["speech"],semantic
                             assert len(CALLS)==n_calls+1 and "sensor.nova_ci" not in json.dumps(CALLS[-1]),CALLS[-1]

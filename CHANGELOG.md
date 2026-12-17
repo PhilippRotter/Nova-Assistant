@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.32 – Phase 5: historische Folgefragen und Rückfragen
+
+- Explizite Raumklärung bei ausgewählten aktuellen Messfragen ohne Raum. Historische Folgefragen mit ausdrücklich genanntem Zeitraum und Auswertungsart oder gezielter Rückfrage nach Mittelwert, Minimum oder Maximum.
+- Nach erfolgreich ausgewerteter generischer Historienabfrage kann die etablierte Auswertungsart beziehungsweise der Zeitraum übernommen werden. Keine implizite historische Auswertungsart, kein Ausweichen auf aktuelle Werte, keine Umgehung dedizierter Historienprofile.
+- Flüchtiger sitzungsgebundener Kontext und erneute Freigabeprüfung unverändert; Rückfragen werden einmalig konsumiert. Unit- und isolierte HA-End-to-End-Tests; lokale Abnahme ausstehend. Keine Geräteaktionen, neuen Rechte oder Modelländerungen.
+
 ## 0.1.31 – Phase 5: erste sichere Lese-Folgefragen
 
 - Flüchtiger, benutzer-/sitzungs-/gerätegebundener Kontext für erfolgreich aufgelöste aktuelle Raummesswerte. Begrenzte Folgefragen zu anderer Messgröße oder anderem Raum ohne Modellaufruf. 90 Sekunden, höchstens 100 Slots, keine Messwerte im neuen Kontextspeicher.

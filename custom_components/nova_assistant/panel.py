@@ -174,15 +174,20 @@ async def ws_test(hass,connection,message):
         configured=parse_rules(options["rules"])
         module_configured={r.id:r for r in configured if r.enabled or r.module}
         rules=await eligible(hass,Context(user_id=connection.user.id),configured,options)
-        from .core import module_aware_history
+        from .core import module_aware_history, exact_read, module_scope
+        from .followups import is_followup, is_aggregation_reply, missing_room, known_room_reply
+        from .dynamic_access import profiles
         from homeassistant.util import dt as dt_util
         samples=[]
         for _ in range(message.get("repetitions",1)):
             start=time.monotonic()
             history_rules={r.id:r for r in configured if r.enabled} if "approval_catalog" in options else rules
             historical=None if message.get("force_model",True) else module_aware_history(message["text"],module_configured,history_rules,dt_util.now())
-            from .followups import is_followup
-            if "approval_catalog" in options and is_followup(message["text"]) and not message.get("force_model",True):
+            text=message["text"]
+            explicit=exact_read(text,history_rules) or module_scope(text,module_configured) is not None
+            if ("approval_catalog" in options and not message.get("force_model",True)
+                    and (is_followup(text) or is_aggregation_reply(text)
+                         or (not explicit and (missing_room(text) or known_room_reply(text,profiles(hass)))))):
                 result=[("unknown",None)]
                 metrics={"source":"followup_unresolved"}
             elif historical is not None:
