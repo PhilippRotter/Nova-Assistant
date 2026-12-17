@@ -86,7 +86,7 @@ def question(review,language):
             target=str(vals[0]) if len(set(vals))==1 else ', '.join(map(str,vals))
             de+=f' (Zielwerte {target} Prozent)'
             en+=f' (targets {target} percent)'
-        elif review.curve_stamp and review.operation in ('brightness','combined'):
+        elif review.curve_stamp and review.operation in ('brightness','combined','on_settings'):
             vals=[next((0 if op=='off' else round(v*100/255) if op=='brightness_raw' else v for op,v in ops if op in ('off','brightness','brightness_raw')),None) for _,ops,_,_ in review.leaf_plan]
             de+=f' (Mitglieds-Helligkeiten: {vals} Prozent)'
             en+=f' (member brightness: {vals} percent)'
@@ -152,17 +152,17 @@ def matches(state,operation,value):
     return False
 
 
-def capability(state,operation,value):
+def capability(state,operation,value,allow_off=False):
     if operation in ('on','off'):
         return True
-    if state.state!='on':
-        return False # Never implicitly switch on for an adjustment.
+    if state.state!='on' and not (allow_off and state.state=='off'):
+        return False # Only explicit power-on or mapped Lightener changes may switch on.
     a=state.attributes
     modes=a.get('supported_color_modes')
     if not isinstance(modes,(list,tuple,set)) or any(not isinstance(m,str) for m in modes):
         return False
     if operation=='brightness':
-        return bool(set(modes)&DIM_MODES) and numeric(a.get('brightness')) and 1<=a['brightness']<=255
+        return bool(set(modes)&DIM_MODES) and (allow_off and state.state=='off' or numeric(a.get('brightness')) and 1<=a['brightness']<=255)
     if operation in ('rgbw','rgbww'):
         return operation in modes
     if operation=='effect':
@@ -208,13 +208,13 @@ def command(text):
     suffix=re.fullmatch(r'(.+) (?:mit übergang ([0-9]{1,3}) sekunden|with transition ([0-9]{1,3}) seconds)',phrase)
     if suffix:
         parsed=command(suffix[1])
-        if parsed is None:
+        if parsed is None or len(parsed)==4:
             return None
         return (parsed[0],parsed[1],parsed[2] if len(parsed)==3 else None,int(suffix[2] or suffix[3]))
     # Parse combined parameters before the single-value grammar can greedily
     # treat part of a compound request as a light label.
     parsed=settings.extra_command(phrase)
-    if parsed and parsed[1]=='combined':
+    if parsed and parsed[1] in ('combined','on_settings'):
         return parsed
     return _command(text)
 
@@ -320,9 +320,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
     effective_operation,effective_value=operation,value
     if operation=='toggle':
         states={s.state for _,s,_ in targets}
-        if len(states)!=1:
-            raise ApprovalError('Toggle requires uniform starting state')
-        effective_operation='off' if states=={'on'} else 'on'
+        effective_operation='off' if state.state=='on' else 'on'
     curve_stamp=curves.curves(hass,row,members) if members and row.platform=='lightener' else None
     curve_map=dict(curve_stamp[1]) if curve_stamp else {}
     leaf_plan=[]
@@ -332,18 +330,30 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
             ops=(('brightness',settings.relative_target(state if curve_stamp else s,value)),)
         if transition is not None and (any(op in ('effect','flash') for op,_ in ops) or not settings.feature(s,32)):
             raise ApprovalError('Transition not supported by every target')
-        if not all(capability(s,op,v) for op,v in ops):
+        explicit_on=any(op=='on' for op,v in ops)
+        curve_brightness=next((v for op,v in ops if op=='brightness'),None)
+        allow_off=explicit_on
+        points=curve_map.get(mid,())
+        if curve_stamp and state.state=='on' and s.state=='off' and curve_brightness is not None and any(x!=y for x,y in points):
+            logical=state.attributes.get('brightness')
+            allow_off=allow_off or (numeric(logical) and 1<=logical<=255 and curves.translated_raw(points,round(logical))==0)
+        if not all(capability(s,op,v,allow_off=allow_off) for op,v in ops):
             raise ApprovalError('Unsupported target capability')
         modes=[color_mode(s) for op,v in ops if op in settings.COLOR_OPS]
         transport=modes[0] if modes else None
         effect=next((settings.effect_name(s,v) for op,v in ops if op=='effect'),None)
         # Apply the exact configured curve to a logical group brightness.
-        points=curve_map.get(mid,())
         if any(x!=y for x,y in points):
             b=next((v for op,v in ops if op=='brightness'),None)
             if b is not None:
                 raw=curves.translated(points,b)
                 ops=(('off',None),) if raw==0 else tuple(('brightness_raw',raw) if op=='brightness' else (op,v) for op,v in ops)
+        # Curve-induced power changes need the corresponding regular right.
+        if regular and ((s.state=='off' and ops!= (('off',None),)) or (s.state=='on' and ops==(('off',None),))):
+            from .light_regular import permitted
+            power='off' if ops==(('off',None),) else 'on'
+            if operation not in ('on','off','toggle') and not permitted(options,user_id,eid,power,None):
+                raise ApprovalError('Mapped power change requires switching permission')
         leaf_plan.append((mid,ops,transport,effect))
     if all(all(matches(s,op,v) for op,v in ops) for (_,s,_),(_,ops,_,_) in zip(targets,leaf_plan)):
         raise ApprovalError("Already satisfied target")
