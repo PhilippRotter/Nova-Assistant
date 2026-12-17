@@ -171,6 +171,10 @@ def registry_policy_matches(hass,catalog,bindings,rule):
 
 def commit_active(hass,entry,options):
     """No reload or device service: swap policy and invalidate transient state."""
+    current={**DEFAULTS,**entry.data,**entry.options}
+    if active_digest(current)!=active_digest(options):
+        options={**options}
+        options.pop('light_regular',None)
     hass.config_entries.async_update_entry(entry,options=options)
     entry.runtime_data.options=options
     entry.runtime_data.clear_cache()
