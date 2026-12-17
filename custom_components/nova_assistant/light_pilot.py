@@ -15,12 +15,14 @@ from .followups import normalize
 from .approval_activation import binding, group_members_match
 from .const import DEFAULTS
 from . import light_settings as settings
+from . import light_wrappers as wrappers
 
 ARM_TTL=120
 CONFIRM_TTL=30
 PLATFORMS=frozenset({'shelly','mqtt','tuya','nanoleaf'})
 OPERATIONS=settings.OPERATIONS
 GROUP_PLATFORMS=frozenset({'group','lightener'})
+DIRECT_PLATFORMS=PLATFORMS|{'reolink','switch_as_x'}
 MAX_GROUP_MEMBERS=16
 DIM_MODES=frozenset({'brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'})
 COLORS={'rot':(0,100),'grün':(120,100),'blau':(240,100),'gelb':(60,100),
@@ -162,15 +164,16 @@ def _command(text):
     if not isinstance(text,str) or len(text)>160 or "?" in text or not all(c.isprintable() for c in text):
         return None
     phrase=normalize(text)
-    m=re.fullmatch(r"(?:bitte )?schalte (.+) (ein|aus)",phrase)
+    m=re.fullmatch(r"(?:bitte )?(?:schalte|mach|mache) (.+) (ein|an|aus)",phrase)
     if m:
-        return (m[1],"on" if m[2]=="ein" else "off")
+        return (m[1],"off" if m[2]=="aus" else "on")
     m=re.fullmatch(r"(?:please )?turn (.+) (on|off)",phrase)
     if m:
         return (m[1],m[2])
     for pattern,op in ((r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) prozent helligkeit','brightness'),
                        (r'(?:please )?set (.+) to ([0-9]{1,3}) percent brightness','brightness'),
-                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3}) prozent','brightness'),
+                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3})(?: prozent|\s*%)','brightness'),
+                       (r'(?:bitte )?stelle (.+) auf ([0-9]{1,3})(?: prozent|\s*%)','brightness'),
                        (r'(?:please )?dim (.+) to ([0-9]{1,3}) percent','brightness'),
                        (r'(?:bitte )?stelle (.+) auf ([0-9]{1,5}) kelvin','kelvin'),
                        (r'(?:please )?set (.+) to ([0-9]{1,5}) kelvin','kelvin'),
@@ -211,6 +214,8 @@ class Review:
     effective_operation: str | None = None
     effective_value: int | str | None = None
     effect: str | None = None
+    relay: str | None = None
+    relay_identity: str | None = None
 
 
 async def review(hass,entry,user_id,eid,operation,value=None,transition=None):
@@ -246,6 +251,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None):
     members=grant.members
     bindings=options.get("approval_registry_bindings",{})
     targets=[]
+    relay=None
     if members:
         # A reviewed flat group is the sole Nova entitlement. Do not infer
         # individual grants, or override an explicitly read-only member.
@@ -271,9 +277,15 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None):
                 raise ApprovalError("Group member not permitted or unavailable")
             targets.append((mid,child_state,child_binding))
     else:
-        if (row.platform not in PLATFORMS or device is None
+        if (row.platform not in DIRECT_PLATFORMS or device is None
                 or any(k in state.attributes for k in ('entity_id','group_members','members'))):
             raise ApprovalError("Not a direct light")
+        if row.platform=='switch_as_x':
+            if operation not in ('on','off','toggle') or transition is not None:
+                raise ApprovalError('Relay wrappers only support switching')
+            relay=wrappers.approved(hass,options,user,eid)
+        elif row.platform=='reolink' and operation not in ('on','off','toggle','brightness','brightness_step'):
+            raise ApprovalError('Camera light supports only light switching and brightness')
         targets.append((eid,state,fingerprint))
     effective_operation,effective_value=operation,value
     if operation=='toggle':
@@ -328,10 +340,12 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None):
              "min_color_temp_kelvin","max_color_temp_kelvin","effect","effect_list","supported_features","rgb_color")))
     snapshots=tuple((mid,identity,snapshot(s)) for mid,s,identity in targets)
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
-                                snapshot(state),members,snapshots,transport,transition,effective_operation,effective_value,effect)).encode()).hexdigest()
+                                snapshot(state),members,snapshots,transport,transition,effective_operation,effective_value,effect,relay,
+                                snapshot(hass.states.get(relay['source'])) if relay else None)).encode()).hexdigest()
     return Review(eid,label,state.state,operation,digest,value,members,transport,
                   tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None,
-                  transition,effective_operation,effective_value,effect)
+                  transition,effective_operation,effective_value,effect,
+                  relay['source'] if relay else None,relay['source_identity'] if relay else None)
 
 
 class Pilot:
@@ -446,8 +460,13 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
                 data["flash"]=value
             if current.transition is not None:
                 data["transition"]=current.transition
-            await hass.services.async_call("light","turn_off" if op=="off" else "turn_on",
-                data,blocking=True,context=context)
+            if current.relay:
+                if op not in ("on","off") or set(data)!={"entity_id"}:
+                    return False
+                await hass.services.async_call("switch","turn_"+op,{"entity_id":current.relay},blocking=True,context=context)
+            else:
+                await hass.services.async_call("light","turn_off" if op=="off" else "turn_on",
+                    data,blocking=True,context=context)
         except Exception:
             return False
         if op=='flash':
@@ -458,6 +477,12 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
             if current.members and (binding(hass,current.entity)!=current.group_identity
                     or not group_members_match(hass,current.entity,current.members)):
                 return False
+            if current.relay and (binding(hass,current.relay)!=current.relay_identity
+                    or not wrappers.relation_matches(hass,current.entity,current.relay)):
+                return False
+            if current.relay and not matches(hass.states.get(current.relay),op,value):
+                await asyncio.sleep(.2)
+                continue
             if all(matches(hass.states.get(mid),op,value)
                    and (op not in settings.COLOR_OPS or hass.states.get(mid).attributes.get("color_mode")==current.color_transport)
                    for mid in (current.members or (current.entity,))):

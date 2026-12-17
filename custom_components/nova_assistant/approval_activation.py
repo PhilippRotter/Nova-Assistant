@@ -175,6 +175,7 @@ def commit_active(hass,entry,options):
     if active_digest(current)!=active_digest(options):
         options={**options}
         options.pop('light_regular',None)
+        options.pop('light_wrapper_bindings',None)
     hass.config_entries.async_update_entry(entry,options=options)
     entry.runtime_data.options=options
     entry.runtime_data.clear_cache()

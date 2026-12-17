@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.37 – Phase 5.2.2: Lichtfreigabe-Oberfläche und Sonderlicht-Endpunkte
+
+- Admin-Oberfläche unter Freigaben → Lichtsteuerung: aktuelle Gerätefähigkeiten, gemeinsame Gruppeneffekte, Kelvin-Grenzen, explizite Funktionsauswahl, Speichern/Widerrufen mit Konfliktschutz. Keine Aktion beim Speichern.
+- Switch-as-X: separate explizite Bindung nicht invertierter Shelly-Relais im selben Gerät/Raum. Exakt geprüfte Quellidentität, HA-Rechte und Zustandsübereinstimmung; nur Ein/Aus/Umschalten über den freigegebenen Licht-Wrapper. Kein eigenständiger Schalterzugriff; Bindung und Freigabe widerrufbar.
+- Dediziertes Reolink-Licht: Ein/Aus/Umschalten/Helligkeit ausschließlich über die Lichtentität; keine Kamera- oder Sicherheitsfunktionen. Weitere Geräteparameter weiterhin anhand tatsächlicher Fähigkeiten.
+- Eindeutige registrierte Aliase und Artikel für reguläre Lichtbefehle, zusätzliche Ein/Aus- und Prozent-Formulierungen. Keine freie Geräteauswahl durch das Sprachmodell. Lokale Abnahme ausstehend.
+
 ## 0.1.36 – Phase 5.2.2: Lichtparameter und reguläre Lichtprofile
 
 - Zusätzliche Farbnamen, frei wählbare RGB-Chromatizität (Helligkeit getrennt), native RGB/HS/XY, Warm-/Neutral-/Kaltweiß, relative Helligkeit, Umschalten, gemeldete Effekte, Übergänge von 1–10 Sekunden und ausdrücklich einzeln freigegebene kurze/lange Blitzbefehle. Fähigkeiten und Parameter pro Mitglied prüfen; keine unbestätigten visuellen Effekte als Erfolg ausgeben.
