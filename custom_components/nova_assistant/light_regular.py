@@ -169,7 +169,7 @@ def build(hass,options,user,targets):
 
 def resolve_label(hass,label):
     from homeassistant.helpers import entity_registry as er
-    if not isinstance(label,str) or len(label)>100 or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label):
+    if not isinstance(label,str) or len(label)>100 or re.fullmatch(r"[a-z_]+\.[a-z0-9_]+",label) or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label):
         return None
     def candidates(name):
         found=set(s.entity_id for s in hass.states.async_all("light") if normalize(s.name)==name)
