@@ -196,7 +196,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         await self.challenge()
         self.hass.services.async_call.side_effect=RuntimeError("service failed")
         seq,pending=self.pilot.begin(self.key)
-        self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.assertIs(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")),m.ExecutionResult.FAILED)
         self.hass.services.async_call.assert_awaited_once()
         self.assertFalse(self.pilot.status()["armed"])
         self.assertFalse(self.pilot.status()["running"])
@@ -536,6 +536,44 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.state.attributes.update(supported_features=4,effect_list=["Warm Waves","Bloom"])
         await self.extended_action("effect","Warm Waves","Stelle Example Light auf Effekt warm waves",{"effect":"Warm Waves"})
 
+    async def test_effect_missing_report_is_sent_not_verified(self):
+        for report,expected in ((None,m.ExecutionResult.SENT),("Other",m.ExecutionResult.UNVERIFIED),("Bloom",m.ExecutionResult.VERIFIED)):
+            with self.subTest(report=report):
+                self.dimmable()
+                self.state.attributes.update(supported_features=4,effect_list=["Bloom","Other"],effect=None)
+                self.hass.services.async_call.reset_mock()
+                async def service(*args,**kwargs):
+                    self.state.attributes["effect"]=report
+                self.hass.services.async_call.side_effect=service
+                reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"effect","Bloom")
+                self.pilot.enable("admin",reviewed)
+                seq,_=self.pilot.begin(self.key)
+                await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Stelle Example Light auf Effekt bloom"))
+                seq,pending=self.pilot.begin(self.key)
+                with patch.object(m.asyncio,"sleep",new_callable=AsyncMock):
+                    result=await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+                self.assertIs(result,expected)
+                self.hass.services.async_call.assert_awaited_once()
+
+    async def test_group_effect_missing_report_and_unavailable(self):
+        for unavailable,expected in ((False,m.ExecutionResult.SENT),(True,m.ExecutionResult.UNVERIFIED)):
+            with self.subTest(unavailable=unavailable):
+                ids=self.group_fixture()
+                self.group_on(ids)
+                for mid in ids:
+                    self.states[mid].attributes.update(supported_features=4,effect_list=["Bloom"],effect=None)
+                self.hass.services.async_call.reset_mock()
+                async def service(*args,**kwargs):
+                    self.states[ids[0]].attributes["effect"]="Bloom"
+                    if unavailable:
+                        self.states[ids[1]].state="unavailable"
+                self.hass.services.async_call.side_effect=service
+                _,(seq,pending)=await self.group_challenge("effect","Bloom","Stelle Example Light auf Effekt bloom")
+                with patch.object(m.asyncio,"sleep",new_callable=AsyncMock):
+                    result=await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+                self.assertIs(result,expected)
+                self.hass.services.async_call.assert_awaited_once()
+
     async def test_flash_never_claims_verified(self):
         self.dimmable()
         self.state.attributes["supported_features"]=8
@@ -545,7 +583,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Lasse Example Light kurz blinken"))
         self.assertIn("Achtung",m.question(reviewed,"de"))
         seq,pending=self.pilot.begin(self.key)
-        self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.assertIs(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")),m.ExecutionResult.SENT)
         self.hass.services.async_call.assert_awaited_once()
         self.assertEqual(self.hass.services.async_call.await_args.args,("light","turn_on",{"entity_id":self.eid,"flash":"short"}))
 
