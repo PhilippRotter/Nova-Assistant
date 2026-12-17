@@ -5,6 +5,7 @@ no inherited individual permission, no arbitrary service, no persisted write ent
 """
 import asyncio
 from dataclasses import dataclass
+from enum import Enum
 import hashlib
 import math
 import re
@@ -554,6 +555,35 @@ async def remaining_valid(hass,entry,pilot,current,key,remaining,generation):
     return all(state_snapshot(hass.states.get(mid))==snap for mid,_,snap in current.initial_snapshots if mid in remaining)
 
 
+class ExecutionResult(Enum):
+    VERIFIED="verified"
+    SENT="command_sent"
+    UNVERIFIED="unverified"
+    FAILED="execution_error"
+
+    def __bool__(self):
+        # Compatibility: only a verified device state counts as success.
+        return self is ExecutionResult.VERIFIED
+
+
+def transient_effect_unreported(hass,current):
+    """Only effect/flash calls may be acknowledged without a matching state."""
+    if current.operation not in ("effect","flash") or not still_bound(hass,current):
+        return False
+    for mid,ops,_,_ in current.leaf_plan:
+        state=hass.states.get(mid)
+        if state is None or state.state!="on":
+            return False
+        if current.operation=="effect":
+            if not all(op=="effect" for op,_ in ops):
+                return False
+            if state.attributes.get("effect") is not None and not all(matches(state,op,value) for op,value in ops):
+                return False
+        elif not all(op=="flash" for op,_ in ops):
+            return False
+    return True
+
+
 async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
     if pending is None or getattr(context,"user_id",None)!=key[0]:
         raise ApprovalError("Confirmation identity changed")
@@ -576,23 +606,23 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
             remaining={mid for mid,_,_,_ in current.leaf_plan}
             for index,((action,items),ids) in enumerate(batches.items()):
                 if index and not await remaining_valid(hass,entry,pilot,current,key,remaining,generation):
-                    return False
+                    return ExecutionResult.UNVERIFIED
                 data=dict(items)
                 if current.relay:
                     if action not in ("turn_on","turn_off") or data:
-                        return False
+                        return ExecutionResult.FAILED
                     await hass.services.async_call("switch",action,{"entity_id":current.relay},blocking=True,context=context)
                 else:
                     data["entity_id"]=ids if current.members else current.entity
                     await hass.services.async_call("light",action,data,blocking=True,context=context)
                 remaining.difference_update(ids)
         except Exception:
-            return False
+            return ExecutionResult.FAILED
         if current.operation=='flash':
-            return False
+            return ExecutionResult.SENT if transient_effect_unreported(hass,current) else ExecutionResult.UNVERIFIED
         for _ in range(10+5*(current.transition or 0)):
             if not still_bound(hass,current):
-                return False
+                return ExecutionResult.UNVERIFIED
             if current.relay and not matches(hass.states.get(current.relay),current.effective_operation,current.effective_value):
                 await asyncio.sleep(.2)
                 continue
@@ -600,8 +630,8 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
                        and (op not in settings.COLOR_OPS or hass.states.get(mid).attributes.get("color_mode")==mode)
                        for op,value in ops)
                    for mid,ops,mode,_ in current.leaf_plan):
-                return True
+                return ExecutionResult.VERIFIED
             await asyncio.sleep(.2)
-        return False
+        return ExecutionResult.SENT if transient_effect_unreported(hass,current) else ExecutionResult.UNVERIFIED
     finally:
         pilot.running=False
