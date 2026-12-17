@@ -18,7 +18,7 @@ COLOR_OPS=frozenset({"color","rgb"})
 # HA LightEntityFeature stable bit assignments: EFFECT=4, FLASH=8, TRANSITION=32.
 def feature(state,bit):
     flags=state.attributes.get("supported_features",0)
-    return type(flags) is int and flags>=0 and bool(flags&bit)
+    return isinstance(flags,int) and not isinstance(flags,bool) and flags>=0 and bool(flags&bit)
 
 def canonical(operation,value):
     if operation in ("on","off","toggle") and value is None:
