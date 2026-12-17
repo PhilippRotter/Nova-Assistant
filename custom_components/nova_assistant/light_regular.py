@@ -16,7 +16,7 @@ from . import light_curves as curves
 
 KEY="light_regular"
 PROFILES="light_user_profiles"
-ALLOWED=frozenset(OPERATIONS)-{"flash","combined"}|{"transition"}
+ALLOWED=frozenset(OPERATIONS)-{"flash","combined","on_settings"}|{"transition"}
 LIMIT=128
 
 def options_for(entry):
