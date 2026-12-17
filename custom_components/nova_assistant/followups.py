@@ -8,6 +8,7 @@ import re
 import time
 import unicodedata
 
+from .approvals import ApprovalError
 from .dynamic_query import Request, _selector
 from .dynamic_history import HistoricalMeasurement
 from .history_query import period_window
@@ -87,6 +88,17 @@ def room_reply(text, measurement):
 
 def is_room_reply(text):
     return _short(text) and bool(re.match(r"^(?:im|in der|in dem|in the|in|bei) ",normalize(text)))
+
+
+def known_room_reply(text,profiles):
+    if not is_room_reply(text):
+        return False
+    try:
+        fragment=room_reply(text,"temperature")
+        return fragment is not None and any(fragment.area==normalize(label)
+            for profile in profiles for label in profile.areas)
+    except ApprovalError:
+        return False
 
 
 @dataclass(frozen=True)
