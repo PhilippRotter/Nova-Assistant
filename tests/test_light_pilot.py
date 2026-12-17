@@ -793,3 +793,30 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         reviewed=await self.reviewed()
         self.assertEqual(reviewed.members,tuple(ids))
         self.hass.services.async_call.assert_not_called()
+
+
+    async def test_explicit_power_on_with_combined_parameters(self):
+        self.dimmable()
+        self.state.state="off"
+        self.state.attributes.pop("brightness")
+        phrase="Schalte Example Light mit 40 Prozent und warmweiß ein"
+        self.assertEqual(m.command(phrase),("example light","on_settings","combined;40;kelvin;2700"))
+        self.assertEqual(m.command("Turn Example Light on with 40 percent and warm white"),("example light","on_settings","combined;40;kelvin;2700"))
+        await self.extended_action("on_settings","combined;40;kelvin;2700",phrase,{"brightness_pct":40,"color_temp_kelvin":2700})
+
+    async def test_lightener_mapped_off_member_can_recover(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.row.platform="lightener"
+        self.row.config_entry_id="curve-entry"
+        self.state.attributes["brightness"]=51
+        self.states[ids[0]].state="off"
+        self.states[ids[0]].attributes.pop("brightness")
+        cfg=NS(domain="lightener",version=2,state=NS(value="loaded"),
+            data={"entities":{mid:{"brightness":{"1":1,"100":100}} for mid in ids}})
+        cfg.data["entities"][ids[0]]["brightness"]={"1":0,"20":0,"100":100}
+        self.hass.config_entries=NS(async_get_entry=lambda eid:cfg)
+        with patch.object(m.curves,"translated_raw",return_value=0),patch.object(m.curves,"translated",return_value=100):
+            reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"brightness",60)
+            self.assertEqual(reviewed.leaf_plan[0][1],(("brightness_raw",100),))
+        self.hass.services.async_call.assert_not_called()
