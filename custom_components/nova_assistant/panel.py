@@ -851,20 +851,21 @@ async def ws_light_pilot_status(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_preview",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off"])})
+    vol.Required("operation"):vol.In(["on","off","brightness","kelvin","color"]),
+    vol.Optional("value"):vol.Any(int,str)})
 @websocket_api.async_response
 async def ws_light_pilot_preview(hass,connection,message):
     entry=profile_entry(hass,connection,message)
     if not entry:
         return
-    from .light_pilot import review
+    from .light_pilot import review, phrases
     from .approvals import ApprovalError
     try:
-        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"])
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"))
+        de,en=phrases(reviewed)
         connection.send_result(message["id"],{"simulation":True,"entity_id":reviewed.entity,
             "state":reviewed.before,"operation":reviewed.operation,"label":reviewed.label,
-            "command_de":"Schalte "+reviewed.label+(" ein" if reviewed.operation=="on" else " aus"),
-            "command_en":"Turn "+reviewed.label+" "+reviewed.operation,
+            "value":reviewed.value,"command_de":de,"command_en":en,
             "sha256":reviewed.digest})
     except ApprovalError:
         connection.send_error(message["id"],"pilot_denied","Target, operation, state or permission not eligible")
@@ -872,7 +873,8 @@ async def ws_light_pilot_preview(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_arm",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","kelvin","color"]),
+    vol.Optional("value"):vol.Any(int,str),
     vol.Required("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
     vol.Required("confirm"):vol.In(["ARM_ONE_LIGHT_ACTION"])})
 @websocket_api.async_response
@@ -884,7 +886,7 @@ async def ws_light_pilot_arm(hass,connection,message):
     from .approvals import ApprovalError
     pilot=entry.runtime_data.light_pilot
     try:
-        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"])
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"))
         if reviewed.digest!=message["expected_review"] or entry.runtime_data.light_pilot is not pilot:
             raise ApprovalError("Review changed")
         pilot.enable(connection.user.id,reviewed)
