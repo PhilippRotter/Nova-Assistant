@@ -308,7 +308,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
 
 
     def group_fixture(self):
-        self.row.platform="lightener"
+        self.row.platform="group"
         self.row.device_id=None
         ids=["light.child_a","light.child_b","light.child_c"]
         self.state.attributes={"entity_id":ids.copy(),"supported_color_modes":["color_temp","xy"]}
@@ -446,7 +446,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.states[ids[1]].attributes["max_color_temp_kelvin"]=4000
         with self.assertRaises(ApprovalError):
             await m.review(self.hass,self.entry,"admin",self.eid,"kelvin",6000)
-        self.states[ids[1]].attributes["supported_color_modes"]=["hs","color_temp"]
+        self.states[ids[1]].attributes["supported_color_modes"]=["onoff"]
         with self.assertRaises(ApprovalError):
             await m.review(self.hass,self.entry,"admin",self.eid,"color","rot")
         self.hass.services.async_call.assert_not_called()
@@ -669,3 +669,117 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.pilot.clear()
         self.registry.entities["light.duplicate"]=NS(entity_id="light.duplicate",name="Reading Lamp",original_name=None,aliases=[])
         self.assertIsNone(regular.resolve_label(self.hass,"reading lamp"))
+
+
+    async def test_combined_parameters_single_service(self):
+        self.dimmable()
+        phrase="Stelle Example Light auf 40 Prozent und warmweiß"
+        self.assertEqual(m.command(phrase),("example light","combined","40;kelvin;2700"))
+        await self.extended_action("combined","40;kelvin;2700",phrase,{"brightness_pct":40,"color_temp_kelvin":2700})
+
+    async def test_combined_requires_each_permission(self):
+        self.dimmable()
+        self.entry.options[regular.KEY]=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,{self.eid:["brightness"]})
+        self.pilot.begin(self.key)
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,m.command("Stelle Example Light auf 40 Prozent und warmweiß"))
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_mixed_group_relative_values(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.states[ids[0]].attributes["brightness"]=51
+        self.states[ids[1]].attributes["brightness"]=102
+        self.states[ids[2]].attributes["brightness"]=153
+        reviewed,(seq,pending)=await self.group_challenge("brightness_step",10,"Mache Example Light um 10 Prozent heller")
+        self.assertEqual([x[1] for x in reviewed.leaf_plan],[(("brightness",30),),(("brightness",50),),(("brightness",70),)])
+        async def service(domain,action,data,**kwargs):
+            self.assertEqual((domain,action),("light","turn_on"))
+            for mid in data["entity_id"]:
+                self.states[mid].attributes["brightness"]=round(data["brightness_pct"]*255/100)
+        self.hass.services.async_call.side_effect=service
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.assertEqual(self.hass.services.async_call.await_count,3)
+        self.assertEqual([self.states[mid].attributes["brightness"] for mid in ids],[76,128,178])
+
+    async def test_mixed_group_stops_after_drift(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.states[ids[0]].attributes["brightness"]=51
+        self.states[ids[1]].attributes["brightness"]=102
+        reviewed,(seq,pending)=await self.group_challenge("brightness_step",10,"Mache Example Light um 10 Prozent heller")
+        async def service(domain,action,data,**kwargs):
+            self.states[ids[1]].attributes["brightness"]=111
+        self.hass.services.async_call.side_effect=service
+        self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+
+    async def test_mixed_group_native_color_modes(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.states[ids[1]].attributes["supported_color_modes"]=["hs","color_temp"]
+        self.states[ids[2]].attributes["supported_color_modes"]=["rgb","color_temp"]
+        async def service(domain,action,data,**kwargs):
+            for mid in data["entity_id"]:
+                attrs=self.states[mid].attributes
+                for mode in ("xy","hs","rgb"):
+                    if mode+"_color" in data:
+                        attrs.update(color_mode=mode)
+                        attrs[mode+"_color"]=data[mode+"_color"]
+        self.hass.services.async_call.side_effect=service
+        with patch.object(m,"xy_target",return_value=(0.7,0.3)):
+            reviewed,(seq,pending)=await self.group_challenge("color","rot","Stelle Example Light auf rot")
+            self.assertEqual([x[2] for x in reviewed.leaf_plan],["xy","hs","rgb"])
+            self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.assertEqual(self.hass.services.async_call.await_count,3)
+
+    async def test_lightener_curves_and_config_change(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.row.platform="lightener"
+        self.row.config_entry_id="curve-entry"
+        config=NS(domain="lightener",version=2,state=NS(value="loaded"),
+            data={"entities":{mid:{"brightness":{"1":1,"100":100}} for mid in ids}})
+        config.data["entities"][ids[0]]["brightness"]={"1":0,"40":0,"100":100}
+        config.data["entities"][ids[1]]["brightness"]={"1":1,"40":20,"100":100}
+        self.hass.config_entries=NS(async_get_entry=lambda eid:config)
+        with patch.object(m.curves,"translated",side_effect=[0,50,0,50,0,50,0,50]):
+            reviewed,(seq,pending)=await self.group_challenge("brightness",40,"Dimme Example Light auf 40 Prozent")
+            self.assertEqual([x[1] for x in reviewed.leaf_plan],[(("off",None),),(("brightness_raw",50),),(("brightness",40),)])
+            config.data["entities"][ids[0]]["brightness"]["40"]=10
+            with self.assertRaises(ApprovalError):
+                await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_explicit_family_profile_and_confirmation_policy(self):
+        self.dimmable()
+        member=NS(id="member",is_admin=False,is_active=True,permissions=NS(check_entity=lambda eid,p:True))
+        self.hass.auth.async_get_user.side_effect=lambda uid:{"admin":self.user,"member":member}.get(uid)
+        opts=m.DEFAULTS|self.entry.options
+        profile=regular.build(self.hass,opts,member,{self.eid:["brightness"]},delegated=True,confirmation_required=False)
+        regular.store_profile(self.entry.options,"member",profile)
+        key=("member","family-session","device")
+        self.pilot.begin(key)
+        reviewed=await regular.prepare_regular(self.hass,self.entry,self.pilot,key,self.pilot.seq,("example light","brightness",40))
+        self.assertFalse(regular.requires_confirmation(m.DEFAULTS|self.entry.options,"member",reviewed))
+        self.hass.services.async_call.assert_not_called()
+        seq,pending=self.pilot.begin(key)
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,key,seq,pending,NS(user_id="member")))
+        self.assertIsNone(regular.active_policy(m.DEFAULTS|self.entry.options,"unknown"))
+        self.hass.services.async_call.assert_awaited_once()
+
+    async def test_family_cannot_use_unarmed_admin_pilot(self):
+        self.dimmable()
+        member=NS(id="member",is_admin=False,is_active=True,permissions=NS(check_entity=lambda eid,p:True))
+        self.hass.auth.async_get_user.side_effect=lambda uid:member
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"member",self.eid,"brightness",40)
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_native_rgbw_channel_values(self):
+        self.dimmable()
+        self.state.attributes["supported_color_modes"]=["rgbw"]
+        async def service(domain,action,data,**kwargs):
+            self.state.attributes.update(color_mode="rgbw",rgbw_color=data["rgbw_color"])
+        self.hass.services.async_call.side_effect=service
+        await self.extended_action("rgbw","12,34,56,78","Stelle Example Light auf RGBW 12,34,56,78",{"rgbw_color":(12,34,56,78)})
