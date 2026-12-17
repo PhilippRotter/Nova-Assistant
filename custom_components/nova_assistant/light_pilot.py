@@ -132,7 +132,7 @@ def matches(state,operation,value):
         if attrs.get('color_mode')!='hs' or not isinstance(hs,(list,tuple)) or len(hs)!=2 or not all(numeric(v) for v in hs):
             return False
         h,s=settings.hs_value(operation,value)
-        return 0<=hs[0]<=360 and 0<=hs[1]<=100 and abs((hs[0]-h+180)%360-180)<=5 and abs(hs[1]-s)<=5
+        return 0<=hs[0]<=360 and 0<=hs[1]<=100 and (s<=5 or abs((hs[0]-h+180)%360-180)<=5) and abs(hs[1]-s)<=5
     return False
 
 
