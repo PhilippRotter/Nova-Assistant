@@ -59,7 +59,7 @@ def question(review,language):
 
 
 def numeric(value):
-    return type(value) in (int,float) and math.isfinite(value)
+    return (type(value) is int and -1000000<=value<=1000000) or (type(value) is float and math.isfinite(value))
 
 
 def matches(state,operation,value):
@@ -111,7 +111,18 @@ def command(text):
     if m:
         return (m[1],"on" if m[2]=="ein" else "off")
     m=re.fullmatch(r"(?:please )?turn (.+) (on|off)",phrase)
-    return (m[1],m[2]) if m else None
+    if m:
+        return (m[1],m[2])
+    for pattern,op in ((r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) prozent helligkeit','brightness'),
+                       (r'(?:please )?set (.+) to ([0-9]{1,3}) percent brightness','brightness'),
+                       (r'(?:bitte )?stelle (.+) auf ([0-9]{1,5}) kelvin','kelvin'),
+                       (r'(?:please )?set (.+) to ([0-9]{1,5}) kelvin','kelvin'),
+                       (r'(?:bitte )?stelle (.+) auf (rot|grün|blau|gelb)','color'),
+                       (r'(?:please )?set (.+) to (red|green|blue|yellow)','color')):
+        m=re.fullmatch(pattern,phrase)
+        if m:
+            return (m[1],op,COLOR_DE.get(m[2],m[2]) if op=='color' else int(m[2]))
+    return None
 
 
 @dataclass(frozen=True)
@@ -125,9 +136,9 @@ class Review:
 
 
 async def review(hass,entry,user_id,eid,operation,value=None):
-    value=canonical_value(operation,value)
     """Recheck authenticated admin, active registry-bound control designation,
-    direct supported integration, exact unique name and current state."""
+    supported integration, exact unique name and current state."""
+    value=canonical_value(operation,value)
     from homeassistant.helpers import entity_registry as er, device_registry as dr
     from homeassistant.components.homeassistant.exposed_entities import async_should_expose
     user=await hass.auth.async_get_user(user_id) if user_id else None
@@ -159,7 +170,7 @@ async def review(hass,entry,user_id,eid,operation,value=None):
             or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label)):
         raise ApprovalError("Pilot label not supported")
     # Include other registered lights, even denied, disabled or unavailable.
-    matches=set()
+    labels_matching=set()
     for candidate in er.async_get(hass).entities.values():
         if not candidate.entity_id.startswith("light."):
             continue
@@ -167,9 +178,9 @@ async def review(hass,entry,user_id,eid,operation,value=None):
         names=[candidate.name,candidate.original_name,live.name if live else None,
                *(getattr(candidate,"aliases",()) or ())]
         if any(isinstance(n,str) and normalize(n)==label for n in names):
-            matches.add(candidate.entity_id)
-    matches.update(s.entity_id for s in hass.states.async_all("light") if normalize(s.name)==label)
-    if matches!={eid}:
+            labels_matching.add(candidate.entity_id)
+    labels_matching.update(s.entity_id for s in hass.states.async_all("light") if normalize(s.name)==label)
+    if labels_matching!={eid}:
         raise ApprovalError("Ambiguous light label")
     # Bind entire current configuration, registry identity and state. No
     # credentials or option values are returned to the caller.
