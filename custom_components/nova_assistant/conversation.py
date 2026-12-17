@@ -25,7 +25,7 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question
-from .light_regular import prepare_regular
+from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -139,8 +139,18 @@ class NovaConversation(ConversationEntity):
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,light_request)
                     else:
                         reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
-                    answer=light_question(reviewed,language)
-                    outcome="confirmation_required"
+                    if requires_confirmation(light_options(self.entry),key[0],reviewed):
+                        answer=light_question(reviewed,language)
+                        outcome="confirmation_required"
+                    else:
+                        # Explicit user profile permits confirmation-free basic
+                        # lighting; use the same one-shot execution boundary.
+                        seq,immediate=pilot.begin(key)
+                        stage="execution"
+                        verified=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
+                        success=verified
+                        outcome="success" if verified else "unverified"
+                        answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht vollständig bestätigt. Teiländerungen sind möglich.","Light action: target state not fully verified. Partial changes are possible.")
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.")
