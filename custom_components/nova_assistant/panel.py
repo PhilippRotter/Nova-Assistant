@@ -857,7 +857,7 @@ async def ws_light_pilot_status(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_preview",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww"]),
     vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str)})
 @websocket_api.async_response
@@ -874,6 +874,7 @@ async def ws_light_pilot_preview(hass,connection,message):
             "state":reviewed.before,"operation":reviewed.operation,"label":reviewed.label,
             "value":reviewed.value,"members":list(reviewed.members),"color_transport":reviewed.color_transport,
             "transition":reviewed.transition,"effective_operation":reviewed.effective_operation,
+            "leaf_plan":[{"entity_id":mid,"operations":list(ops),"color_mode":mode,"effect":effect} for mid,ops,mode,effect in reviewed.leaf_plan],
             "effective_value":reviewed.effective_value,"effect":reviewed.effect,
             "command_de":de,"command_en":en,
             "sha256":reviewed.digest})
@@ -883,7 +884,7 @@ async def ws_light_pilot_preview(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_arm",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww"]),
     vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str),
     vol.Required("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
@@ -918,17 +919,19 @@ async def ws_light_pilot_disarm(hass,connection,message):
         connection.send_result(message["id"],pilot.status())
 
 
-@websocket_api.websocket_command({"type":"nova_assistant/light_regular_status"})
+@websocket_api.websocket_command({"type":"nova_assistant/light_regular_status",vol.Optional("user_id"):str})
 @websocket_api.async_response
 async def ws_light_regular_status(hass,connection,message):
     entry=profile_entry(hass,connection,message)
     if entry:
         from .light_regular import status
-        connection.send_result(message["id"],status(profile_options(entry)))
+        connection.send_result(message["id"],status(profile_options(entry),message.get("user_id",connection.user.id)))
 
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_regular_save",
     vol.Required("targets"):dict,
+    vol.Optional("user_id"):str,
+    vol.Optional("confirmation_required",default=True):bool,
     vol.Required("expected_active"):str,
     vol.Required("expected_policy"):str,
     vol.Required("confirm"):vol.In(["SAVE_EXPLICIT_LIGHT_PROFILE"])})
@@ -937,39 +940,45 @@ async def ws_light_regular_save(hass,connection,message):
     entry=profile_entry(hass,connection,message)
     if not entry:
         return
-    from .light_regular import build,status,policy_digest,KEY
+    from .light_regular import build,status,policy_digest,store_profile
     from .approval_activation import active_digest,commit_active
     from .approval_drafts import draft_store
     from .approvals import ApprovalError
     store=draft_store(hass,entry.entry_id)
+    subject_id=message.get("user_id",connection.user.id)
     try:
         async with store.lock:
+            subject=await hass.auth.async_get_user(subject_id)
             options=profile_options(entry)
             if (active_digest(options)!=message["expected_active"]
                     or policy_digest(options)!=message["expected_policy"]):
                 connection.send_error(message["id"],"conflict","Light profile or catalog changed")
                 return
-            policy=build(hass,options,connection.user,message["targets"])
+            if message["targets"] and (subject is None or not subject.is_active or subject.system_generated):
+                raise ApprovalError("Invalid light profile user")
+            policy=build(hass,options,subject,message["targets"],delegated=True,confirmation_required=message["confirmation_required"]) if message["targets"] else None
             if policy is not None and entry.runtime_data.light_pilot.running:
                 raise ApprovalError("Pilot busy")
-            if policy is None:
-                options.pop(KEY,None)
-            else:
-                options[KEY]=policy
+            store_profile(options,subject_id,policy)
             commit_active(hass,entry,options)
         connection.send_result(message["id"],status(profile_options(entry)))
     except ApprovalError:
         connection.send_error(message["id"],"invalid_light_profile","Light profile rejected")
 
 
-@websocket_api.websocket_command({"type":"nova_assistant/light_inventory"})
+@websocket_api.websocket_command({"type":"nova_assistant/light_inventory",vol.Optional("user_id"):str})
 @websocket_api.async_response
 async def ws_light_inventory(hass,connection,message):
     entry=profile_entry(hass,connection,message)
     if entry:
         from .light_regular import inventory,status
+        subject_id=message.get("user_id",connection.user.id)
+        users=await hass.auth.async_get_users()
+        subject=next((u for u in users if u.id==subject_id and u.is_active and not u.system_generated),None)
         options=profile_options(entry)
-        connection.send_result(message["id"],{**status(options),"rows":inventory(hass,options,connection.user)})
+        connection.send_result(message["id"],{**status(options,subject_id),"user_id":subject_id,
+            "users":[{"id":u.id,"name":u.name or u.id} for u in users if u.is_active and not u.system_generated],
+            "rows":inventory(hass,options,subject) if subject else []})
 
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_wrapper_preview",
@@ -988,14 +997,8 @@ async def ws_light_wrapper_preview(hass,connection,message):
 
 
 def remove_regular_target(options,eid):
-    from .light_regular import KEY
-    profile=options.get(KEY)
-    if isinstance(profile,dict) and isinstance(profile.get("targets"),dict) and eid in profile["targets"]:
-        targets={k:v for k,v in profile["targets"].items() if k!=eid}
-        if targets:
-            options[KEY]={**profile,"targets":targets}
-        else:
-            options.pop(KEY,None)
+    from .light_regular import remove_target
+    remove_target(options,eid)
 
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_wrapper_save",
