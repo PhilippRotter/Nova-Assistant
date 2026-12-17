@@ -14,11 +14,12 @@ from .approvals import ApprovalError, parse_catalog
 from .followups import normalize
 from .approval_activation import binding, group_members_match
 from .const import DEFAULTS
+from . import light_settings as settings
 
 ARM_TTL=120
 CONFIRM_TTL=30
 PLATFORMS=frozenset({'shelly','mqtt','tuya','nanoleaf'})
-OPERATIONS=('on','off','brightness','kelvin','color')
+OPERATIONS=settings.OPERATIONS
 GROUP_PLATFORMS=frozenset({'group','lightener'})
 MAX_GROUP_MEMBERS=16
 DIM_MODES=frozenset({'brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'})
@@ -31,8 +32,7 @@ RGB={'rot':(255,0,0),'grün':(0,255,0),'blau':(0,0,255),'gelb':(255,255,0)}
 
 def xy_target(value):
     # Use Home Assistant's conversion, shared with the service colour semantics.
-    from homeassistant.util.color import color_RGB_to_xy
-    return color_RGB_to_xy(*RGB[COLOR_DE.get(value,value)])
+    return settings.xy_value('color',settings.DE.get(value,value))
 
 
 def color_mode(state):
@@ -43,36 +43,51 @@ def color_mode(state):
         return 'hs'
     if 'xy' in modes:
         return 'xy'
+    if 'rgb' in modes:
+        return 'rgb'
     return None
 
 
 def canonical_value(operation,value):
-    if operation in ('on','off') and value is None:
-        return None
-    if operation=='brightness' and type(value) is int and 1<=value<=100:
-        return value
-    if operation=='kelvin' and type(value) is int and 1500<=value<=10000:
-        return value
-    if operation=='color' and isinstance(value,str) and value in COLORS:
-        return COLOR_DE.get(value,value)
-    raise ApprovalError('Unsupported action parameter')
+    return settings.canonical(operation,value)
 
 
-def request_key(label,operation,value=None):
+def request_key(label,operation,value=None,transition=None):
+    if transition is not None:
+        return (label,operation,value,transition)
     return (label,operation) if value is None else (label,operation,value)
 
 
 def phrases(review):
     label,op,value=review.label,review.operation,review.value
     if op in ('on','off'):
-        return ('Schalte '+label+(' ein' if op=='on' else ' aus'),'Turn '+label+' '+op)
-    suffix={'brightness':f'{value} Prozent Helligkeit','kelvin':f'{value} Kelvin','color':str(value)}[op]
-    english={'brightness':f'{value} percent brightness','kelvin':f'{value} kelvin','color':COLOR_EN.get(value,value)}[op]
-    return (f'Stelle {label} auf {suffix}',f'Set {label} to {english}')
+        de,en=('Schalte '+label+(' ein' if op=='on' else ' aus'),'Turn '+label+' '+op)
+    elif op in ('brightness','kelvin','color'):
+        suffix={'brightness':f'{value} Prozent Helligkeit','kelvin':f'{value} Kelvin','color':str(value)}[op]
+        english={'brightness':f'{value} percent brightness','kelvin':f'{value} kelvin','color':settings.EN.get(value,value)}[op]
+        de,en=(f'Stelle {label} auf {suffix}',f'Set {label} to {english}')
+    else:
+        de,en=settings.extra_phrases(label,op,value)
+    if review.transition is not None:
+        de+=f' mit Übergang {review.transition} Sekunden'
+        en+=f' with transition {review.transition} seconds'
+    return de,en
 
 
 def question(review,language):
     de,en=phrases(review)
+    if review.operation not in ('on','off','brightness','kelvin','color') or review.transition is not None:
+        count=f' (alle {len(review.members)} Leuchten)' if review.members else ''
+        if review.operation=='brightness_step':
+            de+=f' (Ziel {review.effective_value} Prozent)'
+            en+=f' (target {review.effective_value} percent)'
+        elif review.operation=='toggle':
+            de+=f' (Ziel: {"ein" if review.effective_operation=="on" else "aus"})'
+            en+=f' (target: {review.effective_operation})'
+        if language.startswith('de'):
+            return f'Ausführen: {de}{count}?'+(' Achtung: Blinklicht.' if review.operation=='flash' else '')
+        count=f' (all {len(review.members)} lights)' if review.members else ''
+        return f'Execute: {en}{count}?'+(' Warning: flashing light.' if review.operation=='flash' else '')
     if review.members:
         de=de.replace(review.label,review.label+f' (alle {len(review.members)} Leuchten)',1)
         en=en.replace(review.label,review.label+f' (all {len(review.members)} lights)',1)
@@ -99,20 +114,25 @@ def matches(state,operation,value):
     if operation=='kelvin':
         k=attrs.get('color_temp_kelvin')
         return attrs.get('color_mode')=='color_temp' and numeric(k) and abs(k-value)<=75
-    if operation=='color':
+    if operation=='effect':
+        return isinstance(attrs.get('effect'),str) and normalize(attrs['effect'])==value
+    if operation in settings.COLOR_OPS:
+        if attrs.get('color_mode')=='rgb':
+            rgb=attrs.get('rgb_color')
+            return isinstance(rgb,(tuple,list)) and len(rgb)==3 and all(numeric(v) and 0<=v<=255 for v in rgb) and max(rgb)>0 and all(abs(v*255/max(rgb)-t)<=12 for v,t in zip(rgb,settings.rgb_value(operation,value)))
         if attrs.get('color_mode')=='xy':
             xy=attrs.get('xy_color')
             if not isinstance(xy,(list,tuple)) or len(xy)!=2 or not all(numeric(v) and 0<=v<=1 for v in xy) or sum(xy)>1.001:
                 return False
-            target=xy_target(value)
+            target=xy_target(value) if operation=='color' else settings.xy_value(operation,value)
             # Native device gamut clipping can make the requested colour
             # unverified. Never report success based on aggregate state.
             return math.hypot(xy[0]-target[0],xy[1]-target[1])<=0.035
         hs=attrs.get('hs_color')
         if attrs.get('color_mode')!='hs' or not isinstance(hs,(list,tuple)) or len(hs)!=2 or not all(numeric(v) for v in hs):
             return False
-        h,s=COLORS[value]
-        return 0<=hs[0]<=360 and 0<=hs[1]<=100 and abs((hs[0]-h+180)%360-180)<=5 and abs(hs[1]-s)<=5
+        h,s=settings.hs_value(operation,value)
+        return 0<=hs[0]<=360 and 0<=hs[1]<=100 and (s<=5 or abs((hs[0]-h+180)%360-180)<=5) and abs(hs[1]-s)<=5
     return False
 
 
@@ -127,14 +147,18 @@ def capability(state,operation,value):
         return False
     if operation=='brightness':
         return bool(set(modes)&DIM_MODES) and numeric(a.get('brightness')) and 1<=a['brightness']<=255
+    if operation=='effect':
+        return settings.effect_name(state,value) is not None
+    if operation=='flash':
+        return settings.feature(state,8)
     if operation=='kelvin':
         low,high=a.get('min_color_temp_kelvin'),a.get('max_color_temp_kelvin')
         return 'color_temp' in modes and numeric(low) and numeric(high) and low<=value<=high
-    return operation=='color' and color_mode(state) is not None
+    return operation in settings.COLOR_OPS and color_mode(state) is not None
 
 
 
-def command(text):
+def _command(text):
     if not isinstance(text,str) or len(text)>160 or "?" in text or not all(c.isprintable() for c in text):
         return None
     phrase=normalize(text)
@@ -155,7 +179,20 @@ def command(text):
         m=re.fullmatch(pattern,phrase)
         if m:
             return (m[1],op,COLOR_DE.get(m[2],m[2]) if op=='color' else int(m[2]))
-    return None
+    return settings.extra_command(phrase)
+
+
+def command(text):
+    if not isinstance(text,str) or len(text)>200 or '?' in text or not all(c.isprintable() for c in text):
+        return None
+    phrase=normalize(text)
+    suffix=re.fullmatch(r'(.+) (?:mit übergang ([0-9]{1,3}) sekunden|with transition ([0-9]{1,3}) seconds)',phrase)
+    if suffix:
+        parsed=_command(suffix[1])
+        if parsed is None:
+            return None
+        return (parsed[0],parsed[1],parsed[2] if len(parsed)==3 else None,int(suffix[2] or suffix[3]))
+    return _command(text)
 
 
 @dataclass(frozen=True)
@@ -170,12 +207,17 @@ class Review:
     color_transport: str | None = None
     identities: tuple[tuple[str,str],...] = ()
     group_identity: str | None = None
+    transition: int | None = None
+    effective_operation: str | None = None
+    effective_value: int | str | None = None
+    effect: str | None = None
 
 
-async def review(hass,entry,user_id,eid,operation,value=None):
+async def review(hass,entry,user_id,eid,operation,value=None,transition=None):
     """Recheck authenticated admin, active registry-bound control designation,
     supported integration, exact unique name and current state."""
     value=canonical_value(operation,value)
+    transition=settings.transition_value(transition)
     from homeassistant.helpers import entity_registry as er, device_registry as dr
     from homeassistant.components.homeassistant.exposed_entities import async_should_expose
     user=await hass.auth.async_get_user(user_id) if user_id else None
@@ -233,15 +275,34 @@ async def review(hass,entry,user_id,eid,operation,value=None):
                 or any(k in state.attributes for k in ('entity_id','group_members','members'))):
             raise ApprovalError("Not a direct light")
         targets.append((eid,state,fingerprint))
-    if (not all(capability(s,operation,value) for _,s,_ in targets)
-            or all(matches(s,operation,value) for _,s,_ in targets)):
+    effective_operation,effective_value=operation,value
+    if operation=='toggle':
+        states={s.state for _,s,_ in targets}
+        if len(states)!=1:
+            raise ApprovalError('Toggle requires uniform starting state')
+        effective_operation='off' if states=={'on'} else 'on'
+    elif operation=='brightness_step':
+        values={settings.relative_target(s,value) for _,s,_ in targets}
+        if len(values)!=1:
+            raise ApprovalError('Relative group adjustment requires equal resulting values')
+        effective_operation,effective_value='brightness',values.pop()
+    if transition is not None and (effective_operation in ('effect','flash') or not all(settings.feature(s,32) for _,s,_ in targets)):
+        raise ApprovalError('Transition not supported by every target')
+    if (not all(capability(s,effective_operation,effective_value) for _,s,_ in targets)
+            or all(matches(s,effective_operation,effective_value) for _,s,_ in targets)):
         raise ApprovalError("Unsupported or already satisfied target")
     transport=None
-    if operation=="color":
+    if operation in settings.COLOR_OPS:
         modes={color_mode(s) for _,s,_ in targets}
         if len(modes)!=1 or None in modes:
             raise ApprovalError("Mixed native colour modes")
         transport=modes.pop()
+    effect=None
+    if operation=='effect':
+        effects={settings.effect_name(s,value) for _,s,_ in targets}
+        if len(effects)!=1 or None in effects:
+            raise ApprovalError('Effect not shared by every target')
+        effect=effects.pop()
     label=normalize(state.name)
     if (not label or len(label)>100 or not re.fullmatch(r"(?:[0-9]{1,3}\. )?[\w äöüß()\-]+",label)
             or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label)):
@@ -264,12 +325,13 @@ async def review(hass,entry,user_id,eid,operation,value=None):
     def snapshot(s):
         return (s.state,s.last_changed,tuple((k,s.attributes.get(k)) for k in
             ("supported_color_modes","color_mode","brightness","color_temp_kelvin","hs_color","xy_color",
-             "min_color_temp_kelvin","max_color_temp_kelvin","effect")))
+             "min_color_temp_kelvin","max_color_temp_kelvin","effect","effect_list","supported_features","rgb_color")))
     snapshots=tuple((mid,identity,snapshot(s)) for mid,s,identity in targets)
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
-                                snapshot(state),members,snapshots,transport)).encode()).hexdigest()
+                                snapshot(state),members,snapshots,transport,transition,effective_operation,effective_value,effect)).encode()).hexdigest()
     return Review(eid,label,state.state,operation,digest,value,members,transport,
-                  tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None)
+                  tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None,
+                  transition,effective_operation,effective_value,effect)
 
 
 class Pilot:
@@ -305,7 +367,10 @@ class Pilot:
 
     def begin(self,key):
         self.clean()
-        if not self.arm or key[0]!=self.arm[1]:
+        if not self.arm:
+            self.seq+=1
+            return None,None
+        if key[0]!=self.arm[1]:
             return None,None
         # Any new owner turn invalidates a concurrent older turn.
         self.seq+=1
@@ -319,18 +384,18 @@ class Pilot:
     def target(self,key,seq,parsed):
         self.clean()
         if (self.arm is None or self.running or seq!=self.seq or not key[0] or not key[1]
-                or key[0]!=self.arm[1] or parsed!=request_key(self.arm[2].label,self.arm[2].operation,self.arm[2].value)):
+                or key[0]!=self.arm[1] or parsed!=request_key(self.arm[2].label,self.arm[2].operation,self.arm[2].value,self.arm[2].transition)):
             raise ApprovalError("Pilot not armed for this request")
         return self.arm[2]
 
     def challenge(self,key,seq,reviewed):
-        if self.target(key,seq,request_key(reviewed.label,reviewed.operation,reviewed.value))!=reviewed:
+        if self.target(key,seq,request_key(reviewed.label,reviewed.operation,reviewed.value,reviewed.transition))!=reviewed:
             raise ApprovalError("Pilot changed")
         self.pending=(min(self.clock()+CONFIRM_TTL,self.arm[0]),key,reviewed)
 
     def consume(self,key,seq,pending,reviewed):
         if (pending is None or pending[1]!=key or pending[2]!=reviewed or self.clock()>=pending[0]
-                or self.target(key,seq,request_key(reviewed.label,reviewed.operation,reviewed.value))!=reviewed):
+                or self.target(key,seq,request_key(reviewed.label,reviewed.operation,reviewed.value,reviewed.transition))!=reviewed):
             raise ApprovalError("Pilot confirmation changed")
         self.clear()
         self.running=True
@@ -338,7 +403,7 @@ class Pilot:
 
 async def prepare(hass,entry,pilot,key,seq,parsed):
     wanted=pilot.target(key,seq,parsed)
-    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value)
+    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition)
     if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")
@@ -350,7 +415,7 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
     if pending is None or getattr(context,"user_id",None)!=key[0]:
         raise ApprovalError("Confirmation identity changed")
     wanted=pending[2]
-    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value)
+    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition)
     if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")
@@ -363,27 +428,38 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
             # mutable third-party group service. The group is the only
             # conversational target; leaf permissions are not persisted.
             data={"entity_id":list(current.members) if current.members else current.entity}
-            if current.operation=="brightness":
-                data["brightness_pct"]=current.value
-            elif current.operation=="kelvin":
-                data["color_temp_kelvin"]=current.value
-            elif current.operation=="color":
+            op,value=current.effective_operation,current.effective_value
+            if op=="brightness":
+                data["brightness_pct"]=value
+            elif op=="kelvin":
+                data["color_temp_kelvin"]=value
+            elif op in settings.COLOR_OPS:
                 if current.color_transport=="xy":
-                    data["xy_color"]=xy_target(current.value)
+                    data["xy_color"]=xy_target(value) if op=="color" else settings.xy_value(op,value)
+                elif current.color_transport=="rgb":
+                    data["rgb_color"]=settings.rgb_value(op,value)
                 else:
-                    data["hs_color"]=COLORS[current.value]
-            await hass.services.async_call("light","turn_off" if current.operation=="off" else "turn_on",
+                    data["hs_color"]=settings.hs_value(op,value)
+            elif op=="effect":
+                data["effect"]=current.effect
+            elif op=="flash":
+                data["flash"]=value
+            if current.transition is not None:
+                data["transition"]=current.transition
+            await hass.services.async_call("light","turn_off" if op=="off" else "turn_on",
                 data,blocking=True,context=context)
         except Exception:
             return False
-        for _ in range(10):
+        if op=='flash':
+            return False # Transient; never claim an observed visual effect.
+        for _ in range(10+5*(current.transition or 0)):
             if any(binding(hass,mid)!=identity for mid,identity in current.identities):
                 return False
             if current.members and (binding(hass,current.entity)!=current.group_identity
                     or not group_members_match(hass,current.entity,current.members)):
                 return False
-            if all(matches(hass.states.get(mid),current.operation,current.value)
-                   and (current.operation!="color" or hass.states.get(mid).attributes.get("color_mode")==current.color_transport)
+            if all(matches(hass.states.get(mid),op,value)
+                   and (op not in settings.COLOR_OPS or hass.states.get(mid).attributes.get("color_mode")==current.color_transport)
                    for mid in (current.members or (current.entity,))):
                 return True
             await asyncio.sleep(.2)

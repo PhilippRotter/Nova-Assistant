@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.36 – Phase 5.2.2: Lichtparameter und reguläre Lichtprofile
+
+- Zusätzliche Farbnamen, frei wählbare RGB-Chromatizität (Helligkeit getrennt), native RGB/HS/XY, Warm-/Neutral-/Kaltweiß, relative Helligkeit, Umschalten, gemeldete Effekte, Übergänge von 1–10 Sekunden und ausdrücklich einzeln freigegebene kurze/lange Blitzbefehle. Fähigkeiten und Parameter pro Mitglied prüfen; keine unbestätigten visuellen Effekte als Erfolg ausgeben.
+- Optionales dauerhaftes Lichtprofil pro explizit ausgewählter Entität und Operation, an den freigebenden Administrator und aktiven Katalog gebunden. Standardmäßig deaktiviert. Reguläre Kommandos benötigen keine vorherige manuelle Einmal-Freigabe, aber weiterhin eine sitzungsgebundene Bestätigung. Keine globale Steuerfreigabe, keine Vererbung auf Einzelmitglieder, kein Blitzbefehl im regulären Profil. Katalogänderung widerruft das Profil.
+- Reale Abnahme 0.1.35: 10/10 Gruppenaktionen, alle drei HA-Zielzustände bestätigt, ursprüngliche Parameter und Ausschaltzustand wiederhergestellt. Neue Parameter und reguläre Profile erst nach lokaler Abnahme freigeben.
+
 ## 0.1.35 – Phase 5.2.2: geprüfte Lichtgruppen und XY-Farben
 
 - Vorhandene Steuerfreigaben für explizit gebundene flache native Group-/Lightener-Lichtgruppen werden ausschließlich im Einmal-Pilot berücksichtigt. Alle Mitglieder werden vor Freigabe und Ausführung auf Registry-Identität, effektiven Raum, HA-Rechte, Verfügbarkeit, Fähigkeiten und widersprechende Katalogfreigaben geprüft. Keine individuelle Rechtevererbung.
