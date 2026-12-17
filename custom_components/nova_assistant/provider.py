@@ -21,6 +21,8 @@ class Ollama:
         self.pending = Pending()
         from .followups import Followups
         self.followups = Followups()
+        from .light_pilot import Pilot
+        self.light_pilot = Pilot()
         self._metrics = ContextVar('nova_metrics', default=None)
         self.last_metrics = {}
         self._read_cache = OrderedDict()
