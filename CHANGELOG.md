@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.40 – Lichtaktionen: differenzierte Ausführungsrückmeldungen
+
+- Unterscheidet bestätigte Zielzustände, von Home Assistant angenommene Effekt-/Blitzbefehle ohne verifizierbare Rückmeldung, unbestätigte Zielzustände und fehlgeschlagene Dienstaufrufe. Keine Erfolgsmeldung bei fehlender Gerätebestätigung.
+- Nur explizit geprüfte Effekt-/Blitzbefehle dürfen ohne Zustandsnachweis als angenommen gemeldet werden; widersprüchliche oder nicht verfügbare Zustände bleiben unbestätigt. Keine Wiederholung, kein erweiterter Zugriff, Bestätigungspflicht unverändert.
+- Diagnosewert command_sent und Regressionstests für Einzel- und Gruppenaktionen. Lokale visuelle Abnahme ausstehend; keine automatische Profiländerung.
+
 ## 0.1.39 – Lichtfähigkeiten: native Feature-Flags
 
 - Akzeptiert ganzzahlige HA-Feature-Flags einschließlich IntFlag-Unterklassen, lehnt boolesche und ungültige Werte weiterhin ab. Korrigiert potenziell falsch abgelehnte Effekte, Übergänge und Pilot-Blitzbefehle. Regressionstest ergänzt; keine automatische Erweiterung bestehender Freigaben. Lokale Abnahme ausstehend.
