@@ -80,6 +80,11 @@ template:
         device_class: temperature
         unit_of_measurement: "°C"
         state: "21.4"
+      - name: Nova CI Room Humidity
+        unique_id: nova_ci_room_humidity
+        device_class: humidity
+        unit_of_measurement: "%"
+        state: "54.2"
       - name: Nova CI Other Temperature
         unique_id: nova_ci_other_temperature
         device_class: temperature
@@ -207,7 +212,10 @@ template:
                             other="sensor.nova_ci_other_temperature"
                             assigned=await raw_command("config/entity_registry/update",entity_id=target,area_id=area_id)
                             assert assigned["success"],assigned
-                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],target:{"area":area_id,"permission":"read"}}}
+                            humidity="sensor.nova_ci_room_humidity"
+                            assigned=await raw_command("config/entity_registry/update",entity_id=humidity,area_id=area_id)
+                            assert assigned["success"],assigned
+                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],target:{"area":area_id,"permission":"read"},humidity:{"area":area_id,"permission":"read"}}}
                             dynamic_preview=await command("approval_preview",catalog=dynamic_draft)
                             assert dynamic_preview["success"],dynamic_preview
                             stored_dynamic=await command("approval_draft_save",catalog=dynamic_draft,expected_revision=saved_draft["result"]["revision"],expected_sha256=dynamic_preview["result"]["sha256"])
@@ -404,7 +412,7 @@ template:
                         assert flow["type"]=="menu" and "general" in flow["menu_options"],flow
                         flow=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"next_step_id":"general"})
                         assert flow["type"]=="form" and flow["step_id"]=="general",flow
-                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"history":1,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
                         assert result["type"]=="create_entry",result
                         for _ in range(20):
                             entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
@@ -438,6 +446,21 @@ template:
                             dynamic=await say("How warm is it in CI Room?")
                             speech=dynamic["response"]["speech"]["plain"]["speech"]
                             assert "21.4 °C" in speech and "HA report time" in speech,dynamic
+                            assert len(CALLS)==n_calls
+                            # Follow-ups use only a successful same-session dynamic
+                            # read; do not invoke the router or execute services.
+                            session_id=dynamic["conversation_id"]
+                            fresh=await say("And the humidity?")
+                            assert "no matching unambiguous" in fresh["response"]["speech"]["plain"]["speech"],fresh
+                            continued=await say("And the humidity?",session_id)
+                            assert "54.2 %" in continued["response"]["speech"]["plain"]["speech"],continued
+                            continued=await say("And the temperature?",session_id)
+                            assert "21.4 °C" in continued["response"]["speech"]["plain"]["speech"],continued
+                            refused=await say("And turn on the light",session_id)
+                            assert "no matching unambiguous" in refused["response"]["speech"]["plain"]["speech"],refused
+                            assert await light_state()=="off"
+                            expired=await say("And the humidity?",session_id)
+                            assert "no matching unambiguous" in expired["response"]["speech"]["plain"]["speech"],expired
                             assert len(CALLS)==n_calls
                             semantic=await say("Tell me the temperature in CI Room now")
                             assert "21.4 °C" in semantic["response"]["speech"]["plain"]["speech"],semantic
