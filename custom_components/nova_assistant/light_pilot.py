@@ -252,7 +252,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
     from homeassistant.helpers import entity_registry as er, device_registry as dr
     from homeassistant.components.homeassistant.exposed_entities import async_should_expose
     user=await hass.auth.async_get_user(user_id) if user_id else None
-    if (user is None or not user.is_active or (not user.is_admin and not regular)
+    if (user is None or not user.is_active or getattr(user,'system_generated',False) or (not user.is_admin and not regular)
             or not user.permissions.check_entity(eid,"read")
             or not user.permissions.check_entity(eid,"control")):
         raise ApprovalError("Pilot not permitted")
@@ -313,7 +313,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
         if row.platform=='switch_as_x':
             if operation not in ('on','off','toggle') or transition is not None:
                 raise ApprovalError('Relay wrappers only support switching')
-            relay=wrappers.approved(hass,options,user,eid)
+            relay=wrappers.approved(hass,options,user,eid,delegated=regular)
         elif row.platform=='reolink' and operation not in ('on','off','toggle','brightness','brightness_step'):
             raise ApprovalError('Camera light supports only light switching and brightness')
         targets.append((eid,state,fingerprint))
