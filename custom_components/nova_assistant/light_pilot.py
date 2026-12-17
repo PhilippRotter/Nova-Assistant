@@ -19,7 +19,7 @@ CONFIRM_TTL=30
 
 
 def command(text):
-    if not isinstance(text,str) or len(text)>160 or not all(c.isprintable() for c in text):
+    if not isinstance(text,str) or len(text)>160 or "?" in text or not all(c.isprintable() for c in text):
         return None
     phrase=normalize(text)
     m=re.fullmatch(r"(?:bitte )?schalte (.+) (ein|aus)",phrase)
