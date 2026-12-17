@@ -175,3 +175,5 @@ def commit_active(hass,entry,options):
     entry.runtime_data.options=options
     entry.runtime_data.clear_cache()
     entry.runtime_data.pending.items.clear()
+    entry.runtime_data.followups.items.clear()
+    entry.runtime_data.light_pilot.clear()
