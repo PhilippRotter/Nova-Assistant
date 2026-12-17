@@ -9,6 +9,10 @@ import time
 import unicodedata
 
 from .dynamic_query import Request, _selector
+from .dynamic_history import HistoricalMeasurement
+from .history_query import period_window
+from .history_quality import Window
+from .data_quality import QualityError
 
 TTL = 90
 LIMIT = 100
@@ -47,11 +51,101 @@ def resolve_followup(text, previous):
     return None
 
 
+_AGGREGATIONS = {
+    "im durchschnitt": "mean", "durchschnittlich": "mean", "mittelwert": "mean",
+    "average": "mean", "on average": "mean", "mean": "mean",
+    "maximal": "max", "maximum": "max", "höchstwert": "max",
+    "minimal": "min", "minimum": "min", "tiefstwert": "min",
+}
+_ROOM_QUESTIONS = {
+    "wie warm ist es": "temperature", "wie kalt ist es": "temperature",
+    "wie hoch ist die temperatur": "temperature", "wie hoch ist die raumtemperatur": "temperature",
+    "wie feucht ist es": "humidity", "wie hoch ist die luftfeuchtigkeit": "humidity",
+    "wie hoch ist der luftdruck": "pressure",
+    "how warm is it": "temperature", "how cold is it": "temperature",
+    "what is the temperature": "temperature", "what is the humidity": "humidity",
+    "what is the air pressure": "pressure",
+}
+
+
+def _short(text):
+    return isinstance(text,str) and 0 < len(text) <= 160 and all(c.isprintable() for c in text)
+
+
+def missing_room(text):
+    return _ROOM_QUESTIONS.get(normalize(text)) if _short(text) else None
+
+
+def room_reply(text, measurement):
+    if not _short(text) or measurement not in ROOM_MEASUREMENTS:
+        return None
+    match=re.fullmatch(r"(?:im|in der|in dem|in the|in|bei) (.+)",normalize(text))
+    if match:
+        return Request(measurement,_selector(match[1]))
+    return None
+
+
+def is_room_reply(text):
+    return _short(text) and bool(re.match(r"^(?:im|in der|in dem|in the|in|bei) ",normalize(text)))
+
+
+@dataclass(frozen=True)
+class PeriodClarification:
+    window: Window
+
+
+def historical_followup(text, request, now, previous_history=None):
+    """A complete explicit period, with an explicit or already established metric.
+
+    Never default a current-to-historical question to a guessed aggregation.
+    """
+    if (request is None or request.device is not None
+            or request.measurement not in ROOM_MEASUREMENTS or not _short(text)):
+        return None
+    m=re.fullmatch(r"(?:und|and) (.+)",normalize(text))
+    if not m:
+        return None
+    body=m[1]
+    aggregation=None
+    for term in sorted(_AGGREGATIONS,key=len,reverse=True):
+        if body.startswith(term+" "):
+            aggregation,body=_AGGREGATIONS[term],body[len(term)+1:]
+            break
+        if body.endswith(" "+term):
+            aggregation,body=_AGGREGATIONS[term],body[:-len(term)-1]
+            break
+    if previous_history is not None and body in _AGGREGATIONS:
+        return HistoricalMeasurement(request,_AGGREGATIONS[body],previous_history.window)
+    try:
+        window=period_window(body,now)
+    except (QualityError,ValueError,OverflowError):
+        return None
+    aggregation=aggregation or (previous_history.aggregation if previous_history else None)
+    if aggregation is None:
+        return PeriodClarification(window)
+    return HistoricalMeasurement(request,aggregation,window)
+
+
+def aggregation_reply(text,request,window):
+    if not _short(text) or request is None or request.measurement not in ROOM_MEASUREMENTS:
+        return None
+    aggregation=_AGGREGATIONS.get(normalize(text))
+    return HistoricalMeasurement(request,aggregation,window) if aggregation else None
+
+
+@dataclass(frozen=True)
+class Clarification:
+    measurement: str
+    fingerprint: bytes
+
+
 @dataclass(frozen=True)
 class Anchor:
     request: Request
     entity_id: str
     fingerprint: bytes
+    history: HistoricalMeasurement | None = None
+    period: Window | None = None
 
 
 class Followups:
@@ -78,10 +172,16 @@ class Followups:
         self.items[key] = (self.clock()+TTL, token, None)
         return token, anchor
 
-    def remember(self, key, token, request, entity_id, fingerprint):
+    def remember(self, key, token, request, entity_id, fingerprint, *, history=None, period=None):
         self._clean()
         item = self.items.get(key)
         if (token is None or item is None or item[1] is not token
                 or request.device is not None or request.measurement not in ROOM_MEASUREMENTS):
             return
-        self.items[key] = (self.clock()+TTL, token, Anchor(request, entity_id, fingerprint))
+        self.items[key] = (self.clock()+TTL, token, Anchor(request, entity_id, fingerprint, history, period))
+
+    def clarify_room(self,key,token,measurement,fingerprint):
+        self._clean()
+        item=self.items.get(key)
+        if token is not None and item is not None and item[1] is token and measurement in ROOM_MEASUREMENTS:
+            self.items[key]=(self.clock()+TTL,token,Clarification(measurement,fingerprint))
