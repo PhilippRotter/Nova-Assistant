@@ -72,7 +72,7 @@ def matches(state,operation,value):
     attrs=state.attributes
     if operation=='brightness':
         b=attrs.get('brightness')
-        return numeric(b) and 0<=b<=255 and abs(b*100/255-value)<=2
+        return numeric(b) and 1<=b<=255 and abs(b*100/255-value)<=2
     if operation=='kelvin':
         k=attrs.get('color_temp_kelvin')
         return attrs.get('color_mode')=='color_temp' and numeric(k) and abs(k-value)<=75
@@ -115,6 +115,8 @@ def command(text):
         return (m[1],m[2])
     for pattern,op in ((r'(?:bitte )?stelle (.+) auf ([0-9]{1,3}) prozent helligkeit','brightness'),
                        (r'(?:please )?set (.+) to ([0-9]{1,3}) percent brightness','brightness'),
+                       (r'(?:bitte )?dimme (.+) auf ([0-9]{1,3}) prozent','brightness'),
+                       (r'(?:please )?dim (.+) to ([0-9]{1,3}) percent','brightness'),
                        (r'(?:bitte )?stelle (.+) auf ([0-9]{1,5}) kelvin','kelvin'),
                        (r'(?:please )?set (.+) to ([0-9]{1,5}) kelvin','kelvin'),
                        (r'(?:bitte )?stelle (.+) auf (rot|grün|blau|gelb)','color'),
