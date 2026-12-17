@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.30 – Stabilisierung lokal geprüft; Phase 3 und 4 im vereinbarten Leseumfang technisch abgenommen.** Offene betriebliche Sensorpflege und Prüfgrenzen siehe Entwicklungsfahrplan.
+**0.1.31 – Phase 5 gestartet: begrenzte sichere Lese-Folgefragen; lokale Abnahme ausstehend.** Phase 3 und 4 auf 0.1.30 im vereinbarten Leseumfang technisch abgenommen. [Phase 5](docs/PHASE5_INTERACTION_DE.md).
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 

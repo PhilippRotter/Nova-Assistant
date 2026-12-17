@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.31 – Phase 5: erste sichere Lese-Folgefragen
+
+- Flüchtiger, benutzer-/sitzungs-/gerätegebundener Kontext für erfolgreich aufgelöste aktuelle Raummesswerte. Begrenzte Folgefragen zu anderer Messgröße oder anderem Raum ohne Modellaufruf. 90 Sekunden, höchstens 100 Slots, keine Messwerte im neuen Kontextspeicher.
+- Erneute lokale Ziel- und Berechtigungsprüfung; keine Steuerung, kein Kontexttransfer zwischen Sitzungen, keine alten Ergebnisse bei überlappenden Turns. Unvollständige nicht unterstützte Folgefragen erfordern eine vollständige neue Abfrage.
+- Synthetische Unit- und HA-End-to-End-Regressionen; lokale Installation und Abnahme separat. Keine Änderung der Freigaben, des Sprachmodells oder der HA-Pipelines.
+
 ## 0.1.30 – Stabilisierung vor Phase 5
 
 - Begrenzte zusätzliche Ganzsatzmuster für aktuelle Raumtemperatur und Luftfeuchtigkeit sowie eindeutige historische Satzstellungen, Minimum und Maximum. Keine automatische Geräte- oder Raumfreigabe.

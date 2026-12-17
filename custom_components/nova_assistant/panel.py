@@ -181,7 +181,11 @@ async def ws_test(hass,connection,message):
             start=time.monotonic()
             history_rules={r.id:r for r in configured if r.enabled} if "approval_catalog" in options else rules
             historical=None if message.get("force_model",True) else module_aware_history(message["text"],module_configured,history_rules,dt_util.now())
-            if historical is not None:
+            from .followups import is_followup
+            if "approval_catalog" in options and is_followup(message["text"]) and not message.get("force_model",True):
+                result=[("unknown",None)]
+                metrics={"source":"followup_unresolved"}
+            elif historical is not None:
                 result=[(historical.route,None)] if historical.window and historical.route in rules else [("unknown",None)]
                 metrics={"source":"history"}
             else:
