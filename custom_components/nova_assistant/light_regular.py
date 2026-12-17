@@ -250,6 +250,27 @@ def resolve_label(hass,label):
         match=re.fullmatch(r"(?:das|die|den|the) (.+)",label)
         if match:
             found=candidates(match[1])
+    if len(found)==1:
+        return next(iter(found))
+    if found:
+        return None
+    # Explicit room qualification, using registry area names and aliases only.
+    # No room-wide fan-out and no first-match guessing.
+    match=re.fullmatch(r"(?:das |die |den |the )?(.+) (?:im|in der|in dem|in the|in) (.+)",label)
+    if not match:
+        return None
+    from homeassistant.helpers import area_registry as ar,device_registry as dr
+    areas=[a.id for a in ar.async_get(hass).async_list_areas() if any(isinstance(v,str) and normalize(v)==match[2] for v in (a.name,*(getattr(a,"aliases",()) or ())))]
+    if len(areas)!=1:
+        return None
+    devices=dr.async_get(hass)
+    registry=er.async_get(hass)
+    found=set()
+    for eid in candidates(match[1])|candidates(match[1]+" "+match[2])|candidates(match[2]+" "+match[1]):
+        row=registry.async_get(eid)
+        device=devices.async_get(row.device_id) if row and row.device_id else None
+        if row and (row.area_id or (device.area_id if device else None))==areas[0]:
+            found.add(eid)
     return next(iter(found)) if len(found)==1 else None
 
 
