@@ -50,3 +50,19 @@ Admin-only WebSocket-Schnittstelle (zunächst kein UI-Schalter):
 - Testlabor ohne reale Sitzung: erkannte Aktionsbefehle melden unknown/light_pilot und führen niemals aus. Unit-Tests mit synthetischen Registries, Benutzerrechten und Service-Mock (positiver Ein-/Ausführungspfad, Wiederholungsverbot, Ablehnungen, Zustands-/Konfigurationswechsel). Isolierte HA-End-to-End-Tests prüfen die gesperrte Standardeinstellung und Ablehnung von Template-Lichtern und unbestätigten Befehlen. Keine produktive Aktion in dieser Entwicklung. Reale Geräteprüfung, Admin-Oberfläche, weitere sichere Profile und separate Mehrbenutzerabnahme bleiben offen.
 
 Die physische Einmalaktion erfordert ausdrückliche Auswahl und Freigabe des konkreten Geräts sowie der Richtung durch den Betreiber. Kein pauschales Schalten aller vorgemerkten Geräte. Phase 5.2 ist begonnen, nicht abgeschlossen.
+
+
+## Paket 4 – 0.1.34: zusätzliche Licht-Endpunkte und gebundene Parameter
+
+Die reale technische Abnahme von Paket 3 (0.1.33) ist für ein direktes Shelly-Ein/Aus-Licht bestanden: getrennt freigegebene und bestätigte Aktionen, beide HA-Zustandswechsel in Recorder nachgewiesen, Ausgangszustand wiederhergestellt, Pilot gesperrt, Katalog/Regeln unverändert. Kein unabhängiger physischer Sichtnachweis oder Audiotest. Keine allgemeinen Rechte freigeschaltet.
+
+Erweiterung des unverändert flüchtigen Admin-Piloten auf einzelne registrierte Licht-Endpunkte der Plattformen Shelly, MQTT, Tuya und Nanoleaf. Registrierung, bestehende Katalog-Steuervormerkung, effektiver Raum, Identitätsbindung, keine Gruppenmerkmale, eindeutige Bezeichnung, HA-Rechte und gegebenenfalls Assist-Exposition bleiben Pflicht. MQTT-/Cloud-Zustandsmeldungen sind keine unabhängige physische Bestätigung; einzelne Endpunkte werden vor einem realen Test separat geprüft. Switch-as-X, Reolink, Template, native Gruppen und Lightener bleiben gesperrt.
+
+Vorschau/Freigabe akzeptieren zusätzlich zur bisherigen operation on/off optional value:
+- brightness: ausschließlich Ganzzahl 1–100, native Dimmfähigkeit und gültige Ausgangshelligkeit; „Dimme [exakter Name] auf 40 Prozent“ oder „Stelle [exakter Name] auf 40 Prozent Helligkeit“.
+- kelvin: Ganzzahl 1500–10000 und innerhalb der gemeldeten min/max_color_temp_kelvin, native color_temp-Fähigkeit; „Stelle [Name] auf 3000 Kelvin“.
+- color: rot/grün/blau/gelb (auch englisch), nativer HS-Farbmodus muss unterstützt sein; „Stelle [Name] auf blau“. Keine angenommene Farbkonvertierung für reine XY-/RGB-Modi. Keine Effekte oder Szenen.
+
+Parametrierte Aktionen erfordern einen bereits eingeschalteten Zustand und eine tatsächliche Änderung außerhalb der Prüftoleranz. Wert, Modus, Helligkeit, Farbtemperatur, HS-Farbe und gemeldete Fähigkeiten werden zusätzlich in die Prüfung gebunden. Geänderter Zustand oder Parameter entwertet die Bestätigung. Der erwartete Wert erscheint in der Rückfrage. Nur ein Service-Aufruf an genau den freigegebenen Endpunkt; Verifikation von HA-Zustand und Zielattribut mit Toleranz (2 Prozentpunkte Helligkeit, 75 K im color_temp-Modus, 5 Grad Farbton und 5 Prozentpunkte Sättigung im HS-Modus). Andere Attribute werden nicht als unverändert garantiert. Kein automatischer Retry. Reale Tests müssen den Ausgangszustand einschließlich Farbe/Helligkeit getrennt dokumentieren und wiederherstellen.
+
+Lichtgruppen benötigen eine eigene Gruppenpolicy mit expliziter Prüfung aller betroffenen Mitglieder und deren aktueller Identität/Verfügbarkeit, ohne neue individuelle Rechte aus Gruppenzugehörigkeit abzuleiten. In der Bestandsaufnahme sind nicht alle Mitglieder separat als steuerbar vorgemerkt. Gruppen werden in diesem Paket nicht aktiviert. Keine Haushaltsdaten oder IDs im Repository. Reale Abnahme der neuen Parameter und Plattformen, Gruppen und grafische Freigabeoberfläche sind offen.

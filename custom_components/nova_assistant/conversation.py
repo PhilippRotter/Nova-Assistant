@@ -24,7 +24,7 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
                         room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
-from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light
+from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -130,8 +130,7 @@ class NovaConversation(ConversationEntity):
                 timings["routing_seconds"]=0
                 try:
                     reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
-                    verb=msg(language,"einschalten" if reviewed.operation=="on" else "ausschalten","turn on" if reviewed.operation=="on" else "turn off")
-                    answer=msg(language,f"Soll ich {reviewed.label} {verb}?",f"Should I {verb} {reviewed.label}?")
+                    answer=light_question(reviewed,language)
                     outcome="confirmation_required"
                 except ApprovalError:
                     outcome="policy_rejected"

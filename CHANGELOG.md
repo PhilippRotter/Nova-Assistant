@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.34 – Phase 5.2.2: erweiterte Einzellichtsteuerung
+
+- Vorhandener Einmal-Pilot unterstützt einzeln registrierte Licht-Endpunkte der Plattformen Shelly, MQTT, Tuya und Nanoleaf; keine Gruppen/Wrapper oder Kamera-Scheinwerfer. Keine automatischen Freigaben.
+- Helligkeit 1–100 %, Farbtemperatur in Kelvin innerhalb der Geräte- und Pilotgrenzen sowie Rot, Grün, Blau und Gelb bei nativem HS-Modus. Änderungen nur bei bereits eingeschaltetem Licht, Fähigkeit und aktueller Zustand erneut geprüft; Wert ist Teil von Vorschau, Freigabe und Bestätigung.
+- Verifikation der HA-Attribute (Helligkeit ±2 Prozentpunkte, Farbtemperatur ±75 K und passender Modus, HS ±5 Grad/Prozentpunkte). Keine Wiederholung bei Fehlern. Synthetische positive und negative Tests, isolierte HA-Negativtests. Reale Abnahme der neuen Funktionen ausstehend.
+- 0.1.33 Ein-/Aus-Pilot lokal mit bestätigten HA-Zustandswechseln und Wiederherstellung technisch geprüft. Gruppen und XY-/RGB-Farbsteuerung werden getrennt entwickelt.
+
 ## 0.1.33 – Phase 5.2: abgeschirmter Licht-Einmal-Pilot
 
 - Separater flüchtiger Admin-Pilot für genau ein registriertes direktes Shelly-Licht und eine Ein-/Aus-Aktion. Kein allgemeiner Schreibzugriff, kein Modellrouting, keine Gruppen/Wrapper oder anderen Geräte.

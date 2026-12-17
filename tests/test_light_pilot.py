@@ -47,9 +47,15 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(p.stop)
 
     async def change_state(self,domain,service,data,**kwargs):
-        self.assertEqual((domain,data),("light",{"entity_id":self.eid}))
+        self.assertEqual((domain,data["entity_id"]),("light",self.eid))
         self.assertIn(service,{"turn_on","turn_off"})
         self.state.state=service.removeprefix("turn_")
+        if "brightness_pct" in data:
+            self.state.attributes["brightness"]=round(data["brightness_pct"]*255/100)
+        if "color_temp_kelvin" in data:
+            self.state.attributes.update(color_mode="color_temp",color_temp_kelvin=data["color_temp_kelvin"])
+        if "hs_color" in data:
+            self.state.attributes.update(color_mode="hs",hs_color=data["hs_color"])
 
     async def reviewed(self):
         return await m.review(self.hass,self.entry,"admin",self.eid,"on")
@@ -143,7 +149,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             await self.reviewed()
         row.pop("group_members_expected")
         row.pop("group_members_do_not_inherit_permission")
-        for platform in ("template","group","mqtt","switch_as_x"):
+        for platform in ("template","group","reolink","switch_as_x","lightener"):
             self.row.platform=platform
             with self.assertRaises(ApprovalError):
                 await self.reviewed()
@@ -178,7 +184,8 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
     async def test_closed_action_scope(self):
         self.assertEqual(m.command("Bitte schalte Example Light aus"),("example light","off"))
         self.assertEqual(m.command("Turn Example Light on"),("example light","on"))
-        for q in ("Und schalte Example Light ein","Dimme Example Light auf 50 Prozent",
+        self.assertEqual(m.command("Dimme Example Light auf 50 Prozent"),("example light","brightness",50))
+        for q in ("Und schalte Example Light ein","Dimme Example Light um 50 Prozent",
                   "Turn Example Light on?","What is Example Light?"):
             self.assertIsNone(m.command(q))
         await self.challenge()
@@ -199,3 +206,96 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
         self.hass.services.async_call.assert_awaited_once()
         self.assertEqual(self.state.state,"off")
+
+    def dimmable(self):
+        self.row.platform="mqtt"
+        self.state.state="on"
+        self.state.attributes={"supported_color_modes":["color_temp","hs"],"color_mode":"color_temp",
+            "brightness":255,"color_temp_kelvin":3500,"min_color_temp_kelvin":2000,"max_color_temp_kelvin":6500}
+
+    async def perform(self,op,value,phrase,expected_data):
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,op,value)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        self.assertEqual(await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command(phrase)),reviewed)
+        self.hass.services.async_call.assert_not_called()
+        seq,pending=self.pilot.begin(self.key)
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.hass.services.async_call.await_args.args,("light","turn_on",{"entity_id":self.eid,**expected_data}))
+        self.assertFalse(self.pilot.status()["armed"])
+
+    async def test_brightness(self):
+        self.dimmable()
+        await self.perform("brightness",42,"Stelle Example Light auf 42 Prozent Helligkeit",{"brightness_pct":42})
+
+    async def test_kelvin(self):
+        self.dimmable()
+        self.row.platform="tuya"
+        await self.perform("kelvin",3000,"Set Example Light to 3000 kelvin",{"color_temp_kelvin":3000})
+
+    async def test_hs_color(self):
+        self.dimmable()
+        self.row.platform="nanoleaf"
+        await self.perform("color","blue","Stelle Example Light auf blau",{"hs_color":(240,100)})
+
+    async def test_bounds_and_capabilities(self):
+        self.dimmable()
+        for op,value in (("brightness",0),("brightness",101),("brightness",True),
+                         ("brightness","40"),("kelvin",1900),("kelvin",6501),
+                         ("color","white"),("on",5),("brightness",100)):
+            with self.subTest(op=op,value=value),self.assertRaises(ApprovalError):
+                await m.review(self.hass,self.entry,"admin",self.eid,op,value)
+        self.state.state="off"
+        for op,value in (("brightness",40),("kelvin",3000),("color","blau")):
+            with self.assertRaises(ApprovalError):
+                await m.review(self.hass,self.entry,"admin",self.eid,op,value)
+        self.state.state="on"
+        self.state.attributes["supported_color_modes"]=["onoff"]
+        for op,value in (("brightness",40),("kelvin",3000),("color","blau")):
+            with self.assertRaises(ApprovalError):
+                await m.review(self.hass,self.entry,"admin",self.eid,op,value)
+        self.state.attributes["supported_color_modes"]=["xy"]
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"color","blau")
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_parameter_bound_and_state_attributes_changed(self):
+        self.dimmable()
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"brightness",40)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        with self.assertRaises(ApprovalError):
+            await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Stelle Example Light auf 50 Prozent Helligkeit"))
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Stelle Example Light auf 40 Prozent Helligkeit"))
+        seq,pending=self.pilot.begin(self.key)
+        self.state.attributes["brightness"]=200
+        with self.assertRaises(ApprovalError):
+            await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_state_verification_rejects_bad_attributes(self):
+        self.dimmable()
+        self.assertFalse(m.matches(self.state,"brightness",40))
+        self.state.attributes["brightness"]=True
+        self.assertFalse(m.matches(self.state,"brightness",1))
+        self.state.attributes["color_temp_kelvin"]=3000
+        self.state.attributes["color_mode"]="hs"
+        self.assertFalse(m.matches(self.state,"kelvin",3000))
+        self.state.attributes["hs_color"]=(359,98)
+        self.assertTrue(m.matches(self.state,"color","rot"))
+        self.state.attributes["hs_color"]=(0,30)
+        self.assertFalse(m.matches(self.state,"color","rot"))
+
+    async def test_unverified_parameter_never_retried(self):
+        self.dimmable()
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,"brightness",40)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command("Dimme Example Light auf 40 Prozent"))
+        seq,pending=self.pilot.begin(self.key)
+        self.hass.services.async_call.side_effect=None
+        with patch.object(m.asyncio,"sleep",new_callable=AsyncMock):
+            self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertFalse(self.pilot.status()["armed"])
