@@ -61,3 +61,13 @@ def preview(hass,options,user,eid):
             "binding_sha256":digest(options.get(KEY,{}).get(eid)),
             "catalog_sha256":reviewed["catalog_sha256"],
             "approved":isinstance(options.get(KEY),dict) and options[KEY].get(eid)==reviewed}
+
+
+def relation_matches(hass,eid,source):
+    from homeassistant.helpers import entity_registry as er
+    row=er.async_get(hass).async_get(eid)
+    entry=hass.config_entries.async_get_entry(row.config_entry_id) if row and row.config_entry_id else None
+    if entry is None or entry.domain!="switch_as_x" or getattr(entry.state,"value",None)!="loaded":
+        return False
+    config={**entry.data,**entry.options}
+    return config.get("entity_id")==source and config.get("invert") is False and config.get("target_domain")=="light"
