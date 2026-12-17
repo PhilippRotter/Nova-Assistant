@@ -169,6 +169,7 @@ class Review:
     members: tuple[str,...] = ()
     color_transport: str | None = None
     identities: tuple[tuple[str,str],...] = ()
+    group_identity: str | None = None
 
 
 async def review(hass,entry,user_id,eid,operation,value=None):
@@ -268,7 +269,7 @@ async def review(hass,entry,user_id,eid,operation,value=None):
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
                                 snapshot(state),members,snapshots,transport)).encode()).hexdigest()
     return Review(eid,label,state.state,operation,digest,value,members,transport,
-                  tuple((mid,identity) for mid,_,identity in targets))
+                  tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None)
 
 
 class Pilot:
@@ -378,7 +379,8 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
         for _ in range(10):
             if any(binding(hass,mid)!=identity for mid,identity in current.identities):
                 return False
-            if current.members and not group_members_match(hass,current.entity,current.members):
+            if current.members and (binding(hass,current.entity)!=current.group_identity
+                    or not group_members_match(hass,current.entity,current.members)):
                 return False
             if all(matches(hass.states.get(mid),current.operation,current.value)
                    and (current.operation!="color" or hass.states.get(mid).attributes.get("color_mode")==current.color_transport)
