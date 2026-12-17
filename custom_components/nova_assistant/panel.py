@@ -28,6 +28,10 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_light_pilot_disarm)
     websocket_api.async_register_command(hass,ws_light_regular_status)
     websocket_api.async_register_command(hass,ws_light_regular_save)
+    websocket_api.async_register_command(hass,ws_light_inventory)
+    websocket_api.async_register_command(hass,ws_light_wrapper_preview)
+    websocket_api.async_register_command(hass,ws_light_wrapper_save)
+    websocket_api.async_register_command(hass,ws_light_wrapper_revoke)
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
@@ -956,3 +960,104 @@ async def ws_light_regular_save(hass,connection,message):
         connection.send_result(message["id"],status(profile_options(entry)))
     except ApprovalError:
         connection.send_error(message["id"],"invalid_light_profile","Light profile rejected")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_inventory"})
+@websocket_api.async_response
+async def ws_light_inventory(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        from .light_regular import inventory,status
+        options=profile_options(entry)
+        connection.send_result(message["id"],{**status(options),"rows":inventory(hass,options,connection.user)})
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_wrapper_preview",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255))})
+@websocket_api.async_response
+async def ws_light_wrapper_preview(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_wrappers import preview
+    from .approvals import ApprovalError
+    try:
+        connection.send_result(message["id"],preview(hass,profile_options(entry),connection.user,message["entity_id"]))
+    except ApprovalError:
+        connection.send_error(message["id"],"invalid_light_wrapper","Relay source or policy not eligible")
+
+
+def remove_regular_target(options,eid):
+    from .light_regular import KEY
+    profile=options.get(KEY)
+    if isinstance(profile,dict) and isinstance(profile.get("targets"),dict) and eid in profile["targets"]:
+        targets={k:v for k,v in profile["targets"].items() if k!=eid}
+        if targets:
+            options[KEY]={**profile,"targets":targets}
+        else:
+            options.pop(KEY,None)
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_wrapper_save",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
+    vol.Required("expected_active"):str,vol.Required("expected_review"):str,
+    vol.Required("expected_binding"):str,
+    vol.Required("confirm"):vol.In(["BIND_EXPLICIT_LIGHT_RELAY"])})
+@websocket_api.async_response
+async def ws_light_wrapper_save(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_wrappers import review,KEY
+    from .approval_activation import active_digest,commit_active
+    from .approval_drafts import draft_store,digest
+    from .approvals import ApprovalError
+    store=draft_store(hass,entry.entry_id)
+    try:
+        async with store.lock:
+            options=profile_options(entry)
+            eid=message["entity_id"]
+            saved=options.get(KEY,{})
+            if (not isinstance(saved,dict) or active_digest(options)!=message["expected_active"]
+                    or digest(saved.get(eid))!=message["expected_binding"]):
+                raise ApprovalError("Relay binding changed")
+            reviewed=review(hass,options,connection.user,eid)
+            if digest(reviewed)!=message["expected_review"] or entry.runtime_data.light_pilot.running:
+                raise ApprovalError("Relay review changed or pilot busy")
+            if saved.get(eid)!=reviewed:
+                remove_regular_target(options,eid)
+            options[KEY]={**saved,eid:reviewed}
+            commit_active(hass,entry,options)
+        connection.send_result(message["id"],{"bound":True,"entity_id":eid,"source":reviewed["source"],"action_executed":False})
+    except ApprovalError:
+        connection.send_error(message["id"],"invalid_light_wrapper","Relay binding rejected; review again")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_wrapper_revoke",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
+    vol.Required("expected_active"):str,vol.Required("expected_binding"):str,
+    vol.Required("confirm"):vol.In(["REVOKE_LIGHT_RELAY"])})
+@websocket_api.async_response
+async def ws_light_wrapper_revoke(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_wrappers import KEY
+    from .approval_activation import active_digest,commit_active
+    from .approval_drafts import draft_store,digest
+    from .approvals import ApprovalError
+    store=draft_store(hass,entry.entry_id)
+    try:
+        async with store.lock:
+            options=profile_options(entry)
+            eid=message["entity_id"]
+            saved=options.get(KEY,{})
+            if (not isinstance(saved,dict) or eid not in saved or active_digest(options)!=message["expected_active"]
+                    or digest(saved[eid])!=message["expected_binding"]):
+                raise ApprovalError("Relay binding changed")
+            options[KEY]={k:v for k,v in saved.items() if k!=eid}
+            remove_regular_target(options,eid)
+            commit_active(hass,entry,options)
+        connection.send_result(message["id"],{"bound":False,"entity_id":eid})
+    except ApprovalError:
+        connection.send_error(message["id"],"invalid_light_wrapper","Relay revocation rejected; reload")
