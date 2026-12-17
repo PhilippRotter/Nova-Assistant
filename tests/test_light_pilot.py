@@ -41,7 +41,8 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         exposed.async_should_expose=lambda *args:True
         self.patches=[patch.dict(sys.modules,{"homeassistant.helpers":fake,
             "homeassistant.components.homeassistant.exposed_entities":exposed}),
-            patch.object(m,"binding",return_value="identity")]
+            patch.object(m,"binding",return_value="identity"),
+            patch.object(regular,"binding",return_value="identity")]
         for p in self.patches:
             p.start()
             self.addCleanup(p.stop)
