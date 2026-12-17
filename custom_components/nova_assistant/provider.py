@@ -19,6 +19,8 @@ class Ollama:
         self.diagnostics = None
         from .confirmation import Pending
         self.pending = Pending()
+        from .followups import Followups
+        self.followups = Followups()
         self._metrics = ContextVar('nova_metrics', default=None)
         self.last_metrics = {}
         self._read_cache = OrderedDict()
