@@ -25,6 +25,7 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question
+from .light_regular import prepare_regular
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -61,6 +62,7 @@ class NovaConversation(ConversationEntity):
             token,anchor=self.provider.followups.begin(key,fingerprint)
             pilot=self.provider.light_pilot
             pilot_seq,pilot_pending=pilot.begin(key)
+            pilot_generation=pilot.seq
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
             # Recognize configured legacy targets even when permission filtering
@@ -133,7 +135,10 @@ class NovaConversation(ConversationEntity):
                 timings["source"]="light_pilot"
                 timings["routing_seconds"]=0
                 try:
-                    reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
+                    if pilot_seq is None:
+                        reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,light_request)
+                    else:
+                        reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
                     answer=light_question(reviewed,language)
                     outcome="confirmation_required"
                 except ApprovalError:
