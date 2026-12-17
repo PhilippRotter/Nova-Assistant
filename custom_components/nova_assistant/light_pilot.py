@@ -32,7 +32,6 @@ RGB={'rot':(255,0,0),'grün':(0,255,0),'blau':(0,0,255),'gelb':(255,255,0)}
 
 def xy_target(value):
     # Use Home Assistant's conversion, shared with the service colour semantics.
-    from homeassistant.util.color import color_RGB_to_xy
     return settings.xy_value('color',settings.DE.get(value,value))
 
 
@@ -79,6 +78,12 @@ def question(review,language):
     de,en=phrases(review)
     if review.operation not in ('on','off','brightness','kelvin','color') or review.transition is not None:
         count=f' (alle {len(review.members)} Leuchten)' if review.members else ''
+        if review.operation=='brightness_step':
+            de+=f' (Ziel {review.effective_value} Prozent)'
+            en+=f' (target {review.effective_value} percent)'
+        elif review.operation=='toggle':
+            de+=f' (Ziel: {"ein" if review.effective_operation=="on" else "aus"})'
+            en+=f' (target: {review.effective_operation})'
         if language.startswith('de'):
             return f'Ausführen: {de}{count}?'+(' Achtung: Blinklicht.' if review.operation=='flash' else '')
         count=f' (all {len(review.members)} lights)' if review.members else ''
@@ -362,7 +367,10 @@ class Pilot:
 
     def begin(self,key):
         self.clean()
-        if not self.arm or key[0]!=self.arm[1]:
+        if not self.arm:
+            self.seq+=1
+            return None,None
+        if key[0]!=self.arm[1]:
             return None,None
         # Any new owner turn invalidates a concurrent older turn.
         self.seq+=1
