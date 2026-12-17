@@ -168,6 +168,7 @@ class Review:
     value: int | str | None = None
     members: tuple[str,...] = ()
     color_transport: str | None = None
+    identities: tuple[tuple[str,str],...] = ()
 
 
 async def review(hass,entry,user_id,eid,operation,value=None):
@@ -241,7 +242,7 @@ async def review(hass,entry,user_id,eid,operation,value=None):
             raise ApprovalError("Mixed native colour modes")
         transport=modes.pop()
     label=normalize(state.name)
-    if (not label or len(label)>100 or not re.fullmatch(r"[\w äöüß()\-]+(?:\.[\w äöüß()\-]+)*",label)
+    if (not label or len(label)>100 or not re.fullmatch(r"(?:[0-9]{1,3}\. )?[\w äöüß()\-]+",label)
             or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label)):
         raise ApprovalError("Pilot label not supported")
     # Include other registered lights, even denied, disabled or unavailable.
@@ -266,7 +267,8 @@ async def review(hass,entry,user_id,eid,operation,value=None):
     snapshots=tuple((mid,identity,snapshot(s)) for mid,s,identity in targets)
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
                                 snapshot(state),members,snapshots,transport)).encode()).hexdigest()
-    return Review(eid,label,state.state,operation,digest,value,members,transport)
+    return Review(eid,label,state.state,operation,digest,value,members,transport,
+                  tuple((mid,identity) for mid,_,identity in targets))
 
 
 class Pilot:
@@ -354,7 +356,7 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
     pilot.consume(key,seq,pending,current)
     try:
         # No await between final policy/state review, consumption and service
-        # invocation. One allowed service, one explicit entity; no retry.
+        # invocation. One allowed service, exact reviewed leaf IDs; no retry.
         try:
             # Freeze exact reviewed leaf IDs. Never delegate fan-out to a
             # mutable third-party group service. The group is the only
@@ -374,7 +376,12 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
         except Exception:
             return False
         for _ in range(10):
+            if any(binding(hass,mid)!=identity for mid,identity in current.identities):
+                return False
+            if current.members and not group_members_match(hass,current.entity,current.members):
+                return False
             if all(matches(hass.states.get(mid),current.operation,current.value)
+                   and (current.operation!="color" or hass.states.get(mid).attributes.get("color_mode")==current.color_transport)
                    for mid in (current.members or (current.entity,))):
                 return True
             await asyncio.sleep(.2)
