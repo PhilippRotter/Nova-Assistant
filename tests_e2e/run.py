@@ -480,6 +480,24 @@ template:
                             semantic=await say("Tell me the temperature in CI Room now")
                             assert "21.4 °C" in semantic["response"]["speech"]["plain"]["speech"],semantic
                             assert len(CALLS)==n_calls+1 and "sensor.nova_ci" not in json.dumps(CALLS[-1]),CALLS[-1]
+                            # A real template light must never qualify for the
+                            # direct Shelly pilot, even with a control designation.
+                            pilot=await command("nova_assistant/light_pilot_status")
+                            assert pilot["success"] and pilot["result"]=={"armed":False,"confirmation_pending":False,"running":False},pilot
+                            preview=await command("nova_assistant/light_pilot_preview",entity_id=light,operation="on")
+                            assert not preview["success"],preview
+                            arm=await command("nova_assistant/light_pilot_arm",entity_id=light,operation="on",expected_review="0"*64,confirm="ARM_ONE_LIGHT_ACTION")
+                            assert not arm["success"],arm
+                            old_calls=len(CALLS)
+                            forbidden=await say("Turn Nova CI Light on")
+                            assert "not approved for the single-action pilot" in forbidden["response"]["speech"]["plain"]["speech"],forbidden
+                            confirmed=await say("Yes",forbidden["conversation_id"])
+                            assert "no pending confirmation" in confirmed["response"]["speech"]["plain"]["speech"].lower(),confirmed
+                            assert await light_state()=="off"
+                            assert len(CALLS)==old_calls
+                            clarification=await say("How warm is it?")
+                            cancelled=await say("Cancel",clarification["conversation_id"])
+                            assert "Clarification cancelled" in cancelled["response"]["speech"]["plain"]["speech"],cancelled
                             rejected=await command("nova_assistant/approval_activate",**activate_args)
                             assert not rejected["success"],rejected
                             suspended=await command("nova_assistant/approval_suspend",expected_active=active["result"]["sha256"],confirm="SUSPEND_ALL")

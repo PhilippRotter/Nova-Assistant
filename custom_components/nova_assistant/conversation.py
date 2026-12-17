@@ -24,6 +24,7 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
                         room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
+from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light
 _LOGGER=logging.getLogger(__name__)
 
 async def async_setup_entry(hass,entry,async_add_entities):
@@ -58,6 +59,8 @@ class NovaConversation(ConversationEntity):
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             fingerprint=hashlib.sha256(repr(options).encode()).digest()
             token,anchor=self.provider.followups.begin(key,fingerprint)
+            pilot=self.provider.light_pilot
+            pilot_seq,pilot_pending=pilot.begin(key)
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
             # Recognize configured legacy targets even when permission filtering
@@ -103,10 +106,44 @@ class NovaConversation(ConversationEntity):
             request=followup
             query=history_followup
             decision=confirmation_answer(user_input.text)
-            if decision is not None:
+            if pilot_pending is not None and decision is not True:
+                # A cancel or unrelated owner turn discards the one-shot arm.
+                pilot.clear()
+            light_request=light_command(user_input.text) if strict_catalog else None
+            if pilot_pending is not None and decision is not None:
+                timings["source"]="light_pilot"
+                if not decision:
+                    outcome="cancelled"
+                    answer=msg(language,"Lichtaktion abgebrochen.","Light action cancelled.")
+                else:
+                    stage="execution"
+                    try:
+                        verified=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
+                        success=verified
+                        outcome="success" if verified else "unverified"
+                        answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht bestätigt. Bitte prüfe das Gerät.","Light action: target state not verified. Please check the device.")
+                    except ApprovalError:
+                        outcome="policy_rejected"
+                        answer=msg(language,"Lichtaktion nicht mehr freigegeben. Keine Aktion ausgeführt.","Light action no longer approved. No action executed.")
+            elif light_request is not None:
+                timings["source"]="light_pilot"
+                timings["routing_seconds"]=0
+                try:
+                    reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
+                    verb=msg(language,"einschalten" if reviewed.operation=="on" else "ausschalten","turn on" if reviewed.operation=="on" else "turn off")
+                    answer=msg(language,f"Soll ich {reviewed.label} {verb}?",f"Should I {verb} {reviewed.label}?")
+                    outcome="confirmation_required"
+                except ApprovalError:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.")
+            elif decision is not None:
                 stage="confirmation"
                 timings["source"]="confirmation"
-                if not pending:
+                if not decision and (isinstance(anchor,Clarification) or
+                        (isinstance(anchor,Anchor) and anchor.period is not None)):
+                    outcome="cancelled"
+                    answer=msg(language,"Rückfrage abgebrochen.","Clarification cancelled.")
+                elif not pending:
                     outcome="no_pending_confirmation"
                     answer=msg(language,"Es gibt keine offene Bestätigung.","There is no pending confirmation.")
                 elif not decision:
