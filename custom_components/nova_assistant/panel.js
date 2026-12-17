@@ -10,6 +10,73 @@ class NovaAssistantPanel extends HTMLElement {
     try{this.data=await this._hass.callWS({type:'nova_assistant/get'});this.rules=structuredClone(this.data.options.rules);this.library=await this._hass.callWS({type:'nova_assistant/profiles'});this.render();}
     catch(e){this.root.replaceChildren(this.node('p','Nova Assistant: '+(e.message||'Setup required')));}
   }
+  lightSettingsPage(t){
+    const sec=this.node('section');sec.append(this.node('h2',t('Lichtsteuerung','Light control')));
+    const note=this.node('p',t('Reguläre Lichtbefehle nur für explizit ausgewählte Geräte und Funktionen. Bestätigung bleibt erforderlich. Keine allgemeine Gerätesteuerung.','Regular light commands only for explicitly selected devices and functions. Confirmation remains required. No general device control.'));note.className='notice';sec.append(note);
+    const status=this.node('p');status.setAttribute('role','status');
+    const rows=this.node('div'),actions=this.node('div');actions.className='actions';
+    let snapshot=null,selected={},busy=false,dirty=false;
+    const names={on:t('Einschalten','On'),off:t('Ausschalten','Off'),toggle:t('Umschalten','Toggle'),
+      brightness:t('Helligkeit','Brightness'),brightness_step:t('Relativ dimmen','Relative dimming'),
+      kelvin:t('Farbtemperatur','Color temperature'),color:t('Farbnamen','Named colors'),rgb:'RGB',
+      effect:t('Effekte','Effects'),transition:t('Übergänge','Transitions')};
+    const ack=this.field(sec,t('Ich genehmige ausschließlich die unten ausgewählten Lichtfunktionen.','I approve only the selected light functions.'),false,()=>refresh(),'checkbox');
+    const refresh=()=>{save.disabled=busy||!snapshot||!dirty||!ack.checked;reload.disabled=busy;};
+    const run=async fn=>{if(busy)return;busy=true;refresh();try{await fn();}catch(e){status.textContent=t('Abgelehnt: ','Rejected: ')+(e.message||String(e));}finally{busy=false;refresh();}};
+    const load=async()=>{snapshot=await this._hass.callWS({type:'nova_assistant/light_inventory'});
+      selected=structuredClone(snapshot.targets||{});dirty=false;ack.checked=false;draw();
+      status.textContent=snapshot.enabled?t('Reguläres Lichtprofil aktiv.','Regular light profile enabled.'):t('Reguläres Lichtprofil deaktiviert.','Regular light profile disabled.');};
+    const reload=this.button(t('Lichtfreigaben laden','Load light permissions'),()=>run(load));
+    const save=this.button(t('Auswahl speichern / widerrufen','Save / revoke selection'),()=>run(async()=>{
+      if(!snapshot||!ack.checked)return;
+      const targets={};for(const [id,ops] of Object.entries(selected))if(ops.length)targets[id]=[...ops].sort();
+      await this._hass.callWS({type:'nova_assistant/light_regular_save',targets,expected_active:snapshot.catalog_sha256,
+        expected_policy:snapshot.policy_sha256,confirm:'SAVE_EXPLICIT_LIGHT_PROFILE'});
+      await load();status.textContent=t('Lichtprofil gespeichert. Keine Geräteaktion ausgeführt.','Light profile saved. No device action executed.');
+    }));
+    const clear=this.button(t('Auswahl leeren','Clear selection'),()=>{if(!snapshot||busy)return;selected={};dirty=true;ack.checked=false;draw();refresh();});
+    actions.append(reload,clear,save);sec.append(actions,status,rows);refresh();
+    const draw=()=>{
+      rows.replaceChildren();
+      for(const row of snapshot.rows||[]){
+        const d=this.node('details'),head=this.node('summary',row.label+' · '+row.state+' · '+row.platform);d.append(head);
+        d.append(this.node('p',row.entity_id+(row.members?.length?' · '+row.members.length+' '+t('Leuchten','lights'):'')));
+        if(row.kelvin)d.append(this.node('p',t('Farbtemperatur','Color temperature')+': '+row.kelvin.join('–')+' K'));
+        if(row.effects?.length)d.append(this.node('p',t('Verfügbare Effekte','Available effects')+': '+row.effects.join(', ')));
+        if(row.wrapper){
+          d.append(this.node('p',t('Relaisquelle','Relay source')+': '+row.wrapper.source+' · '+(row.wrapper.approved?t('gebunden','bound'):t('nicht gebunden','not bound'))));
+          const relayAck=this.field(d,t('Diese genaue Relaisquelle bestätigen','Confirm this exact relay source'),false,()=>{},'checkbox');
+          d.append(this.button(row.wrapper.approved?t('Relaisbindung widerrufen','Revoke relay binding'):t('Relaisbindung speichern','Save relay binding'),()=>run(async()=>{
+            if(!relayAck.checked)throw Error(t('Relaisquelle zuerst bestätigen.','Confirm relay source first.'));
+            if(dirty)throw Error(t('Erst die Lichtauswahl speichern oder neu laden.','Save or reload light selection first.'));
+            const p=await this._hass.callWS({type:'nova_assistant/light_wrapper_preview',entity_id:row.entity_id});
+            if(p.sha256!==row.wrapper.sha256||p.binding_sha256!==row.wrapper.binding_sha256||p.catalog_sha256!==snapshot.catalog_sha256)throw Error(t('Relaisprüfung geändert. Neu laden.','Relay review changed. Reload.'));
+            if(p.approved)await this._hass.callWS({type:'nova_assistant/light_wrapper_revoke',entity_id:row.entity_id,expected_active:p.catalog_sha256,expected_binding:p.binding_sha256,confirm:'REVOKE_LIGHT_RELAY'});
+            else await this._hass.callWS({type:'nova_assistant/light_wrapper_save',entity_id:row.entity_id,expected_active:p.catalog_sha256,expected_review:p.sha256,expected_binding:p.binding_sha256,confirm:'BIND_EXPLICIT_LIGHT_RELAY'});
+            await load();
+          })));
+        }
+        const current=selected[row.entity_id]||[];
+        if(!row.operations?.length)d.append(this.node('p',t('Derzeit keine regulären Funktionen freigebbar.','No regular functions currently eligible.')));
+        for(const op of new Set([...(row.operations||[]),...current])){
+          const available=row.operations.includes(op);
+          const input=this.field(d,(names[op]||op)+(available?'':' · '+t('derzeit nicht verfügbar','currently unavailable')),current.includes(op),v=>{
+            const set=new Set(selected[row.entity_id]||[]);
+            if(v&&!available){input.checked=false;return;}
+            if(v)set.add(op);else set.delete(op);
+            selected[row.entity_id]=[...set];dirty=true;ack.checked=false;refresh();
+          },'checkbox');
+        }
+        rows.append(d);
+      }
+      const shown=new Set((snapshot.rows||[]).map(r=>r.entity_id));
+      for(const [id,ops] of Object.entries(selected))if(!shown.has(id)&&ops.length){
+        const p=this.node('p',id+' · '+t('nicht mehr verfügbar','no longer available')+' ');
+        p.append(this.button(t('Aus Auswahl entfernen','Remove from selection'),()=>{delete selected[id];dirty=true;ack.checked=false;draw();refresh();}));rows.append(p);
+      }
+    };
+    return sec;
+  }
   approvalPage(t){
     const sec=this.node('section');
     sec.append(this.node('h2',t('Lokaler Freigabekatalog','Local approval catalog')));
@@ -279,7 +346,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const overview=this.node('section');overview.append(this.node('h2',t('Systemübersicht','System overview')));
     const metrics=this.node('div');metrics.className='metrics';const rows=this.data.stats||[];for(const [label,value] of [[t('Intent-Regeln','Intent rules'),String(this.rules.length)],[t('Aktiv','Enabled'),String(this.rules.filter(r=>r.enabled!==false).length)],[t('Modell','Model'),this.data.options.router_model],[t('Anfragen','Requests'),String(rows.length)],[t('Erfolgreich','Successful'),rows.length?Math.round(rows.filter(r=>r.success).length/rows.length*100)+' %':'–'],[t('Gerätesteuerung','Device control'),this.data.options.allow_control?t('An','On'):t('Aus','Off')]]){const item=this.node('div');item.className='metric';item.append(this.node('span',label),this.node('strong',value));metrics.append(item);}
     overview.append(metrics);const note=this.node('p',t('Ändere Regeln unter Intents. Das Testlabor simuliert Anfragen ohne Geräteaktionen.','Edit rules in Intents. The test lab simulates requests without device actions.'));note.className='notice';overview.append(note);
-    const shortcuts=this.node('div');shortcuts.className='actions';shortcuts.append(this.button(t('Intents verwalten','Manage intents'),()=>showTab('intents')),this.button(t('Modelle testen','Test models'),()=>showTab('test')));overview.append(shortcuts);pages.overview.append(overview);pages.approvals.append(this.approvalPage(t));
+    const shortcuts=this.node('div');shortcuts.className='actions';shortcuts.append(this.button(t('Intents verwalten','Manage intents'),()=>showTab('intents')),this.button(t('Modelle testen','Test models'),()=>showTab('test')));overview.append(shortcuts);pages.overview.append(overview);pages.approvals.append(this.approvalPage(t),this.lightSettingsPage(t));
     const sec=this.node('section');sec.append(this.node('h2',t('Intents','Intents')));
     const status=this.node('p');let invalidExpert=false;const catalog=this.data.entities.filter(e=>e.exposed||this.data.options.exposure==='nova');
     const choices=catalog.map(e=>[e.id,e.label+(e.missing_state?' · '+t('Kein aktueller Zustand','No live state'):'')+' · '+e.id]);
