@@ -255,7 +255,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         for op,value in (("brightness",40),("kelvin",3000),("color","blau")):
             with self.assertRaises(ApprovalError):
                 await m.review(self.hass,self.entry,"admin",self.eid,op,value)
-        self.state.attributes["supported_color_modes"]=["xy"]
+        self.state.attributes["supported_color_modes"]=["rgb"]
         with self.assertRaises(ApprovalError):
             await m.review(self.hass,self.entry,"admin",self.eid,"color","blau")
         self.hass.services.async_call.assert_not_called()
@@ -299,3 +299,180 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
         self.hass.services.async_call.assert_awaited_once()
         self.assertFalse(self.pilot.status()["armed"])
+
+
+    def group_fixture(self):
+        self.row.platform="lightener"
+        self.row.device_id=None
+        ids=["light.child_a","light.child_b","light.child_c"]
+        self.state.attributes={"entity_id":ids.copy(),"supported_color_modes":["color_temp","xy"]}
+        self.entry.options["approval_catalog"]["entity_permissions"][self.eid].update(
+            group_members_expected=ids.copy(),group_members_do_not_inherit_permission=True)
+        for i,mid in enumerate(ids):
+            self.registry.entities[mid]=NS(entity_id=mid,name=f"Child {i}",original_name=None,aliases=[],
+                platform="mqtt",device_id=f"device{i}",area_id="room",disabled_by=None)
+            self.states[mid]=NS(entity_id=mid,name=f"Child {i}",state="off",last_changed="before",
+                attributes={"supported_color_modes":["color_temp","xy"],"min_color_temp_kelvin":2000,
+                            "max_color_temp_kelvin":6500,"brightness":255,"color_mode":"color_temp",
+                            "color_temp_kelvin":3500})
+            self.entry.options["approval_registry_bindings"][mid]="identity"
+        self.registry.entities["light.outside"]=NS(entity_id="light.outside",name="Outside",original_name=None,aliases=[])
+        self.states["light.outside"]=NS(entity_id="light.outside",name="Outside",state="off",attributes={})
+        return ids
+
+    def group_on(self,ids):
+        self.state.state="on"
+        for mid in ids:
+            self.states[mid].state="on"
+
+    async def group_challenge(self,op,value,phrase):
+        reviewed=await m.review(self.hass,self.entry,"admin",self.eid,op,value)
+        self.pilot.enable("admin",reviewed)
+        seq,_=self.pilot.begin(self.key)
+        await m.prepare(self.hass,self.entry,self.pilot,self.key,seq,m.command(phrase))
+        self.hass.services.async_call.assert_not_called()
+        return reviewed,self.pilot.begin(self.key)
+
+    async def test_group_scope_without_inherited_entitlement(self):
+        ids=self.group_fixture()
+        reviewed,(seq,pending)=await self.group_challenge("on",None,"Schalte Example Light ein")
+        self.assertEqual(reviewed.members,tuple(ids))
+        self.assertIn("alle 3 Leuchten",m.question(reviewed,"de"))
+        self.assertIn("all 3 lights",m.question(reviewed,"en"))
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",ids[0],"on")
+        async def service(domain,action,data,**kwargs):
+            self.assertEqual((domain,action,data),("light","turn_on",{"entity_id":ids}))
+            for mid in ids:
+                self.states[mid].state="on"
+            # Aggregate state is deliberately stale.
+        self.hass.services.async_call.side_effect=service
+        self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.states["light.outside"].state,"off")
+        self.assertFalse(self.pilot.status()["armed"])
+        self.assertEqual(set(self.entry.options["approval_catalog"]["entity_permissions"]),{self.eid})
+
+    async def test_group_parameter_fanout(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        async def service(domain,action,data,**kwargs):
+            self.assertEqual((domain,action,data["entity_id"]),("light","turn_on",ids))
+            for mid in ids:
+                attrs=self.states[mid].attributes
+                if "brightness_pct" in data:
+                    attrs["brightness"]=round(data["brightness_pct"]*255/100)
+                elif "color_temp_kelvin" in data:
+                    attrs.update(color_mode="color_temp",color_temp_kelvin=data["color_temp_kelvin"])
+                else:
+                    self.assertIn("xy_color",data)
+                    self.assertNotIn("hs_color",data)
+                    attrs.update(color_mode="xy",xy_color=data["xy_color"])
+        self.hass.services.async_call.side_effect=service
+        with patch.object(m,"xy_target",return_value=(0.135,0.039)):
+            for op,value,phrase,expected in (
+                ("brightness",40,"Dimme Example Light auf 40 Prozent",{"brightness_pct":40}),
+                ("kelvin",3000,"Stelle Example Light auf 3000 Kelvin",{"color_temp_kelvin":3000}),
+                ("color","blau","Stelle Example Light auf blau",{"xy_color":(0.135,0.039)})):
+                with self.subTest(op=op):
+                    self.hass.services.async_call.reset_mock()
+                    reviewed,(seq,pending)=await self.group_challenge(op,value,phrase)
+                    self.assertEqual(reviewed.members,tuple(ids))
+                    self.assertTrue(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+                    self.hass.services.async_call.assert_awaited_once()
+                    self.assertEqual(self.hass.services.async_call.await_args.args,("light","turn_on",{"entity_id":ids,**expected}))
+
+    async def test_group_rejects_drift_and_conflicting_grants(self):
+        ids=self.group_fixture()
+        grants=self.entry.options["approval_catalog"]["entity_permissions"]
+        for reason in ("membership","binding","unavailable","nested","platform","read_only","guard","room","ha_permission"):
+            with self.subTest(reason=reason):
+                mid=ids[1]
+                row=self.registry.entities[mid]
+                state=self.states[mid]
+                bindings=self.entry.options["approval_registry_bindings"]
+                if reason=="membership":
+                    self.state.attributes["entity_id"].append("light.outside")
+                elif reason=="binding":
+                    bindings[mid]="old"
+                elif reason=="unavailable":
+                    state.state="unavailable"
+                elif reason=="nested":
+                    state.attributes["entity_id"]=["light.outside"]
+                elif reason=="platform":
+                    row.platform="switch_as_x"
+                elif reason=="read_only":
+                    grants[mid]={"area":"room","permission":"read"}
+                elif reason=="guard":
+                    grants[mid]={"area":"room","permission":"control","implementation_guard":"special"}
+                elif reason=="room":
+                    row.area_id="other"
+                else:
+                    self.user.permissions.check_entity=lambda eid,policy:eid!=mid or policy!="control"
+                with self.assertRaises(ApprovalError):
+                    await self.reviewed()
+                self.state.attributes["entity_id"]=ids.copy()
+                bindings[mid]="identity"
+                state.state="off"
+                state.attributes.pop("entity_id",None)
+                row.platform="mqtt"
+                row.area_id="room"
+                grants.pop(mid,None)
+                self.user.permissions.check_entity=lambda *args:True
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_group_changed_before_confirmation(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        _,(seq,pending)=await self.group_challenge("brightness",40,"Dimme Example Light auf 40 Prozent")
+        self.states[ids[2]].attributes["brightness"]=200
+        with self.assertRaises(ApprovalError):
+            await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin"))
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_group_rejects_partial_capabilities(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        self.states[ids[1]].state="off"
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"brightness",40)
+        self.states[ids[1]].state="on"
+        self.states[ids[1]].attributes["max_color_temp_kelvin"]=4000
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"kelvin",6000)
+        self.states[ids[1]].attributes["supported_color_modes"]=["hs","color_temp"]
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass,self.entry,"admin",self.eid,"color","rot")
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_group_partial_execution_not_verified_or_retried(self):
+        ids=self.group_fixture()
+        _,(seq,pending)=await self.group_challenge("on",None,"Schalte Example Light ein")
+        async def partial(*args,**kwargs):
+            self.state.state="on"
+            self.states[ids[0]].state="on"
+        self.hass.services.async_call.side_effect=partial
+        with patch.object(m.asyncio,"sleep",new_callable=AsyncMock):
+            self.assertFalse(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")))
+        self.hass.services.async_call.assert_awaited_once()
+        self.assertEqual(self.states[ids[2]].state,"off")
+        self.assertFalse(self.pilot.status()["armed"])
+
+    async def test_xy_state_matches_native_mode(self):
+        self.dimmable()
+        self.state.attributes.update(supported_color_modes=["xy"],color_mode="xy",xy_color=(0.14,0.04))
+        with patch.object(m,"xy_target",return_value=(0.135,0.039)):
+            self.assertTrue(m.matches(self.state,"color","blau"))
+            self.state.attributes["xy_color"]=(0.64,0.33)
+            self.assertFalse(m.matches(self.state,"color","blau"))
+            self.state.attributes["xy_color"]=(0.99,0.99)
+            self.assertFalse(m.matches(self.state,"color","blau"))
+        self.assertEqual(m.color_mode(self.state),"xy")
+
+    async def test_numbered_label_and_raw_identifier(self):
+        self.state.name="1. Example Light"
+        reviewed=await self.reviewed()
+        self.assertEqual(m.command(m.phrases(reviewed)[0]),("1. example light","on"))
+        self.state.name="light.example"
+        with self.assertRaises(ApprovalError):
+            await self.reviewed()
