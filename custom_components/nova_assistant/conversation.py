@@ -21,7 +21,7 @@ from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolv
 from .dynamic_history import parse_dynamic_history
 from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
                         PeriodClarification, historical_followup, aggregation_reply, missing_room,
-                        room_reply, is_room_reply, is_aggregation_reply, normalize)
+                        room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 _LOGGER=logging.getLogger(__name__)
@@ -77,12 +77,7 @@ class NovaConversation(ConversationEntity):
             # Full questions beginning with "in" may be ordinary configured
             # queries. Only reserve explicit room replies or recognized fragments.
             if continuation and is_room_reply(user_input.text) and not isinstance(anchor,Clarification):
-                try:
-                    fragment=room_reply(user_input.text,"temperature")
-                    continuation=(fragment is not None and
-                        any(fragment.area==normalize(label) for p in profiles(self.hass) for label in p.areas))
-                except ApprovalError:
-                    continuation=False
+                continuation=known_room_reply(user_input.text,profiles(self.hass)) and not legacy_exact and scoped_module is None
             followup=None
             history_followup=None
             period_question=None
