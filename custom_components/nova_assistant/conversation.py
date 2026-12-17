@@ -179,12 +179,12 @@ class NovaConversation(ConversationEntity):
                     if language.startswith("de"):
                         value=value.replace(".",",")
                     answer=result.answer or f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
-                    success=True
-                    outcome="success"
                     if options["history"] and request.device is None and request.measurement in ROOM_MEASUREMENTS:
                         # Re-resolve the trusted source, not a model-selected ID.
                         eid=resolve_target(self.hass,parse_catalog(options["approval_catalog"]),request)
                         self.provider.followups.remember(key,token,request,eid,fingerprint)
+                    success=True
+                    outcome="success"
                 except ApprovalError:
                     outcome="unresolved"
                     answer=msg(language,"Keine eindeutige freigegebene Messquelle. Bitte nenne den Raum und gegebenenfalls das Gerät genauer.","No unique approved measurement source. Please specify the room and, if necessary, the device.")
