@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.33 – Phase 5.2: abgeschirmter Licht-Einmal-Pilot
+
+- Separater flüchtiger Admin-Pilot für genau ein registriertes direktes Shelly-Licht und eine Ein-/Aus-Aktion. Kein allgemeiner Schreibzugriff, kein Modellrouting, keine Gruppen/Wrapper oder anderen Geräte.
+- Lokale Vorschau und explizite Freigabe mit Prüf-Digest; 120 Sekunden Freigabefrist, 30 Sekunden Bestätigungsfrist. Erneute Benutzer-/Registry-/Konfigurations-/Zustandsprüfung, einmaliger Serviceaufruf, HA-Zustandsverifikation, kein Retry.
+- Admin-WebSockets für Vorschau, Freigabe, Status und sofortige Sperre. Keine automatische Aktivierung; reale Prüfung separat. Rückfragen mit „Abbrechen“ korrekt beantworten.
+
 ## 0.1.32 – Phase 5: historische Folgefragen und Rückfragen
 
 - Explizite Raumklärung bei ausgewählten aktuellen Messfragen ohne Raum. Historische Folgefragen mit ausdrücklich genanntem Zeitraum und Auswertungsart oder gezielter Rückfrage nach Mittelwert, Minimum oder Maximum.
