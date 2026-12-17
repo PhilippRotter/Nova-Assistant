@@ -12,25 +12,28 @@ class NovaAssistantPanel extends HTMLElement {
   }
   lightSettingsPage(t){
     const sec=this.node('section');sec.append(this.node('h2',t('Lichtsteuerung','Light control')));
-    const note=this.node('p',t('Reguläre Lichtbefehle nur für explizit ausgewählte Geräte und Funktionen. Bestätigung bleibt erforderlich. Keine allgemeine Gerätesteuerung.','Regular light commands only for explicitly selected devices and functions. Confirmation remains required. No general device control.'));note.className='notice';sec.append(note);
+    const note=this.node('p',t('Reguläre Lichtbefehle nur für explizit ausgewählte Benutzer, Geräte und Funktionen. Bestätigung ist standardmäßig aktiv. Effekte bleiben bestätigungspflichtig. Keine allgemeine Gerätesteuerung.','Regular light commands only for explicitly selected users, devices and functions. Confirmation is enabled by default. Effects always require confirmation. No general device control.'));note.className='notice';sec.append(note);
     const status=this.node('p');status.setAttribute('role','status');
     const rows=this.node('div'),actions=this.node('div');actions.className='actions';
-    let snapshot=null,selected={},busy=false,dirty=false;
+    let snapshot=null,selected={},busy=false,dirty=false,subject=null;
     const names={on:t('Einschalten','On'),off:t('Ausschalten','Off'),toggle:t('Umschalten','Toggle'),
       brightness:t('Helligkeit','Brightness'),brightness_step:t('Relativ dimmen','Relative dimming'),
       kelvin:t('Farbtemperatur','Color temperature'),color:t('Farbnamen','Named colors'),rgb:'RGB',
-      effect:t('Effekte','Effects'),transition:t('Übergänge','Transitions')};
+      effect:t('Effekte','Effects'),transition:t('Übergänge','Transitions'),rgbw:'RGBW',rgbww:'RGBWW'};
+    const userSelect=this.pick(sec,t('Benutzer','User'),[['','—']],'',v=>{if(dirty||busy){userSelect.value=subject||'';status.textContent=t('Erst Änderungen speichern oder neu laden.','Save or reload changes first.');return;}subject=v;run(load);});
+    const confirmation=this.field(sec,t('Bestätigung für normale Lichtbefehle erforderlich','Require confirmation for ordinary light commands'),true,()=>{dirty=true;ack.checked=false;refresh();},'checkbox');
     const ack=this.field(sec,t('Ich genehmige ausschließlich die unten ausgewählten Lichtfunktionen.','I approve only the selected light functions.'),false,()=>refresh(),'checkbox');
-    const refresh=()=>{save.disabled=busy||!snapshot||!dirty||!ack.checked;reload.disabled=busy;};
+    const refresh=()=>{save.disabled=busy||!snapshot||!dirty||!ack.checked;reload.disabled=busy;userSelect.disabled=busy;confirmation.disabled=busy;};
     const run=async fn=>{if(busy)return;busy=true;refresh();try{await fn();}catch(e){status.textContent=t('Abgelehnt: ','Rejected: ')+(e.message||String(e));}finally{busy=false;refresh();}};
-    const load=async()=>{snapshot=await this._hass.callWS({type:'nova_assistant/light_inventory'});
+    const load=async()=>{snapshot=await this._hass.callWS({type:'nova_assistant/light_inventory',...(subject?{user_id:subject}:{})});
+      subject=snapshot.user_id;userSelect.replaceChildren();for(const user of snapshot.users||[]){const o=this.node('option',user.name);o.value=user.id;userSelect.append(o);}userSelect.value=subject;confirmation.checked=snapshot.confirmation_required!==false;
       selected=structuredClone(snapshot.targets||{});dirty=false;ack.checked=false;draw();
       status.textContent=snapshot.enabled?t('Reguläres Lichtprofil aktiv.','Regular light profile enabled.'):t('Reguläres Lichtprofil deaktiviert.','Regular light profile disabled.');};
     const reload=this.button(t('Lichtfreigaben laden','Load light permissions'),()=>run(load));
     const save=this.button(t('Auswahl speichern / widerrufen','Save / revoke selection'),()=>run(async()=>{
-      if(!snapshot||!ack.checked)return;
+      if(!snapshot||!ack.checked||snapshot.user_id!==subject)return;
       const targets={};for(const [id,ops] of Object.entries(selected))if(ops.length)targets[id]=[...ops].sort();
-      await this._hass.callWS({type:'nova_assistant/light_regular_save',targets,expected_active:snapshot.catalog_sha256,
+      await this._hass.callWS({type:'nova_assistant/light_regular_save',targets,user_id:subject,confirmation_required:confirmation.checked,expected_active:snapshot.catalog_sha256,
         expected_policy:snapshot.policy_sha256,confirm:'SAVE_EXPLICIT_LIGHT_PROFILE'});
       await load();status.textContent=t('Lichtprofil gespeichert. Keine Geräteaktion ausgeführt.','Light profile saved. No device action executed.');
     }));

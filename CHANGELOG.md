@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.38 – Phase 5.2.2: erweiterte Gruppen- und Benutzersteuerung
+
+- Kombinierte Helligkeits- und Farbparameter sowie explizites Einschalten mit Einstellungen; jede Teilfunktion muss freigegeben sein. Native RGBW/RGBWW-Kanalwerte bei gemeldeter Geräteunterstützung.
+- Unterschiedliche relative Zielhelligkeiten, native Farbmodi und explizit gebundene raumübergreifende Gruppen. Vorab vollständig geprüfte Mitgliederpläne, identische Dienste gebündelt, erneute Prüfung vor weiteren Teilaufrufen, keine Atomaritätszusage oder automatische Wiederholung.
+- Lightener v2: aktuelle explizite Mitglieder-Kennlinien für absolute/relative Gruppenhelligkeit und kombinierte Einstellungen, einschließlich kennlinienbedingter Aus-/Einschaltung. Keine veränderliche Gruppenweiterleitung, unbekannte Konfiguration wird abgelehnt.
+- Getrennte Profile für ausdrücklich ausgewählte aktive HA-Benutzer und optionale Bestätigung normaler Lichtaktionen; Effekte und Test-Blinken bleiben bestätigungspflichtig. Bestehende HA-Rechte, Katalog, Registry und Gruppenbindungen bleiben zwingend. Raumqualifizierte eindeutige Namen/Aliase; keine implizite Raumweiterleitung.
+- Lokale Abnahme der neuen Funktionen und realer Audiokette ausstehend; keine automatische Aktivierung.
+
 ## 0.1.37 – Phase 5.2.2: Lichtfreigabe-Oberfläche und Sonderlicht-Endpunkte
 
 - Admin-Oberfläche unter Freigaben → Lichtsteuerung: aktuelle Gerätefähigkeiten, gemeinsame Gruppeneffekte, Kelvin-Grenzen, explizite Funktionsauswahl, Speichern/Widerrufen mit Konfliktschutz. Keine Aktion beim Speichern.
