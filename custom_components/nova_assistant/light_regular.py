@@ -126,7 +126,7 @@ def capabilities(hass,options,user,eid,grant,row):
             area=(child.area_id or (device.area_id if device else None)) if child else None
             identity=binding(hass,mid)
             if (not child or child.disabled_by is not None or child.platform not in PLATFORMS or not device
-                    or area!=grant.area or not identity or options.get("approval_registry_bindings",{}).get(mid)!=identity
+                    or not area or not identity or options.get("approval_registry_bindings",{}).get(mid)!=identity
                     or (direct and (direct.permission!="control" or direct.guard or direct.members or direct.area!=area))
                     or not user.permissions.check_entity(mid,"read") or not user.permissions.check_entity(mid,"control")):
                 return [],[],None
