@@ -22,6 +22,10 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
+    websocket_api.async_register_command(hass,ws_light_pilot_status)
+    websocket_api.async_register_command(hass,ws_light_pilot_preview)
+    websocket_api.async_register_command(hass,ws_light_pilot_arm)
+    websocket_api.async_register_command(hass,ws_light_pilot_disarm)
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
@@ -829,3 +833,69 @@ async def ws_approval_revoke(hass,connection,message):
                                                "sha256":active_digest(updated)})
     except ApprovalError:
         connection.send_error(message["id"],"invalid_revoke","No matching active entitlement")
+
+
+# First Phase 5.2 increment: a volatile, one-action test gate. Separate
+# from persistent read catalog activation and the general write router.
+@websocket_api.websocket_command({"type":"nova_assistant/light_pilot_status"})
+@websocket_api.async_response
+async def ws_light_pilot_status(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        connection.send_result(message["id"],entry.runtime_data.light_pilot.status())
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_pilot_preview",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
+    vol.Required("operation"):vol.In(["on","off"])})
+@websocket_api.async_response
+async def ws_light_pilot_preview(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_pilot import review
+    from .approvals import ApprovalError
+    try:
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"])
+        connection.send_result(message["id"],{"simulation":True,"entity_id":reviewed.entity,
+            "state":reviewed.before,"operation":reviewed.operation,"label":reviewed.label,
+            "command_de":"Schalte "+reviewed.label+(" ein" if reviewed.operation=="on" else " aus"),
+            "command_en":"Turn "+reviewed.label+" "+reviewed.operation,
+            "sha256":reviewed.digest})
+    except ApprovalError:
+        connection.send_error(message["id"],"pilot_denied","Target, operation, state or permission not eligible")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_pilot_arm",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
+    vol.Required("operation"):vol.In(["on","off"]),
+    vol.Required("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Required("confirm"):vol.In(["ARM_ONE_LIGHT_ACTION"])})
+@websocket_api.async_response
+async def ws_light_pilot_arm(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_pilot import review, ARM_TTL, CONFIRM_TTL
+    from .approvals import ApprovalError
+    pilot=entry.runtime_data.light_pilot
+    try:
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"])
+        if reviewed.digest!=message["expected_review"] or entry.runtime_data.light_pilot is not pilot:
+            raise ApprovalError("Review changed")
+        pilot.enable(connection.user.id,reviewed)
+        connection.send_result(message["id"],{"armed":True,"arm_seconds":ARM_TTL,
+            "confirmation_seconds":CONFIRM_TTL,"action_executed":False})
+    except ApprovalError:
+        connection.send_error(message["id"],"pilot_denied","Review stale, target not eligible or pilot busy")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_pilot_disarm",
+    vol.Required("confirm"):vol.In(["DISARM_LIGHT_PILOT"])})
+@websocket_api.async_response
+async def ws_light_pilot_disarm(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        pilot=entry.runtime_data.light_pilot
+        pilot.clear()
+        connection.send_result(message["id"],pilot.status())
