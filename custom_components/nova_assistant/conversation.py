@@ -1,5 +1,6 @@
 """Native conversation entity. The original HA pipeline remains independent."""
 import logging
+import hashlib
 import time
 from homeassistant.components import conversation
 from homeassistant.components.conversation import ChatLog, ConversationEntity, ConversationInput, ConversationResult
@@ -14,10 +15,11 @@ from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
 from .knowledge import answer_knowledge
-from .approvals import ApprovalError
+from .approvals import ApprovalError, parse_catalog
 from .dynamic_query import parse_request
-from .dynamic_access import read_dynamic, read_dynamic_history, profiles
+from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolve_target
 from .dynamic_history import parse_dynamic_history
+from .followups import is_followup, resolve_followup, ROOM_MEASUREMENTS
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 _LOGGER=logging.getLogger(__name__)
@@ -49,6 +51,11 @@ class NovaConversation(ConversationEntity):
         outcome='unresolved'
         stage='eligibility'
         try:
+            # Consume old context before the first await. Concurrent or
+            # unsuccessful turns must not restore a superseded anchor.
+            key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
+            fingerprint=hashlib.sha256(repr(options).encode()).digest()
+            token,anchor=self.provider.followups.begin(key,fingerprint)
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
             # Recognize configured legacy targets even when permission filtering
@@ -59,8 +66,17 @@ class NovaConversation(ConversationEntity):
             scoped_module=module_scope(user_input.text,module_configured)
             legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
-            key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             pending=self.provider.pending.pop(key)
+            continuation=strict_catalog and is_followup(user_input.text)
+            followup=None
+            if continuation and options["history"] and anchor is not None:
+                try:
+                    catalog=parse_catalog(options["approval_catalog"])
+                    if resolve_target(self.hass,catalog,anchor.request)==anchor.entity_id:
+                        followup=resolve_followup(user_input.text,anchor.request)
+                except ApprovalError:
+                    pass
+            request=followup
             decision=confirmation_answer(user_input.text)
             if decision is not None:
                 stage="confirmation"
@@ -80,7 +96,10 @@ class NovaConversation(ConversationEntity):
                     answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
-            elif (historical:=module_aware_history(user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
+            elif continuation and followup is None:
+                timings["source"]="followup_unresolved"
+                answer=msg(language,"Bitte nenne die Messgröße und den Raum vollständig. Es gibt keinen eindeutigen passenden Gesprächskontext.","Please name the measurement and room explicitly. There is no matching unambiguous conversation context.")
+            elif not continuation and (historical:=module_aware_history(user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="history"
                 timings["routing_seconds"]=0
@@ -111,10 +130,10 @@ class NovaConversation(ConversationEntity):
                     except (Invalid,QualityError):
                         outcome="data_unavailable"
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
-            elif legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
+            elif not continuation and legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
-            elif strict_catalog and not legacy_exact and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
+            elif not continuation and strict_catalog and not legacy_exact and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None:
                 stage="execution"
                 timings["source"]="dynamic_history"
                 timings["routing_seconds"]=0
@@ -137,14 +156,14 @@ class NovaConversation(ConversationEntity):
                 except (ApprovalError, Invalid, QualityError):
                     outcome="data_unavailable"
                     answer=msg(language,"Keine eindeutigen freigegebenen und belastbaren historischen Werte.","No unique approved reliable historical values.")
-            elif (strict_catalog and not legacy_exact and scoped_module is None
+            elif (followup is not None or (strict_catalog and not legacy_exact and scoped_module is None
                   and ((request:=parse_request(user_input.text)) is not None
-                       or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None)):
+                       or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None))):
                 stage="execution"
-                timings["source"]="dynamic_read"
+                timings["source"]="followup_read" if continuation else "dynamic_read"
                 timings["routing_seconds"]=0
                 try:
-                    if parse_request(user_input.text) is None:
+                    if not continuation and parse_request(user_input.text) is None:
                         stage="routing"
                         started=time.monotonic()
                         try:
@@ -162,6 +181,10 @@ class NovaConversation(ConversationEntity):
                     answer=result.answer or f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
                     success=True
                     outcome="success"
+                    if options["history"] and request.device is None and request.measurement in ROOM_MEASUREMENTS:
+                        # Re-resolve the trusted source, not a model-selected ID.
+                        eid=resolve_target(self.hass,parse_catalog(options["approval_catalog"]),request)
+                        self.provider.followups.remember(key,token,request,eid,fingerprint)
                 except ApprovalError:
                     outcome="unresolved"
                     answer=msg(language,"Keine eindeutige freigegebene Messquelle. Bitte nenne den Raum und gegebenenfalls das Gerät genauer.","No unique approved measurement source. Please specify the room and, if necessary, the device.")
