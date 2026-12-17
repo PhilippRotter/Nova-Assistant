@@ -3,6 +3,7 @@ import pathlib
 import sys
 import types
 import unittest
+from enum import IntFlag
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
@@ -14,6 +15,19 @@ from nova_light_pilot_test.approvals import ApprovalError, SCHEMA
 
 
 class PilotTests(unittest.IsolatedAsyncioTestCase):
+    def test_native_intflag_light_features(self):
+        class Features(IntFlag):
+            EFFECT=4
+            FLASH=8
+            TRANSITION=32
+        state=NS(attributes={"supported_features":Features.EFFECT|Features.FLASH|Features.TRANSITION})
+        for bit in (4,8,32):
+            self.assertTrue(settings.feature(state,bit))
+        self.assertFalse(settings.feature(state,16))
+        for invalid in (True,False,-1,"44",44.0,None):
+            state.attributes["supported_features"]=invalid
+            self.assertFalse(settings.feature(state,4))
+
     def setUp(self):
         self.now=100
         self.key=("admin","session","device")
