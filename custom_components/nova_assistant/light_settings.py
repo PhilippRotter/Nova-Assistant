@@ -100,7 +100,7 @@ def extra_command(phrase):
         label,tail=power.groups()
         b=re.fullmatch(r"([0-9]{1,3})(?: prozent| percent|\s*%)",tail)
         k=re.fullmatch(r"([0-9]{1,5}) kelvin",tail)
-        parsed=(label,"brightness",int(b[1])) if b else (label,"kelvin",int(k[1])) if k else extra_command("stelle "+label+" auf "+tail)
+        parsed=(label,"brightness",int(b[1])) if b else (label,"kelvin",int(k[1])) if k else extra_command(("set "+label+" to " if phrase.startswith(("turn ","please turn ")) else "stelle "+label+" auf ")+tail)
         if parsed and len(parsed)==3 and parsed[1] in ("brightness","kelvin","color","rgb","rgbw","rgbww","combined"):
             try:
                 return (label,"on_settings",canonical("on_settings",f"{parsed[1]};{parsed[2]}"))
