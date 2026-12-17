@@ -857,7 +857,7 @@ async def ws_light_pilot_status(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_preview",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww","on_settings"]),
     vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str)})
 @websocket_api.async_response
@@ -884,7 +884,7 @@ async def ws_light_pilot_preview(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_arm",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww","on_settings"]),
     vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str),
     vol.Required("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
