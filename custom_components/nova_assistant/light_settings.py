@@ -12,6 +12,7 @@ NAMED_RGB={
 EN={"rot":"red","grün":"green","blau":"blue","gelb":"yellow","orange":"orange",
     "lila":"purple","rosa":"pink","türkis":"cyan","magenta":"magenta","weiß":"white"}
 DE={v:k for k,v in EN.items()}
+DE['weiss']='weiß'
 OPERATIONS=("on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash")
 COLOR_OPS=frozenset({"color","rgb"})
 # HA LightEntityFeature stable bit assignments: EFFECT=4, FLASH=8, TRANSITION=32.
@@ -101,8 +102,8 @@ def extra_command(phrase):
             return (m[1],op)
         value=m[2]
         if op=="color":
-            whites={"warmweiß":2700,"warm white":2700,"neutralweiß":4000,"neutral white":4000,
-                    "kaltweiß":6000,"cool white":6000}
+            whites={"warmweiss":2700,"warm white":2700,"neutralweiss":4000,"neutral white":4000,
+                    "kaltweiss":6000,"cool white":6000}
             if value in whites:
                 return (m[1],"kelvin",whites[value])
             if DE.get(value,value) not in NAMED_RGB:
