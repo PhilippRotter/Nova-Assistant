@@ -126,6 +126,10 @@ def historical_followup(text, request, now, previous_history=None):
     return HistoricalMeasurement(request,aggregation,window)
 
 
+def is_aggregation_reply(text):
+    return _short(text) and normalize(text) in _AGGREGATIONS
+
+
 def aggregation_reply(text,request,window):
     if not _short(text) or request is None or request.measurement not in ROOM_MEASUREMENTS:
         return None
