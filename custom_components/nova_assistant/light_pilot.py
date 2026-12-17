@@ -296,7 +296,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
             child_binding=binding(hass,mid)
             direct=catalog.entries.get(mid)
             if (not mid.startswith("light.") or child is None or child.disabled_by is not None
-                    or child.platform not in PLATFORMS or child_device is None or child_area!=grant.area
+                    or child.platform not in PLATFORMS or child_device is None or not child_area
                     or child_binding is None or bindings.get(mid)!=child_binding
                     or child_state is None or child_state.state not in {"on","off"}
                     or any(k in child_state.attributes for k in ('entity_id','group_members','members'))
