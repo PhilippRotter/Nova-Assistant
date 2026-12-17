@@ -1,7 +1,7 @@
-"""One-shot, administrator-armed direct light capability pilot.
+"""One-shot, administrator-armed light and flat-group capability pilot.
 
 Separate from the legacy router and read catalogue. No model-selected target,
-no group, no arbitrary service, no persisted write entitlement.
+no inherited individual permission, no arbitrary service, no persisted write entitlement.
 """
 import asyncio
 from dataclasses import dataclass
@@ -12,18 +12,38 @@ import time
 
 from .approvals import ApprovalError, parse_catalog
 from .followups import normalize
-from .approval_activation import binding
+from .approval_activation import binding, group_members_match
 from .const import DEFAULTS
 
 ARM_TTL=120
 CONFIRM_TTL=30
 PLATFORMS=frozenset({'shelly','mqtt','tuya','nanoleaf'})
 OPERATIONS=('on','off','brightness','kelvin','color')
+GROUP_PLATFORMS=frozenset({'group','lightener'})
+MAX_GROUP_MEMBERS=16
 DIM_MODES=frozenset({'brightness','color_temp','hs','xy','rgb','rgbw','rgbww','white'})
 COLORS={'rot':(0,100),'grün':(120,100),'blau':(240,100),'gelb':(60,100),
         'red':(0,100),'green':(120,100),'blue':(240,100),'yellow':(60,100)}
 COLOR_EN={'rot':'red','grün':'green','blau':'blue','gelb':'yellow'}
 COLOR_DE={v:k for k,v in COLOR_EN.items()}
+RGB={'rot':(255,0,0),'grün':(0,255,0),'blau':(0,0,255),'gelb':(255,255,0)}
+
+
+def xy_target(value):
+    # Use Home Assistant's conversion, shared with the service colour semantics.
+    from homeassistant.util.color import color_RGB_to_xy
+    return color_RGB_to_xy(*RGB[COLOR_DE.get(value,value)])
+
+
+def color_mode(state):
+    modes=state.attributes.get('supported_color_modes')
+    if not isinstance(modes,(list,tuple,set)) or any(not isinstance(m,str) for m in modes):
+        return None
+    if 'hs' in modes:
+        return 'hs'
+    if 'xy' in modes:
+        return 'xy'
+    return None
 
 
 def canonical_value(operation,value):
@@ -53,8 +73,11 @@ def phrases(review):
 
 def question(review,language):
     de,en=phrases(review)
+    if review.members:
+        de=de.replace(review.label,review.label+f' (alle {len(review.members)} Leuchten)',1)
+        en=en.replace(review.label,review.label+f' (all {len(review.members)} lights)',1)
     if review.operation in ('on','off'):
-        return f'Soll ich {review.label} '+('einschalten?' if review.operation=='on' else 'ausschalten?') if language.startswith('de') else f'Should I turn {review.label} {review.operation}?'
+        return f'Soll ich {review.label}'+(f' (alle {len(review.members)} Leuchten) ' if review.members else ' ')+('einschalten?' if review.operation=='on' else 'ausschalten?') if language.startswith('de') else f'Should I turn {review.label}'+(f' (all {len(review.members)} lights)' if review.members else '')+f' {review.operation}?'
     return ('Soll ich '+de.removeprefix('Stelle ')+' stellen?') if language.startswith('de') else 'Should I '+en[0].lower()+en[1:]+'?'
 
 
@@ -77,6 +100,14 @@ def matches(state,operation,value):
         k=attrs.get('color_temp_kelvin')
         return attrs.get('color_mode')=='color_temp' and numeric(k) and abs(k-value)<=75
     if operation=='color':
+        if attrs.get('color_mode')=='xy':
+            xy=attrs.get('xy_color')
+            if not isinstance(xy,(list,tuple)) or len(xy)!=2 or not all(numeric(v) and 0<=v<=1 for v in xy) or sum(xy)>1.001:
+                return False
+            target=xy_target(value)
+            # Native device gamut clipping can make the requested colour
+            # unverified. Never report success based on aggregate state.
+            return math.hypot(xy[0]-target[0],xy[1]-target[1])<=0.035
         hs=attrs.get('hs_color')
         if attrs.get('color_mode')!='hs' or not isinstance(hs,(list,tuple)) or len(hs)!=2 or not all(numeric(v) for v in hs):
             return False
@@ -99,7 +130,7 @@ def capability(state,operation,value):
     if operation=='kelvin':
         low,high=a.get('min_color_temp_kelvin'),a.get('max_color_temp_kelvin')
         return 'color_temp' in modes and numeric(low) and numeric(high) and low<=value<=high
-    return operation=='color' and 'hs' in modes
+    return operation=='color' and color_mode(state) is not None
 
 
 
@@ -135,6 +166,8 @@ class Review:
     operation: str
     digest: str
     value: int | str | None = None
+    members: tuple[str,...] = ()
+    color_transport: str | None = None
 
 
 async def review(hass,entry,user_id,eid,operation,value=None):
@@ -160,15 +193,55 @@ async def review(hass,entry,user_id,eid,operation,value=None):
     area=(row.area_id or (device.area_id if device else None)) if row is not None else None
     fingerprint=binding(hass,eid)
     if (catalog.status!="active" or grant is None or grant.permission!="control"
-            or grant.guard or grant.members or row is None or row.disabled_by is not None
-            or row.platform not in PLATFORMS or device is None or area!=grant.area or fingerprint is None
+            or grant.guard or row is None or row.disabled_by is not None
+            or area!=grant.area or fingerprint is None
             or options.get("approval_registry_bindings",{}).get(eid)!=fingerprint
-            or state is None or state.state not in {"on","off"} or not capability(state,operation,value) or matches(state,operation,value)
-            or any(k in state.attributes for k in ('entity_id','group_members','members'))
+            or state is None or state.state not in {"on","off"}
             or (options["exposure"]=="assist" and not async_should_expose(hass,"conversation",eid))):
         raise ApprovalError("Pilot target not permitted or unavailable")
+    members=grant.members
+    bindings=options.get("approval_registry_bindings",{})
+    targets=[]
+    if members:
+        # A reviewed flat group is the sole Nova entitlement. Do not infer
+        # individual grants, or override an explicitly read-only member.
+        if (row.platform not in GROUP_PLATFORMS or not 1<=len(members)<=MAX_GROUP_MEMBERS
+                or not group_members_match(hass,eid,members)):
+            raise ApprovalError("Invalid group membership")
+        for mid in members:
+            child=er.async_get(hass).async_get(mid)
+            child_state=hass.states.get(mid)
+            child_device=dr.async_get(hass).async_get(child.device_id) if child and child.device_id else None
+            child_area=(child.area_id or (child_device.area_id if child_device else None)) if child else None
+            child_binding=binding(hass,mid)
+            direct=catalog.entries.get(mid)
+            if (not mid.startswith("light.") or child is None or child.disabled_by is not None
+                    or child.platform not in PLATFORMS or child_device is None or child_area!=grant.area
+                    or child_binding is None or bindings.get(mid)!=child_binding
+                    or child_state is None or child_state.state not in {"on","off"}
+                    or any(k in child_state.attributes for k in ('entity_id','group_members','members'))
+                    or (direct is not None and (direct.permission!="control" or direct.guard or direct.members or direct.area!=child_area))
+                    or not user.permissions.check_entity(mid,"read")
+                    or not user.permissions.check_entity(mid,"control")
+                    or (options["exposure"]=="assist" and not async_should_expose(hass,"conversation",mid))):
+                raise ApprovalError("Group member not permitted or unavailable")
+            targets.append((mid,child_state,child_binding))
+    else:
+        if (row.platform not in PLATFORMS or device is None
+                or any(k in state.attributes for k in ('entity_id','group_members','members'))):
+            raise ApprovalError("Not a direct light")
+        targets.append((eid,state,fingerprint))
+    if (not all(capability(s,operation,value) for _,s,_ in targets)
+            or all(matches(s,operation,value) for _,s,_ in targets)):
+        raise ApprovalError("Unsupported or already satisfied target")
+    transport=None
+    if operation=="color":
+        modes={color_mode(s) for _,s,_ in targets}
+        if len(modes)!=1 or None in modes:
+            raise ApprovalError("Mixed native colour modes")
+        transport=modes.pop()
     label=normalize(state.name)
-    if (not label or len(label)>100 or not re.fullmatch(r"[\w äöüß()\-]+",label)
+    if (not label or len(label)>100 or not re.fullmatch(r"[\w äöüß()\-]+(?:\.[\w äöüß()\-]+)*",label)
             or re.search(r"\b(?:und|and|dann|then|nicht|not|alle|all)\b",label)):
         raise ApprovalError("Pilot label not supported")
     # Include other registered lights, even denied, disabled or unavailable.
@@ -186,10 +259,14 @@ async def review(hass,entry,user_id,eid,operation,value=None):
         raise ApprovalError("Ambiguous light label")
     # Bind entire current configuration, registry identity and state. No
     # credentials or option values are returned to the caller.
-    attrs=tuple((k,state.attributes.get(k)) for k in ("supported_color_modes","color_mode","brightness","color_temp_kelvin","hs_color","min_color_temp_kelvin","max_color_temp_kelvin"))
-    digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,state.state,
-                                state.last_changed,attrs)).encode()).hexdigest()
-    return Review(eid,label,state.state,operation,digest,value)
+    def snapshot(s):
+        return (s.state,s.last_changed,tuple((k,s.attributes.get(k)) for k in
+            ("supported_color_modes","color_mode","brightness","color_temp_kelvin","hs_color","xy_color",
+             "min_color_temp_kelvin","max_color_temp_kelvin","effect")))
+    snapshots=tuple((mid,identity,snapshot(s)) for mid,s,identity in targets)
+    digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
+                                snapshot(state),members,snapshots,transport)).encode()).hexdigest()
+    return Review(eid,label,state.state,operation,digest,value,members,transport)
 
 
 class Pilot:
@@ -279,20 +356,26 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
         # No await between final policy/state review, consumption and service
         # invocation. One allowed service, one explicit entity; no retry.
         try:
-            data={"entity_id":current.entity}
+            # Freeze exact reviewed leaf IDs. Never delegate fan-out to a
+            # mutable third-party group service. The group is the only
+            # conversational target; leaf permissions are not persisted.
+            data={"entity_id":list(current.members) if current.members else current.entity}
             if current.operation=="brightness":
                 data["brightness_pct"]=current.value
             elif current.operation=="kelvin":
                 data["color_temp_kelvin"]=current.value
             elif current.operation=="color":
-                data["hs_color"]=COLORS[current.value]
+                if current.color_transport=="xy":
+                    data["xy_color"]=xy_target(current.value)
+                else:
+                    data["hs_color"]=COLORS[current.value]
             await hass.services.async_call("light","turn_off" if current.operation=="off" else "turn_on",
                 data,blocking=True,context=context)
         except Exception:
             return False
         for _ in range(10):
-            state=hass.states.get(current.entity)
-            if matches(state,current.operation,current.value):
+            if all(matches(hass.states.get(mid),current.operation,current.value)
+                   for mid in (current.members or (current.entity,))):
                 return True
             await asyncio.sleep(.2)
         return False
