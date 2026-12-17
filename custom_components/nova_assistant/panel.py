@@ -26,6 +26,8 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_light_pilot_preview)
     websocket_api.async_register_command(hass,ws_light_pilot_arm)
     websocket_api.async_register_command(hass,ws_light_pilot_disarm)
+    websocket_api.async_register_command(hass,ws_light_regular_status)
+    websocket_api.async_register_command(hass,ws_light_regular_save)
     websocket_api.async_register_command(hass,ws_models)
     websocket_api.async_register_command(hass,ws_running)
     websocket_api.async_register_command(hass,ws_clear_diagnostics)
@@ -851,7 +853,8 @@ async def ws_light_pilot_status(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_preview",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","kelvin","color"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash"]),
+    vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str)})
 @websocket_api.async_response
 async def ws_light_pilot_preview(hass,connection,message):
@@ -861,11 +864,13 @@ async def ws_light_pilot_preview(hass,connection,message):
     from .light_pilot import review, phrases
     from .approvals import ApprovalError
     try:
-        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"))
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"),message.get("transition"))
         de,en=phrases(reviewed)
         connection.send_result(message["id"],{"simulation":True,"entity_id":reviewed.entity,
             "state":reviewed.before,"operation":reviewed.operation,"label":reviewed.label,
             "value":reviewed.value,"members":list(reviewed.members),"color_transport":reviewed.color_transport,
+            "transition":reviewed.transition,"effective_operation":reviewed.effective_operation,
+            "effective_value":reviewed.effective_value,"effect":reviewed.effect,
             "command_de":de,"command_en":en,
             "sha256":reviewed.digest})
     except ApprovalError:
@@ -874,7 +879,8 @@ async def ws_light_pilot_preview(hass,connection,message):
 
 @websocket_api.websocket_command({"type":"nova_assistant/light_pilot_arm",
     vol.Required("entity_id"):vol.All(str,vol.Length(min=7,max=255)),
-    vol.Required("operation"):vol.In(["on","off","brightness","kelvin","color"]),
+    vol.Required("operation"):vol.In(["on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash"]),
+    vol.Optional("transition"):vol.All(int,vol.Range(min=1,max=10)),
     vol.Optional("value"):vol.Any(int,str),
     vol.Required("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
     vol.Required("confirm"):vol.In(["ARM_ONE_LIGHT_ACTION"])})
@@ -887,7 +893,7 @@ async def ws_light_pilot_arm(hass,connection,message):
     from .approvals import ApprovalError
     pilot=entry.runtime_data.light_pilot
     try:
-        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"))
+        reviewed=await review(hass,entry,connection.user.id,message["entity_id"],message["operation"],message.get("value"),message.get("transition"))
         if reviewed.digest!=message["expected_review"] or entry.runtime_data.light_pilot is not pilot:
             raise ApprovalError("Review changed")
         pilot.enable(connection.user.id,reviewed)
@@ -906,3 +912,47 @@ async def ws_light_pilot_disarm(hass,connection,message):
         pilot=entry.runtime_data.light_pilot
         pilot.clear()
         connection.send_result(message["id"],pilot.status())
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_regular_status"})
+@websocket_api.async_response
+async def ws_light_regular_status(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry:
+        from .light_regular import status
+        connection.send_result(message["id"],status(profile_options(entry)))
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/light_regular_save",
+    vol.Required("targets"):dict,
+    vol.Required("expected_active"):str,
+    vol.Required("expected_policy"):str,
+    vol.Required("confirm"):vol.In(["SAVE_EXPLICIT_LIGHT_PROFILE"])})
+@websocket_api.async_response
+async def ws_light_regular_save(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_regular import build,status,policy_digest,KEY
+    from .approval_activation import active_digest,commit_active
+    from .approval_drafts import draft_store
+    from .approvals import ApprovalError
+    store=draft_store(hass,entry.entry_id)
+    try:
+        async with store.lock:
+            options=profile_options(entry)
+            if (active_digest(options)!=message["expected_active"]
+                    or policy_digest(options)!=message["expected_policy"]):
+                connection.send_error(message["id"],"conflict","Light profile or catalog changed")
+                return
+            policy=build(hass,options,connection.user,message["targets"])
+            if policy is not None and entry.runtime_data.light_pilot.running:
+                raise ApprovalError("Pilot busy")
+            if policy is None:
+                options.pop(KEY,None)
+            else:
+                options[KEY]=policy
+            commit_active(hass,entry,options)
+        connection.send_result(message["id"],status(profile_options(entry)))
+    except ApprovalError:
+        connection.send_error(message["id"],"invalid_light_profile","Light profile rejected")
