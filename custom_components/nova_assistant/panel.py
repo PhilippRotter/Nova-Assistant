@@ -961,7 +961,7 @@ async def ws_light_regular_save(hass,connection,message):
                 raise ApprovalError("Pilot busy")
             store_profile(options,subject_id,policy)
             commit_active(hass,entry,options)
-        connection.send_result(message["id"],status(profile_options(entry)))
+        connection.send_result(message["id"],status(profile_options(entry),subject_id))
     except ApprovalError:
         connection.send_error(message["id"],"invalid_light_profile","Light profile rejected")
 
