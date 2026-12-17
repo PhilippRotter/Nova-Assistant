@@ -121,7 +121,11 @@ class NovaConversation(ConversationEntity):
                         verified=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
                         success=verified
                         outcome="success" if verified else "unverified"
-                        answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht bestätigt. Bitte prüfe das Gerät.","Light action: target state not verified. Please check the device.")
+                        if pilot_pending[2].members:
+                            count=len(pilot_pending[2].members)
+                            answer=msg(language,f"Lichtgruppe: Zielzustand aller {count} Leuchten in Home Assistant bestätigt.",f"Light group: target state verified for all {count} lights in Home Assistant.") if verified else msg(language,"Lichtgruppe: Nicht alle Zielzustände bestätigt. Teiländerungen sind möglich. Bitte prüfe alle Leuchten.","Light group: not all target states verified. Partial changes are possible. Please check all lights.")
+                        else:
+                            answer=msg(language,"Licht: Zielzustand in Home Assistant bestätigt.","Light: target state verified in Home Assistant.") if verified else msg(language,"Lichtaktion: Zielzustand nicht bestätigt. Bitte prüfe das Gerät.","Light action: target state not verified. Please check the device.")
                     except ApprovalError:
                         outcome="policy_rejected"
                         answer=msg(language,"Lichtaktion nicht mehr freigegeben. Keine Aktion ausgeführt.","Light action no longer approved. No action executed.")

@@ -865,7 +865,8 @@ async def ws_light_pilot_preview(hass,connection,message):
         de,en=phrases(reviewed)
         connection.send_result(message["id"],{"simulation":True,"entity_id":reviewed.entity,
             "state":reviewed.before,"operation":reviewed.operation,"label":reviewed.label,
-            "value":reviewed.value,"command_de":de,"command_en":en,
+            "value":reviewed.value,"members":list(reviewed.members),"color_transport":reviewed.color_transport,
+            "command_de":de,"command_en":en,
             "sha256":reviewed.digest})
     except ApprovalError:
         connection.send_error(message["id"],"pilot_denied","Target, operation, state or permission not eligible")

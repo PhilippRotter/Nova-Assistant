@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.35 – Phase 5.2.2: geprüfte Lichtgruppen und XY-Farben
+
+- Vorhandene Steuerfreigaben für explizit gebundene flache native Group-/Lightener-Lichtgruppen werden ausschließlich im Einmal-Pilot berücksichtigt. Alle Mitglieder werden vor Freigabe und Ausführung auf Registry-Identität, effektiven Raum, HA-Rechte, Verfügbarkeit, Fähigkeiten und widersprechende Katalogfreigaben geprüft. Keine individuelle Rechtevererbung.
+- Ein Serviceaufruf auf die eingefrorene geprüfte Mitgliederliste; Bestätigung nennt die Zahl der Leuchten. Zielzustand aller Mitglieder separat prüfen, Teiländerungen bei fehlender Verifikation melden; keine automatische Wiederholung oder Atomaritätszusage.
+- Native XY-Farben über HA-RGB-zu-XY-Konvertierung für Rot/Grün/Blau/Gelb; native HS-Farben bleiben erhalten. Einheitlicher nativer Modus für Gruppen, XY-Toleranz 0,035. Effekte, Wrapper und gemischte Farbmodi bleiben gesperrt.
+- Nummerierte Gerätenamen mit Punkt am Anfang zugelassen; keine rohen Entity-IDs. Keine allgemeinen Schreibrechte oder automatische Pilotfreigabe. Reale Gruppenabnahme separat.
+
 ## 0.1.34 – Phase 5.2.2: erweiterte Einzellichtsteuerung
 
 - Vorhandener Einmal-Pilot unterstützt einzeln registrierte Licht-Endpunkte der Plattformen Shelly, MQTT, Tuya und Nanoleaf; keine Gruppen/Wrapper oder Kamera-Scheinwerfer. Keine automatischen Freigaben.

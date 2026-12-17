@@ -53,6 +53,15 @@ async def wait_ready(session,process):
     raise RuntimeError("HA onboarding readiness timed out")
 
 async def main():
+    # Verify the actual HA colour conversion used by the XY pilot in the
+    # disposable HA image, independent of the unit-test mock.
+    import types
+    package=types.ModuleType("nova_ci_light_pilot")
+    package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
+    sys.modules[package.__name__]=package
+    from nova_ci_light_pilot.light_pilot import xy_target
+    red,green,blue=(xy_target(c) for c in ("rot","grün","blau"))
+    assert red[0]>green[0]>blue[0] and green[1]>red[1]>blue[1],(red,green,blue)
     app=web.Application()
     app.router.add_get("/api/tags",tags)
     app.router.add_post("/api/chat",chat)
