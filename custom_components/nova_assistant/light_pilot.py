@@ -518,7 +518,7 @@ def still_bound(hass,current):
     return True
 
 
-async def remaining_valid(hass,entry,pilot,current,key,remaining):
+async def remaining_valid(hass,entry,pilot,current,key,remaining,generation):
     # All actions prevalidated before the first call. For a heterogeneous
     # group revalidate every not-yet-executed member before subsequent calls.
     from homeassistant.helpers import entity_registry as er
@@ -527,6 +527,7 @@ async def remaining_valid(hass,entry,pilot,current,key,remaining):
     options={**DEFAULTS,**entry.data,**entry.options}
     if (not user or not user.is_active or (not user.is_admin and not current.regular)
             or getattr(entry.runtime_data,"light_pilot",None) is not pilot
+            or pilot.seq!=generation or not pilot.running
             or getattr(entry.state,"value",None)!="loaded"
             or hashlib.sha256(repr(options).encode()).hexdigest()!=current.policy_stamp
             or not still_bound(hass,current)):
@@ -535,7 +536,7 @@ async def remaining_valid(hass,entry,pilot,current,key,remaining):
         from .light_regular import permitted
         if not permitted(options,key[0],current.entity,current.operation,current.value,current.transition):
             return False
-    for mid in {current.entity,*remaining}:
+    for mid in {current.entity,*(mid for mid,_ in current.identities)}:
         row=er.async_get(hass).async_get(mid)
         if (row is None or row.disabled_by is not None
                 or not all(user.permissions.check_entity(mid,p) for p in ("read","control"))
@@ -553,6 +554,7 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
         pilot.clear()
         raise ApprovalError("Pilot target changed")
     pilot.consume(key,seq,pending,current)
+    generation=pilot.seq
     try:
         # Exact pre-reviewed leaf IDs and parameters; combine identical
         # service payloads. Multiple batches are not atomic and never retried.
@@ -564,7 +566,7 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
         try:
             remaining={mid for mid,_,_,_ in current.leaf_plan}
             for index,((action,items),ids) in enumerate(batches.items()):
-                if index and not await remaining_valid(hass,entry,pilot,current,key,remaining):
+                if index and not await remaining_valid(hass,entry,pilot,current,key,remaining,generation):
                     return False
                 data=dict(items)
                 if current.relay:
