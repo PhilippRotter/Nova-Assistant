@@ -413,6 +413,7 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
                     grants[mid]={"area":"room","permission":"control","implementation_guard":"special"}
                 elif reason=="room":
                     row.area_id="other"
+                    bindings[mid]="old-area-identity"
                 else:
                     self.user.permissions.check_entity=lambda eid,policy:eid!=mid or policy!="control"
                 with self.assertRaises(ApprovalError):
@@ -783,3 +784,12 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             self.state.attributes.update(color_mode="rgbw",rgbw_color=data["rgbw_color"])
         self.hass.services.async_call.side_effect=service
         await self.extended_action("rgbw","12,34,56,78","Stelle Example Light auf RGBW 12,34,56,78",{"rgbw_color":(12,34,56,78)})
+
+
+    async def test_explicit_cross_room_group(self):
+        ids=self.group_fixture()
+        self.registry.entities[ids[0]].area_id="other-room"
+        self.entry.options["approval_catalog"]["entity_permissions"][ids[0]]={"area":"other-room","permission":"control"}
+        reviewed=await self.reviewed()
+        self.assertEqual(reviewed.members,tuple(ids))
+        self.hass.services.async_call.assert_not_called()
