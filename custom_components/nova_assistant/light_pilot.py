@@ -12,7 +12,7 @@ import time
 from .approvals import ApprovalError, parse_catalog
 from .followups import normalize
 from .approval_activation import binding
-from .const import DEFAULTS, DOMAIN
+from .const import DEFAULTS
 
 ARM_TTL=120
 CONFIRM_TTL=30
@@ -41,7 +41,7 @@ class Review:
 async def review(hass,entry,user_id,eid,operation):
     """Recheck authenticated admin, active registry-bound control designation,
     direct supported integration, exact unique name and current state."""
-    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import entity_registry as er, device_registry as dr
     from homeassistant.components.homeassistant.exposed_entities import async_should_expose
     user=await hass.auth.async_get_user(user_id) if user_id else None
     if (user is None or not user.is_active or not user.is_admin
@@ -49,17 +49,19 @@ async def review(hass,entry,user_id,eid,operation):
             or not user.permissions.check_entity(eid,"control")):
         raise ApprovalError("Pilot not permitted")
     options={**DEFAULTS,**entry.data,**entry.options}
-    if (options["allow_control"] or options["allow_routines"] or operation not in {"on","off"}
+    if (getattr(entry.state,"value",None)!="loaded" or options["allow_control"] or options["allow_routines"] or operation not in {"on","off"}
             or not eid.startswith("light.") or "approval_catalog" not in options):
         raise ApprovalError("Pilot not permitted")
     catalog=parse_catalog(options["approval_catalog"])
     grant=catalog.entries.get(eid)
     row=er.async_get(hass).async_get(eid)
     state=hass.states.get(eid)
+    device=dr.async_get(hass).async_get(row.device_id) if row is not None and row.device_id else None
+    area=(row.area_id or (device.area_id if device else None)) if row is not None else None
     fingerprint=binding(hass,eid)
     if (catalog.status!="active" or grant is None or grant.permission!="control"
             or grant.guard or grant.members or row is None or row.disabled_by is not None
-            or row.platform!="shelly" or not row.device_id or fingerprint is None
+            or row.platform!="shelly" or device is None or area!=grant.area or fingerprint is None
             or options.get("approval_registry_bindings",{}).get(eid)!=fingerprint
             or state is None or state.state not in {"on","off"} or state.state==operation
             or isinstance(state.attributes.get("entity_id"),(list,tuple,set))
