@@ -16,7 +16,7 @@ def review(hass,options,user,eid):
             or options["allow_control"] or options["allow_routines"]
             or not eid.startswith("light.") or not grant or grant.permission!="control" or grant.guard or grant.members
             or not row or row.platform!="switch_as_x" or row.disabled_by is not None
-            or not row.device_id or not row.config_entry_id):
+            or not row.device_id or not getattr(row,"config_entry_id",None)):
         raise ApprovalError("Wrapper not eligible")
     entry=hass.config_entries.async_get_entry(row.config_entry_id)
     if (entry is None or entry.domain!="switch_as_x" or getattr(entry.state,"value",None)!="loaded"):
@@ -58,5 +58,6 @@ def approved(hass,options,user,eid):
 def preview(hass,options,user,eid):
     reviewed=review(hass,options,user,eid)
     return {"entity_id":eid,"source":reviewed["source"],"sha256":digest(reviewed),
+            "binding_sha256":digest(options.get(KEY,{}).get(eid)),
             "catalog_sha256":reviewed["catalog_sha256"],
             "approved":isinstance(options.get(KEY),dict) and options[KEY].get(eid)==reviewed}
