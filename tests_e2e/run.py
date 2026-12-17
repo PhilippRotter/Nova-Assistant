@@ -494,6 +494,15 @@ template:
                             confirmed=await say("Yes",forbidden["conversation_id"])
                             assert "no pending confirmation" in confirmed["response"]["speech"]["plain"]["speech"].lower(),confirmed
                             assert await light_state()=="off"
+                            for op,value,phrase in (("brightness",40,"Set Nova CI Light to 40 percent brightness"),
+                                ("kelvin",3000,"Set Nova CI Light to 3000 kelvin"),("color","red","Set Nova CI Light to red")):
+                                denied=await command("light_pilot_preview",entity_id=light,operation=op,value=value)
+                                assert not denied["success"],denied
+                                forbidden=await say(phrase)
+                                assert "not approved for the single-action pilot" in forbidden["response"]["speech"]["plain"]["speech"],forbidden
+                                confirmed=await say("Yes",forbidden["conversation_id"])
+                                assert "no pending confirmation" in confirmed["response"]["speech"]["plain"]["speech"].lower(),confirmed
+                                assert await light_state()=="off"
                             assert len(CALLS)==old_calls
                             clarification=await say("How warm is it?")
                             cancelled=await say("Cancel",clarification["conversation_id"])
