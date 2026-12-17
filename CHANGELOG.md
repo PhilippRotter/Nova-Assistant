@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## 0.1.39 – Lichtfähigkeiten: native Feature-Flags
+
+- Akzeptiert ganzzahlige HA-Feature-Flags einschließlich IntFlag-Unterklassen, lehnt boolesche und ungültige Werte weiterhin ab. Korrigiert potenziell falsch abgelehnte Effekte, Übergänge und Pilot-Blitzbefehle. Regressionstest ergänzt; keine automatische Erweiterung bestehender Freigaben. Lokale Abnahme ausstehend.
+
 ## 0.1.38 – Phase 5.2.2: erweiterte Gruppen- und Benutzersteuerung
 
 - Kombinierte Helligkeits- und Farbparameter sowie explizites Einschalten mit Einstellungen; jede Teilfunktion muss freigegeben sein. Native RGBW/RGBWW-Kanalwerte bei gemeldeter Geräteunterstützung.
