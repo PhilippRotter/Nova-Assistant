@@ -500,6 +500,11 @@ template:
                             regular=await command("nova_assistant/light_regular_status")
                             assert regular["success"] and not regular["result"]["enabled"],regular
                             assert regular["result"]["targets"]=={},regular
+                            inventory=await command("nova_assistant/light_inventory")
+                            assert inventory["success"] and not inventory["result"]["enabled"],inventory
+                            assert all(not row["operations"] for row in inventory["result"]["rows"] if row["entity_id"]==light),inventory
+                            wrapper=await command("nova_assistant/light_wrapper_preview",entity_id=light)
+                            assert not wrapper["success"] and wrapper["error"]["code"]=="invalid_light_wrapper",wrapper
                             invalid_profile=await command("nova_assistant/light_regular_save",targets={light:["on"]},
                                 expected_active=regular["result"]["catalog_sha256"],
                                 expected_policy=regular["result"]["policy_sha256"],confirm="SAVE_EXPLICIT_LIGHT_PROFILE")
