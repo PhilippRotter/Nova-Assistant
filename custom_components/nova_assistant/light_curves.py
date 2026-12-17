@@ -40,13 +40,16 @@ def curves(hass,row,members):
 
 
 def translated(points,percent):
+    return translated_raw(points,round(percent*255/100))
+
+
+def translated_raw(points,raw):
     from homeassistant.util.color import value_to_brightness
     # Match installed v2 Lightener's 1..100 -> 1..255 conversion and
     # piecewise-linear interpolation, including its zero/off endpoints.
     mapping={value_to_brightness((1,100),x):0 if y==0 else value_to_brightness((1,100),y) for x,y in points}
     mapping[0]=0
     mapping.setdefault(255,255)
-    raw=round(percent*255/100)
     for (a,c),(b,d) in zip(sorted(mapping.items()),sorted(mapping.items())[1:]):
         if a<raw<=b:
             return round(c+(raw-a)*(d-c)/(b-a))
