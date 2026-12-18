@@ -528,6 +528,8 @@ template:
                                 ("rgbw","12,34,56,78","Set Nova CI Light to RGBW 12,34,56,78"),
                                 ("brightness_step",10,"Brighten Nova CI Light by 10 percent"),
                                 ("effect","bloom","Set Nova CI Light to effect bloom"),
+                                ("effect","color loop","Set Nova CI Light to the effect Color Loop"),
+                                ("effect","pulsieren","Set Nova CI Light to effect Pulsieren"),
                                 ("toggle",None,"Toggle Nova CI Light"),
                                 ("flash","short","Flash Nova CI Light short")):
                                 denied=await command("nova_assistant/light_pilot_preview",entity_id=light,operation=op,**({"value":value} if value is not None else {}))

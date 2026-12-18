@@ -164,7 +164,7 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Der Lichteffekt ist nicht verfügbar oder wurde falsch erkannt. Keine Aktion ausgeführt.","The light effect is unavailable or was not recognized correctly. No action executed.")
                 except ApprovalError:
                     outcome="policy_rejected"
-                    answer=msg(language,"Diese Lichtaktion ist nicht freigegeben oder aktuell nicht möglich.","This light action is not approved or is currently unavailable.")
+                    answer=msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.")
             elif decision is not None:
                 stage="confirmation"
                 timings["source"]="confirmation"
