@@ -25,7 +25,7 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
-from .light_regular import prepare_regular, requires_confirmation, resolve_label, options_for as light_options
+from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
 from .light_settings import EffectUnavailable, effect_name, canonical
 from . import semantic_light
 from .light_pilot import review as review_light
@@ -140,7 +140,8 @@ class NovaConversation(ConversationEntity):
             if (strict_catalog and light_mode!="off" and pilot_seq is None
                     and pilot_pending is None and not pilot.arm and not pilot.running
                     and decision is None and not legacy_exact and not exact_read(user_input.text,module_configured)
-                    and key[0] and key[1]):
+                    and key[0] and key[1]
+                    and (light_request is None or active_policy(options,key[0]) is not None)):
                 exact_eid=resolve_label(self.hass,light_request[0]) if light_request else None
                 unknown_effect=False
                 if exact_eid and light_request[1]=="effect":
@@ -176,7 +177,8 @@ class NovaConversation(ConversationEntity):
             elif semantic_rejected:
                 timings["source"]="semantic_light"
                 outcome="policy_rejected"
-                answer=msg(language,"Das Lichtziel ist nicht eindeutig oder nicht freigegeben. Bitte nenne genau eine Leuchte oder freigegebene Lichtgruppe.","The light target is ambiguous or not approved. Please name one light or approved light group.")
+                answer=(msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.") if light_request is not None else
+                    msg(language,"Das Lichtziel ist nicht eindeutig oder nicht freigegeben. Bitte nenne genau eine Leuchte oder freigegebene Lichtgruppe.","The light target is ambiguous or not approved. Please name one light or approved light group."))
             elif semantic_target is not None:
                 stage="routing"
                 started=time.monotonic()

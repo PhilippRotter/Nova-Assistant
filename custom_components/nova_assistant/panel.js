@@ -15,6 +15,7 @@ class NovaAssistantPanel extends HTMLElement {
     sec.append(this.node('p',t('Exakte Befehle bleiben unverändert. KI-Vorschläge nutzen ausschließlich Ihre freigegebenen Leuchten. Effekte und unsichere Vorschläge erfordern eine Bestätigung.','Exact commands are unchanged. AI proposals use only your approved lights. Effects and uncertain proposals require confirmation.')));
     let current=this.data.options.semantic_lighting||'shadow',savedHint=this.data.options.semantic_light_hint||'';
     const selector=this.pick(sec,t('KI-Lichtmodus','AI lighting mode'),[['off',t('Aus – nur exakte Befehle','Off – exact commands only')],['shadow',t('Simulation – keine KI-Geräteaktion','Shadow – no AI device action')],['active',t('Aktiv – geprüftes KI-Sprachverständnis','Active – validated AI interpretation')]],current,()=>{});
+    selector.setAttribute('aria-label',t('KI-Lichtmodus','AI lighting mode'));
     const hint=this.field(sec,t('Optionale lokale Sprachhinweise (max. 600 Zeichen)','Optional local language guidance (max 600 characters)'),savedHint,()=>{},'textarea');hint.maxLength=600;
     const status=this.node('p');status.setAttribute('role','status');
     const save=this.button(t('Sprachmodus speichern','Save language mode'),async()=>{
