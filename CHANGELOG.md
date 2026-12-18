@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.41 – Lichtsteuerung: gesprochene Effektnamen
+
+- Effektbefehle akzeptieren optionale Artikel sowie ausgewählte eindeutige deutsche Namen und getrennt gesprochene englische Standard-Effektnamen. Exakte Gerätenamen werden bevorzugt, keine unscharfe Zuordnung von Transkriptionsfehlern.
+- Jede Leuchte muss denselben eindeutigen nativen Gruppeneffekt melden. Verifikation nutzt den tatsächlich gesendeten Effekt; unzulässige oder unbekannte Effekte bleiben gesperrt und erhalten eine verständliche Rückmeldung. Bestätigungspflicht, bestehende Benutzerprofile und normale Lichtbefehle bleiben unverändert.
+- Regressionstests für Sprachvarianten, Gerätefähigkeiten, Gruppen, Bestätigung und Fehltranskriptionen. Reale Sprach-/Effekt-Abnahme ausstehend.
+
 ## 0.1.40 – Lichtaktionen: differenzierte Ausführungsrückmeldungen
 
 - Unterscheidet bestätigte Zielzustände, von Home Assistant angenommene Effekt-/Blitzbefehle ohne verifizierbare Rückmeldung, unbestätigte Zielzustände und fehlgeschlagene Dienstaufrufe. Keine Erfolgsmeldung bei fehlender Gerätebestätigung.

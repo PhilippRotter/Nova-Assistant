@@ -15,6 +15,25 @@ DE={v:k for k,v in EN.items()}
 DE['weiss']='weiß'
 OPERATIONS=("on","off","brightness","brightness_step","kelvin","color","rgb","effect","toggle","flash","combined","rgbw","rgbww","on_settings")
 COLOR_OPS=frozenset({"color","rgb"})
+
+# Explicit spoken variants of standard Zigbee effects. Never fuzzy-match
+# recognition errors or invent effects. Native advertised names take precedence.
+EFFECT_ALIASES={
+    "pulsieren":"breathe","atmen":"breathe","pulseffekt":"breathe",
+    "color loop":"colorloop","colour loop":"colorloop","colourloop":"colorloop",
+    "farbwechsel":"colorloop","farbkreis":"colorloop","farbschleife":"colorloop",
+    "blinken":"blink",
+    "bestätigungssignal":"okay","bestätigung":"okay",
+    "channel change":"channel_change","kanalwechsel":"channel_change",
+    "finish effect":"finish_effect","effekt sanft beenden":"finish_effect",
+    "stop effect":"stop_effect","effekt sofort beenden":"stop_effect",
+    "stop colorloop":"stop_colorloop","stop color loop":"stop_colorloop",
+    "stop colour loop":"stop_colorloop","farbwechsel stoppen":"stop_colorloop",
+}
+
+class EffectUnavailable(ApprovalError):
+    """The already authorized light does not advertise an unambiguous effect."""
+
 # HA LightEntityFeature stable bit assignments: EFFECT=4, FLASH=8, TRANSITION=32.
 def feature(state,bit):
     flags=state.attributes.get("supported_features",0)
@@ -85,6 +104,12 @@ def effect_name(state,value):
     if not isinstance(items,(list,tuple)):
         return None
     matches=[x for x in items if isinstance(x,str) and normalize(x)==value]
+    if matches:
+        return matches[0] if len(matches)==1 else None
+    alias=EFFECT_ALIASES.get(value)
+    if alias is None:
+        return None
+    matches=[x for x in items if isinstance(x,str) and normalize(x)==alias]
     return matches[0] if len(matches)==1 else None
 
 def transition_value(value):
@@ -132,8 +157,8 @@ def extra_command(phrase):
         (r"(?:bitte )?setze (.+) auf rgb ([0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3})","rgb"),
         (r"(?:please )?set (.+) to rgb ([0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3})","rgb"),
         (r"(?:bitte )?stelle (.+) auf rgb ([0-9]{1,3}\s*,\s*[0-9]{1,3}\s*,\s*[0-9]{1,3})","rgb"),
-        (r"(?:bitte )?stelle (.+) auf effekt (.+)","effect"),
-        (r"(?:please )?set (.+) to effect (.+)","effect"),
+        (r"(?:bitte )?(?:stelle|setze) (.+) auf (?:den |einen )?effekt (.+)","effect"),
+        (r"(?:please )?set (.+) to (?:the )?effect (.+)","effect"),
         (r"(?:bitte )?dimme (.+) um ([0-9]{1,3}) prozent dunkler","down"),
         (r"(?:bitte )?mache (.+) um ([0-9]{1,3}) prozent heller","up"),
         (r"(?:please )?dim (.+) by ([0-9]{1,3}) percent","down"),

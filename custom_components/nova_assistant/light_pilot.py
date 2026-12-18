@@ -337,11 +337,16 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
         if curve_stamp and state.state=='on' and s.state=='off' and curve_brightness is not None and any(x!=y for x,y in points):
             logical=state.attributes.get('brightness')
             allow_off=allow_off or (numeric(logical) and 1<=logical<=255 and curves.translated_raw(points,round(logical))==0)
+        effect=next((settings.effect_name(s,v) for op,v in ops if op=='effect'),None)
+        if any(op=='effect' for op,v in ops) and effect is None:
+            raise settings.EffectUnavailable('Unknown or ambiguous light effect')
         if not all(capability(s,op,v,allow_off=allow_off) for op,v in ops):
             raise ApprovalError('Unsupported target capability')
         modes=[color_mode(s) for op,v in ops if op in settings.COLOR_OPS]
         transport=modes[0] if modes else None
-        effect=next((settings.effect_name(s,v) for op,v in ops if op=='effect'),None)
+        # Freeze the advertised native effect for verification as well as dispatch.
+        if effect is not None:
+            ops=tuple((op,normalize(effect)) if op=='effect' else (op,v) for op,v in ops)
         # Apply the exact configured curve to a logical group brightness.
         if any(x!=y for x,y in points):
             b=next((v for op,v in ops if op=='brightness'),None)
@@ -355,6 +360,8 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
             if operation not in ('on','off','toggle') and not permitted(options,user_id,eid,power,None):
                 raise ApprovalError('Mapped power change requires switching permission')
         leaf_plan.append((mid,ops,transport,effect))
+    if operation=='effect' and len({normalize(effect) for _,_,_,effect in leaf_plan})!=1:
+        raise settings.EffectUnavailable('No common native group effect')
     if all(all(matches(s,op,v) for op,v in ops) for (_,s,_),(_,ops,_,_) in zip(targets,leaf_plan)):
         raise ApprovalError("Already satisfied target")
     if operation=='brightness_step':

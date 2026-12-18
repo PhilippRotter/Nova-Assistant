@@ -536,6 +536,69 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
         self.state.attributes.update(supported_features=4,effect_list=["Warm Waves","Bloom"])
         await self.extended_action("effect","Warm Waves","Stelle Example Light auf Effekt warm waves",{"effect":"Warm Waves"})
 
+    def test_spoken_effect_variants(self):
+        for phrase,value in (
+            ("Stelle indirekt Wohnzimmer auf den Effekt Breathe.","breathe"),
+            ("Stelle indirekt Wohnzimmer auf Effekt Color Loop.","color loop"),
+            ("Bitte setze indirekt Wohnzimmer auf den Effekt Pulsieren.","pulsieren"),
+            ("Stelle indirekt Wohnzimmer auf Effekt Farbwechsel.","farbwechsel"),
+            ("Set indirekt Wohnzimmer to the effect Color Loop.","color loop"),
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(m.command(phrase),("indirekt wohnzimmer","effect",value))
+        for phrase in ("Was ist der Effekt Breathe?",
+                       "Stelle indirekt Wohnzimmer auf den Effekt Breathe und ausschalten",
+                       "Stelle indirekt Wohnzimmer nicht auf den Effekt Breathe"):
+            parsed=m.command(phrase)
+            # Negated or compound targets cannot resolve to the exact approved light.
+            self.assertTrue(parsed is None or parsed[0]!="indirekt wohnzimmer")
+        state=NS(attributes={"supported_features":4,"effect_list":list(set(settings.EFFECT_ALIASES.values()))})
+        for alias,native in settings.EFFECT_ALIASES.items():
+            self.assertEqual(settings.effect_name(state,alias),native)
+        self.assertIsNone(settings.effect_name(state,"pre"))
+        state.attributes["effect_list"]=["colorloop","Color Loop"]
+        self.assertEqual(settings.effect_name(state,"color loop"),"Color Loop")
+        state.attributes["effect_list"]=["breathe","BREATHE"]
+        self.assertIsNone(settings.effect_name(state,"pulsieren"))
+
+    async def test_spoken_effect_regular_group_confirmed(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        for mid in ids:
+            self.states[mid].attributes.update(supported_features=4,effect_list=["breathe","colorloop"],effect=None)
+        self.entry.options[regular.KEY]=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,
+            {self.eid:["effect"]},confirmation_required=False)
+        self.pilot.begin(self.key)
+        reviewed=await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,
+            m.command("Stelle Example Light auf den Effekt Pulsieren"))
+        self.assertTrue(regular.requires_confirmation(m.DEFAULTS|self.entry.options,"admin",reviewed))
+        self.assertEqual(reviewed.effect,"breathe")
+        self.hass.services.async_call.assert_not_called()
+        async def service(domain,action,data,**kwargs):
+            self.assertEqual((domain,action,data),("light","turn_on",{"entity_id":ids,"effect":"breathe"}))
+            for mid in ids:
+                self.states[mid].attributes["effect"]="breathe"
+        self.hass.services.async_call.side_effect=service
+        seq,pending=self.pilot.begin(self.key)
+        self.assertIs(await m.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")),m.ExecutionResult.VERIFIED)
+        self.hass.services.async_call.assert_awaited_once()
+
+    async def test_spoken_effect_unsupported_and_mixed_rejected(self):
+        ids=self.group_fixture()
+        self.group_on(ids)
+        for mid in ids:
+            self.states[mid].attributes.update(supported_features=4,effect_list=["breathe","colorloop"])
+        self.entry.options[regular.KEY]=regular.build(self.hass,m.DEFAULTS|self.entry.options,self.user,
+            {self.eid:["effect"]},confirmation_required=False)
+        for phrase in ("Stelle Example Light auf Effekt Pre","Stelle Example Light auf den Effekt Pulsieren"):
+            self.pilot.begin(self.key)
+            if "Pulsieren" in phrase:
+                self.states[ids[0]].attributes["effect_list"]=["Pulsieren","colorloop"]
+            with self.assertRaises(settings.EffectUnavailable):
+                await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,m.command(phrase))
+            self.assertFalse(self.pilot.status()["confirmation_pending"])
+        self.hass.services.async_call.assert_not_called()
+
     async def test_effect_missing_report_is_sent_not_verified(self):
         for report,expected in ((None,m.ExecutionResult.SENT),("Other",m.ExecutionResult.UNVERIFIED),("Bloom",m.ExecutionResult.VERIFIED)):
             with self.subTest(report=report):
