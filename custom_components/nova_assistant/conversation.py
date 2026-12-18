@@ -26,6 +26,7 @@ from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
+from .light_settings import EffectUnavailable
 _LOGGER=logging.getLogger(__name__)
 
 def light_feedback(result,reviewed,language):
@@ -158,9 +159,12 @@ class NovaConversation(ConversationEntity):
                         stage="execution"
                         result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
                         success,outcome,answer=light_feedback(result,reviewed,language)
+                except EffectUnavailable:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Der Lichteffekt ist nicht verfügbar oder wurde falsch erkannt. Keine Aktion ausgeführt.","The light effect is unavailable or was not recognized correctly. No action executed.")
                 except ApprovalError:
                     outcome="policy_rejected"
-                    answer=msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.")
+                    answer=msg(language,"Diese Lichtaktion ist nicht freigegeben oder aktuell nicht möglich.","This light action is not approved or is currently unavailable.")
             elif decision is not None:
                 stage="confirmation"
                 timings["source"]="confirmation"
