@@ -7,7 +7,7 @@ OUTCOMES = frozenset({
     "success", "unresolved", "policy_rejected", "data_unavailable",
     "invalid_output", "timeout", "connection_error", "execution_error",
     "confirmation_required", "cancelled", "no_pending_confirmation",
-    "unverified", "command_sent", "partial_success", "legacy_unknown",
+    "unverified", "command_sent", "simulation", "partial_success", "legacy_unknown",
 })
 
 # Only exact, known internal error messages; never store the exception text.

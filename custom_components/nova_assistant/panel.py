@@ -26,6 +26,8 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_light_pilot_preview)
     websocket_api.async_register_command(hass,ws_light_pilot_arm)
     websocket_api.async_register_command(hass,ws_light_pilot_disarm)
+    websocket_api.async_register_command(hass,ws_semantic_light_mode)
+    websocket_api.async_register_command(hass,ws_semantic_light_preview)
     websocket_api.async_register_command(hass,ws_light_regular_status)
     websocket_api.async_register_command(hass,ws_light_regular_save)
     websocket_api.async_register_command(hass,ws_light_inventory)
@@ -1064,3 +1066,59 @@ async def ws_light_wrapper_revoke(hass,connection,message):
         connection.send_result(message["id"],{"bound":False,"entity_id":eid})
     except ApprovalError:
         connection.send_error(message["id"],"invalid_light_wrapper","Relay revocation rejected; reload")
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/semantic_light_mode",
+    vol.Required("mode"):vol.In(["off","shadow","active"]),
+    vol.Required("expected_mode"):vol.In(["off","shadow","active"]),
+    vol.Optional("hint"):vol.All(str,vol.Length(max=600)),
+    vol.Optional("expected_hint"):vol.All(str,vol.Length(max=600)),
+    vol.Required("confirm"):vol.In(["SET_SEMANTIC_LIGHT_MODE"])})
+@websocket_api.async_response
+async def ws_semantic_light_mode(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .semantic_light import mode
+    from .approval_activation import commit_active
+    options=profile_options(entry)
+    if mode(options)!=message["expected_mode"] or entry.runtime_data.light_pilot.running:
+        connection.send_error(message["id"],"conflict","Lighting mode changed or action running")
+        return
+    if "hint" in message:
+        if message.get("expected_hint")!=options.get("semantic_light_hint",""):
+            connection.send_error(message["id"],"conflict","Language guidance changed")
+            return
+        if not all(c.isprintable() or c=="\n" for c in message["hint"]):
+            connection.send_error(message["id"],"invalid_hint","Invalid language guidance")
+            return
+        options["semantic_light_hint"]=message["hint"]
+    options["semantic_lighting"]=message["mode"]
+    commit_active(hass,entry,options)
+    connection.send_result(message["id"],{"mode":mode(options),"restart_required":False})
+
+
+@websocket_api.websocket_command({"type":"nova_assistant/semantic_light_preview",
+    vol.Required("text"):vol.All(str,vol.Length(max=240)),
+    vol.Optional("reference"):vol.All(str,vol.Length(min=1,max=240))})
+@websocket_api.async_response
+async def ws_semantic_light_preview(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .semantic_light import preview,compare_transcript
+    from .approvals import ApprovalError
+    import time
+    started=time.monotonic()
+    try:
+        if "reference" in message:
+            result=await compare_transcript(hass,entry,entry.runtime_data,connection.user.id,message["reference"],message["text"])
+        else:
+            result=await preview(hass,entry,entry.runtime_data,connection.user.id,message["text"])
+        connection.send_result(message["id"],{"simulation":True,"seconds":round(time.monotonic()-started,3),**result})
+    except ApprovalError:
+        connection.send_result(message["id"],{"simulation":True,"source":"rejected"})
+    except TimeoutError:
+        connection.send_result(message["id"],{"simulation":True,"source":"timeout"})
+    except Exception:
+        connection.send_error(message["id"],"preview_failed","Lighting preview unavailable")

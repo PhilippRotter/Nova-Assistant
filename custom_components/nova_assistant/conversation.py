@@ -25,8 +25,10 @@ from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
-from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
-from .light_settings import EffectUnavailable
+from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
+from .light_settings import EffectUnavailable, effect_name, canonical
+from . import semantic_light
+from .light_pilot import review as review_light
 _LOGGER=logging.getLogger(__name__)
 
 def light_feedback(result,reviewed,language):
@@ -76,6 +78,7 @@ class NovaConversation(ConversationEntity):
             key=(user_input.context.user_id if user_input.context else None,chat_log.conversation_id,user_input.device_id)
             fingerprint=hashlib.sha256(repr(options).encode()).digest()
             token,anchor=self.provider.followups.begin(key,fingerprint)
+            light_token,light_anchor=self.provider.light_context.begin(key,fingerprint)
             pilot=self.provider.light_pilot
             pilot_seq,pilot_pending=pilot.begin(key)
             pilot_generation=pilot.seq
@@ -128,6 +131,34 @@ class NovaConversation(ConversationEntity):
                 # A cancel or unrelated owner turn discards the one-shot arm.
                 pilot.clear()
             light_request=light_command(user_input.text) if strict_catalog else None
+            # The semantic route may recover a malformed exact target or an
+            # unrecognized effect, but never a denied permission or a failed
+            # service. Exact working commands and armed pilots take priority.
+            semantic_target=None
+            semantic_rejected=False
+            light_mode=semantic_light.mode(options)
+            if (strict_catalog and light_mode!="off" and pilot_seq is None
+                    and pilot_pending is None and not pilot.arm and not pilot.running
+                    and decision is None and not legacy_exact and not exact_read(user_input.text,module_configured)
+                    and key[0] and key[1]
+                    and (light_request is None or active_policy(options,key[0]) is not None)):
+                exact_eid=resolve_label(self.hass,light_request[0]) if light_request else None
+                unknown_effect=False
+                if exact_eid and light_request[1]=="effect":
+                    try:
+                        grant=parse_catalog(options["approval_catalog"]).entries.get(exact_eid)
+                        ids=grant.members if grant and grant.members else (exact_eid,)
+                        value=canonical("effect",light_request[2])
+                        unknown_effect=any(not (st:=self.hass.states.get(eid)) or
+                            effect_name(st,value) is None for eid in ids)
+                    except ApprovalError:
+                        pass
+                if not light_request or not exact_eid or unknown_effect:
+                    try:
+                        semantic_target=semantic_light.candidate(self.hass,options,key[0],user_input.text,
+                            light_anchor if options["history"] else None)
+                    except ApprovalError:
+                        semantic_rejected=True
             if pilot_pending is not None and decision is not None:
                 timings["source"]="light_pilot"
                 if not decision:
@@ -138,9 +169,50 @@ class NovaConversation(ConversationEntity):
                     try:
                         result=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
                         success,outcome,answer=light_feedback(result,pilot_pending[2],language)
+                        if success and options["history"]:
+                            self.provider.light_context.remember(key,light_token,fingerprint,pilot_pending[2])
                     except ApprovalError:
                         outcome="policy_rejected"
                         answer=msg(language,"Lichtaktion nicht mehr freigegeben. Keine Aktion ausgeführt.","Light action no longer approved. No action executed.")
+            elif semantic_rejected:
+                timings["source"]="semantic_light"
+                outcome="policy_rejected"
+                answer=(msg(language,"Diese Lichtaktion ist nicht für den Einzeltest freigegeben.","This light action is not approved for the single-action pilot.") if light_request is not None else
+                    msg(language,"Das Lichtziel ist nicht eindeutig oder nicht freigegeben. Bitte nenne genau eine Leuchte oder freigegebene Lichtgruppe.","The light target is ambiguous or not approved. Please name one light or approved light group."))
+            elif semantic_target is not None:
+                stage="routing"
+                started=time.monotonic()
+                timings["source"]="semantic_light_shadow" if light_mode=="shadow" else "semantic_light"
+                try:
+                    proposal=await semantic_light.propose(self.hass,self.entry,self.provider,key[0],user_input.text,semantic_target)
+                    timings["routing_seconds"]=time.monotonic()-started
+                    if proposal is None:
+                        answer=msg(language,"Welche Lichtaktion genau? Bitte nenne den gewünschten Wert oder Effekt.","Which lighting action? Please specify the value or effect.")
+                    elif options!=light_options(self.entry) or pilot_generation!=pilot.seq or pilot.arm or pilot.running:
+                        raise ApprovalError("Lighting context changed")
+                    elif light_mode=="shadow":
+                        reviewed=await review_light(self.hass,self.entry,key[0],semantic_target.entity,
+                            proposal.operation,proposal.value,proposal.transition,regular=True)
+                        outcome="simulation"
+                        answer=msg(language,"Simulation – keine Aktion. ","Simulation – no action. ")+light_question(reviewed,language)
+                    else:
+                        reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,
+                            proposal.parsed,expected_entity=semantic_target.entity)
+                        if not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed):
+                            answer=light_question(reviewed,language)
+                            outcome="confirmation_required"
+                        else:
+                            seq,immediate=pilot.begin(key)
+                            stage="execution"
+                            result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
+                            success,outcome,answer=light_feedback(result,reviewed,language)
+                            if success and options["history"]:
+                                self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
+                except ApprovalError:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Die Lichtaktion konnte nicht eindeutig und sicher zugeordnet werden. Bitte nenne Leuchte und gewünschten Wert oder Effekt.","The light action could not be resolved safely. Please name the light and desired value or effect.")
+                finally:
+                    timings.setdefault("routing_seconds",time.monotonic()-started)
             elif light_request is not None:
                 timings["source"]="light_pilot"
                 timings["routing_seconds"]=0
@@ -159,6 +231,8 @@ class NovaConversation(ConversationEntity):
                         stage="execution"
                         result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
                         success,outcome,answer=light_feedback(result,reviewed,language)
+                        if success and options["history"]:
+                            self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
                 except EffectUnavailable:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Lichteffekt ist nicht verfügbar oder wurde falsch erkannt. Keine Aktion ausgeführt.","The light effect is unavailable or was not recognized correctly. No action executed.")

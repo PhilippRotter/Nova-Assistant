@@ -27,6 +27,7 @@ class SemanticQueryTest(unittest.TestCase):
                                    self.profiles),Request("temperature","example room",floor="first"))
         self.assertEqual(candidate("Ist es im Example Room gerade warm?",self.profiles),Request("temperature","example room"))
         self.assertEqual(candidate("Sag mir bitte, wie viele Grad wir im Example Room haben",self.profiles),Request("temperature","example room"))
+        self.assertEqual(candidate("Könntest du mir bitte sagen wie warm es im Example Room gerade ist?",self.profiles), Request("temperature","example room"))
         self.assertIsNone(candidate("How much solar energy now?",self.profiles))
         self.assertIsNone(candidate("Set temperature in Example Room",self.profiles))
         for text in ("Tell me the temperature in Example Room yesterday",

@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.42 – Phase 5.3: Sprachverständnis und Audioprüfung
+
+- Exakte Lichtbefehle bleiben schnell und unverändert. Ein optionaler KI-Zweitpfad interpretiert freie Wortstellung, gesprochene Werte und eindeutige Namensvarianten anhand eines lokal gebundenen Lichtziels und eines begrenzten, strikt validierten Operationsschemas. Kein Modellzugriff auf Dienste oder rohe Entitäts-IDs.
+- Start im Simulationsmodus; der Administrator kann aus, Simulation oder aktiv sowie kurze lokale Sprachhinweise ohne Home-Assistant-Neustart umschalten. Unklare Namensvarianten, Parameterkombinationen und Effekte benötigen eine Bestätigung; gewöhnliche eindeutig belegte Befehle behalten die individuelle Bestätigungseinstellung. Keine neuen Rechte.
+- Einmaliger, benutzer-/gesprächs-/gerätegebundener Lichtkontext für eindeutige Folgeanfragen nach verifiziertem Erfolg; keine Übertragung auf andere Nutzer oder Geräte. Mehrdeutige, nicht freigegebene, negierte, zeitversetzte oder nicht belegte Aktionen werden abgelehnt.
+- Lokale Transkript-/Sollsatz-Simulation mit Wortfehlerrate, Routingvergleich, Laufzeit und fehlenden Transkripten. Keine Geräteaktion, kein Export oder Speichern der Testtexte. Allgemeine Messabfragen akzeptieren zusätzliche höfliche Formulierungen bei weiterhin eindeutiger lokaler Quelle.
+- Offline-Regressionssuite und HA-/Browser-Prüfungen erweitert. Reale Modell-, Audio- und Geräteabnahme bleibt offen. Whisper-Serverparameter werden erst nach einem Audio-A/B-Basistest angepasst.
+
 ## 0.1.41 – Lichtsteuerung: gesprochene Effektnamen
 
 - Effektbefehle akzeptieren optionale Artikel sowie ausgewählte eindeutige deutsche Namen und getrennt gesprochene englische Standard-Effektnamen. Exakte Gerätenamen werden bevorzugt, keine unscharfe Zuordnung von Transkriptionsfehlern.
