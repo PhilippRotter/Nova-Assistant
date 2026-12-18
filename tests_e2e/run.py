@@ -496,6 +496,15 @@ template:
                             assert len(CALLS)==n_calls+1 and "sensor.nova_ci" not in json.dumps(CALLS[-1]),CALLS[-1]
                             # A real template light must never qualify for the
                             # direct Shelly pilot, even with a control designation.
+                            # Semantic mode can change without restarting HA, but
+                            # cannot authorize a template light or send a service.
+                            sm=await command("nova_assistant/semantic_light_mode",mode="active",expected_mode="shadow",confirm="SET_SEMANTIC_LIGHT_MODE")
+                            assert sm["success"] and sm["result"]=={"mode":"active","restart_required":False},sm
+                            rejected=await command("nova_assistant/semantic_light_preview",text="Could you turn Nova CI Light on?")
+                            assert rejected["success"] and rejected["result"]["source"]=="rejected",rejected
+                            sm=await command("nova_assistant/semantic_light_mode",mode="shadow",expected_mode="active",confirm="SET_SEMANTIC_LIGHT_MODE")
+                            assert sm["success"],sm
+                            assert await light_state()=="off"
                             pilot=await command("nova_assistant/light_pilot_status")
                             assert pilot["success"] and pilot["result"]=={"armed":False,"confirmation_pending":False,"running":False},pilot
                             preview=await command("nova_assistant/light_pilot_preview",entity_id=light,operation="on")

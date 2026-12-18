@@ -1,0 +1,41 @@
+# Phase 5.3 – Sprachverständnis statt vollständiger Satzlisten
+
+## 5.3.1 Baseline und Diagnose
+0.1.41 bleibt als exakter Schnellpfad erhalten. Nova wird in 0.1.42 zunächst im Modus **Simulation** installiert: freie KI-Lichtbefehle werden interpretiert und live geprüft, aber lösen keinen Dienstaufruf aus. Exakte bereits freigegebene Befehle funktionieren weiterhin produktiv. Das Testlabor simuliert auch exakte Befehle ohne Geräteaktion. Zur Aussage über echte Geräteausführung ist die vorhandene Zustandsprüfung bzw. visuelle Beobachtung erforderlich.
+
+Im Testlabor unter „Sprachverständnis · Licht“ den gesprochenen Sollsatz und das erkannte Transkript aus Assist-Debug eingeben; bei fehlendem Transkript die zweite Eingabe leer lassen. Erfasst werden Wortfehler (Levenshtein-Editierabstand, Wortfehlerrate kann über 100 % liegen), Ziel, Operation, Parameter, Routingquelle und Dauer. Auch bei unterschiedlichen Wörtern kann die Bedeutung übereinstimmen. Fehlschläge des Sollsatzes sind zunächst Routing-/Freigabe-/Zustandsfragen; bei korrektem Sollsatz und abweichender Transkriptbedeutung die Audiokette untersuchen. Nicht automatisch aus einem Wortfehler auf eine konkrete akustische Ursache schließen. Die Vorschau sendet ausschließlich Text an den konfigurierten lokalen Modelladapter, speichert keine Testtexte und steuert keine Geräte.
+
+## 5.3.2 Begrenzter KI-Zweitpfad
+- Wenn keine exakte Aktion passt: lokal eindeutiges Lichtziel anhand aktueller Namen/Aliase und begrenzter Wortstellungs-/Schreibvarianten ermitteln. Auch nicht freigegebene Namen zählen bei Mehrdeutigkeit; sie gelangen nicht zum Modell. Keine implizite Raumgruppe. Keine Raterei bei unklarem Ziel.
+- Ein Modellaufruf für das bereits gebundene Ziel mit kleinem Operationsschema und begrenzter Liste aktueller Effekte. Keine beliebigen Service-Namen, IDs, URLs, zusätzlichen Geräte oder frei erfundenen Parameter. Strikte JSON-/Typ-/Werteprüfung und unabhängige Evidenzprüfung. Alle bestehenden Katalog-, Profil-, Registry-, Gruppen-, Zustands-, Geräte- und HA-Berechtigungen werden in der regulären Lichtprüfung erneut durchgesetzt.
+- Ausführung ausschließlich über das bekannte Einmal-Pilot-Gate, keine Wiederholung nach einem Dienstfehler. Keine allgemeine Schreibfreigabe. Flash bleibt Einzelpilot; Effekte stets bestätigen. Unsichere Schreibweise oder nicht ausreichend deterministisch belegtes Ergebnis bekommt eine konkrete Bestätigungsfrage, keine stille Ausführung. Individuelle Bestätigungsprofile bleiben bestehen.
+- Lokale optionale Sprachhinweise (max. 600 Zeichen) können für Modell-/Vokabular-Feinschliff im Testlabor gespeichert werden, ohne HA-Neustart. Grundschema und Freigabeprüfung bleiben im Code unveränderlich. Keine Haushaltsdaten im Repository oder öffentlichen Issues.
+- Allgemeine aktuelle Messabfragen akzeptieren weitere höfliche Satzteile; eindeutige Messgröße, Raum, ggf. Gerät und bestehende Daten-/Lesefreigaben bleiben nötig.
+
+## 5.3.3 Audiokette / STT
+Die Nova-Integration empfängt bereits transkribierten Text; Whisper selbst läuft in der separaten STT-Engine. Keine automatische Änderung am produktiven STT-Server ohne Vorhermessung. Für ein A/B-Verfahren:
+1. Aktuelle Engine, Modell, Sprache, Rechenmodus, Beam-Größe, VAD/Mikrofon und Latenz notieren, soweit tatsächlich verfügbar. Sprache Deutsch fest einstellen, wenn der Nutzer Deutsch spricht. Keine gleichzeitige Veränderung mehrerer Parameter.
+2. Dieselben 12–20 kurzen Sätze unter vergleichbaren Bedingungen sprechen; je Satz Transkript, Soll-/Ist-Bedeutung, STT-Latenz und Routing-Latenz getrennt beurteilen. Zahlen, deutsche Gerätenamen, englische Effektbegriffe und Hintergrundgeräusch abdecken.
+3. Nur bei belegtem STT-Fehler gezielt die installierte Wyoming/Faster-Whisper-Konfiguration prüfen: geeignete Modellgröße, Beam-Suche oder unterstützte optionale Vokabular-Hinweise. Modellvorgaben sind versions- und hardwareabhängig; kein blindes größeres Modell oder zusätzlicher GPU-Speicherverbrauch. Alternative Einstellungen einzeln messen. Bei vorheriger Qualität bleiben. Eine reine STT-Konfigurationsänderung ist keine neue Nova-Codeinstallation; ggf. separaten STT-Dienst neu starten.
+4. Bei „No text recognized“ zuerst Aufnahme/Wake-Word/VAD sowie STT-Verbindung prüfen, dann Transkriptqualität. Keine Ausführung ohne erkanntes Kommando.
+
+Upstream: https://github.com/OHF-Voice/wyoming-faster-whisper (Modell-/Beam- und Prompt-Optionen nur entsprechend der tatsächlich installierten Version verwenden).
+
+## 5.3.4 Gesprächskontext und Rückfragen
+Ein verifiziert erfolgreiches reguläres Lichtkommando darf für einen expliziten Folgeauftrag denselben Zielnamen kurzfristig bereitstellen (60 s, gleiche HA-Benutzer-ID, Konversation und Gerät, aktuelle Policy). Danach erlischt der Kontext. Keine Übernahme eines Zieles nach einer reinen Simulation, einem fehlgeschlagenen oder unbestätigten Vorgang. Nicht eindeutige oder fehlende Angaben: vollständige Ziel-/Parameterfrage statt Schätzen. Bestätigung bleibt ein einmaliges ausdrückliches Ja im selben Kontext und wird vor dem Dienst erneut geprüft.
+
+## 5.3.5 Gemeinsame Abnahme nach *einer* Installation
+Nur synthetische Beispiele in diesem Dokument; echte Geräte-/Personennamen bleiben lokal.
+
+| Testblock | Beispiele mit einem lokal freigegebenen Licht | Erwartung |
+|---|---|---|
+| Baseline | Exakter Ein-/Aus-, Prozent-, Kelvin- und Farb-Befehl | Bestehendes Verhalten |
+| KI-Simulation | „Kannst du [Lichtname] auf vierzig Prozent stellen?“, „Mach bitte [Lichtname] an“, „Lass [Lichtname] pulsieren“ | Gleiches geprüftes Ziel, kein Dienst |
+| Sprachvarianten | umgestellte Wortfolge, Artikel, getrennt erkannter Gerätename, Zahlwort, deutsch/englischer Effekt, verzögerte oder fehlende Transkription | Eindeutige Zuordnung oder Rückfrage; keine falsche stille Aktion |
+| Kontext | nach verifiziertem Auftrag „Und jetzt auf 30 Prozent“, anderes Gerät/Nutzer oder abgelaufener Kontext | nur gültiger enger Kontext |
+| Negative Tests | „Schalte [Licht] nicht an“, zwei Geräte, nicht freigegebenes Ziel, erfundener Effekt, Wert außerhalb Grenzen, „Ja“ ohne Anfrage | kein Dienst |
+| Aktiver Praxistest | nach erfolgreicher Simulation Modus aktivieren; gemessene normale Beleuchtung, Effektbestätigung, Abbruch, Ausgangszustand wiederherstellen | keine neue Rechte, keine unbeabsichtigte Änderung |
+
+Ziel der ersten Abnahme: 100 % der exakten Regressionen, mindestens 95 % korrekt aufgelöste gültige Varianten im gemeinsamen Referenzsatz (langfristig 98 %), 0 unerlaubte/ungewollte Geräteaktionen. Ein sicherer Rückfragefall ist kein falsch geschaltetes Gerät, wird aber separat gezählt. Testmodell und STT-Konfiguration mit Laufzeiten dokumentieren. Keine behauptete Qualitätsquote vor tatsächlicher Modell- und Sprachmessung.
+
+Rollout: 0.1.42 einmal installieren und HA einmal neu starten. Im Testlabor zunächst Vorschau; Modus und optionale lokale Hinweise anschließend ohne HA-Neustart umschalten. Rückfall jederzeit auf „Aus – nur exakte Befehle“ möglich. Erst nach realer Abnahme weitere Domänen ausbauen.

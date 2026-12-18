@@ -183,3 +183,5 @@ def commit_active(hass,entry,options):
     entry.runtime_data.pending.items.clear()
     entry.runtime_data.followups.items.clear()
     entry.runtime_data.light_pilot.clear()
+    if getattr(entry.runtime_data,"light_context",None) is not None:
+        entry.runtime_data.light_context.clear()

@@ -20,6 +20,8 @@ DEFAULTS = {
     "knowledge_agent": "",
     "allow_routines": False,
     "confirm_semantic_writes": True,
+    "semantic_lighting": "shadow",
+    "semantic_light_hint": "",
     "frigate_url": "",
     "frigate_username": "",
     "frigate_password": "",

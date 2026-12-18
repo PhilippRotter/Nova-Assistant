@@ -18,6 +18,8 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profiles')return structuredClone(library);
       if(msg.type==='nova_assistant/profile_save'){window.profileCalls.push(msg);const revision=msg.expected_revision+1,id='custom:'+msg.slug+':'+revision;library.profiles.push({id,slug:msg.slug,revision,name:msg.name,instructions:msg.instructions,builtin:false,sha256:'test'});return {...structuredClone(library),saved:id};}
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
+      if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
+      if(msg.type==='nova_assistant/semantic_light_mode'){window.lightMode=msg;return {mode:msg.mode,restart_required:false};}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
       if(msg.type==='nova_assistant/approval_draft_get')return {revision:null,catalog:null};
@@ -50,6 +52,15 @@ const path=require('node:path');
   await expert.fill(JSON.stringify([{id:'sensor_test',label:'Leistung',operation:'read',entities:['sensor.test']}]));
   await page.getByRole('button',{name:'Einfacher Modus'}).click();
   await page.getByRole('tab',{name:'Testlabor',exact:true}).click();
+  await page.getByLabel('Erkannter Satz oder Texteingabe',{exact:true}).fill('Make Example Light 40 percent');
+  await page.getByRole('button',{name:'Lichtbefehl simulieren',exact:true}).click();
+  await page.getByText('Example Light · brightness · 40',{exact:false}).waitFor();
+  assert.equal(await page.evaluate(()=>window.lightPreview.text),'Make Example Light 40 percent');
+  await page.getByLabel('KI-Lichtmodus',{exact:true}).selectOption('active');
+  page.once('dialog',d=>d.accept());
+  await page.getByRole('button',{name:'Sprachmodus speichern',exact:true}).click();
+  await page.getByText('Gespeichert – kein HA-Neustart.',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.lightMode.expected_mode),'shadow');
   await page.getByRole('button',{name:'Installierte Modelle laden'}).click();
   await page.getByPlaceholder('Eine Anfrage pro Zeile').fill('Wie viel Strom brauchen wir?');
   await page.getByPlaceholder('Optional: Modellname').fill('4b');

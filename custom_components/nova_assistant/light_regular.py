@@ -277,7 +277,7 @@ def resolve_label(hass,label):
     return next(iter(found)) if len(found)==1 else None
 
 
-async def prepare_regular(hass,entry,pilot,key,generation,parsed):
+async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity=None):
     options=options_for(entry)
     policy=active_policy(options,key[0])
     if (policy is None or not key[0] or not key[1] or key[0]!=policy["owner"]
@@ -288,7 +288,7 @@ async def prepare_regular(hass,entry,pilot,key,generation,parsed):
     transition=parsed[3] if len(parsed)==4 else None
     # Match the exact current friendly name, not IDs, guesses or broad rooms.
     eid=resolve_label(hass,label)
-    if not eid:
+    if not eid or (expected_entity is not None and eid!=expected_entity):
         raise ApprovalError("Ambiguous light target")
     value=canonical_value(op,value)
     if not permitted(options,key[0],eid,op,value,transition):

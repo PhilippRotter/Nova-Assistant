@@ -35,3 +35,5 @@ Stand: 17.12.2026 (Phase 5 auf ausdrücklichen Auftrag begonnen; Phasenreihenfol
 ### Stabilisierung 0.1.30
 
 Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappende Historienvorlagen und Fehlerantworten verbessert. Native Assist-Intents sind von Nova-Katalogrechten zu unterscheiden; die isolierte Testpipeline soll keine native Vorverarbeitung bevorzugen. Andere Pipelines und HA-Freigaben unverändert lassen. Keine neue Steuerfreigabe. Lokale Nachprüfung auf 0.1.30 bestanden; Primärquellen und Sensorverfügbarkeit getrennt als betriebliche Restpunkte dokumentiert; parallele Modelllast und reale Benutzerrechte vor produktiven Aktionen in Phase 5 gezielt prüfen. Kein umfangreiches Sprachtraining vorziehen.
+
+- Phase 5.3: Paket 0.1.42 – semantische Lichtauswertung, transkriptbasierte Prüfung, lokale Sprachhinweise, sichere Folgeanfragen und Simulationsmodus. [Prüfplan](PHASE5_LANGUAGE_DE.md). Reale Modell-/Audio-/Geräteabnahme steht vor Phase 6 an.
