@@ -98,6 +98,58 @@ def registry_names(hass):
     return result
 
 
+def _one_edit(a,b):
+    """Bounded single-character typo; short meaningful words remain strict."""
+    if a==b:
+        return True
+    if min(len(a),len(b))<3 or abs(len(a)-len(b))>1:
+        return False
+    if len(a)==len(b):
+        return sum(x!=y for x,y in zip(a,b))<=1
+    if len(a)>len(b):
+        a,b=b,a
+    for i in range(len(b)):
+        if b[:i]+b[i+1:]==a:
+            return True
+    return False
+
+
+def _token_alignment(parts,window):
+    """Every meaningful token needs evidence, not just a long shared prefix.
+
+    Also accept a split/merged transcribed word. A short room qualifier
+    cannot be replaced by an unrelated color, number or command word.
+    """
+    p=[t for t in parts if t not in _GENERIC]
+    w=[t for t in window if t not in _GENERIC]
+    if not p or not w:
+        return False
+    # Match reordered names one-to-one (not a single word counted twice).
+    def unordered(a,b):
+        if not a:
+            return not b
+        return any(unordered(a[1:],b[:i]+b[i+1:]) for i,v in enumerate(b)
+                   if a[0]==v or (len(a[0])>=5 and v in (a[0]+"e",a[0]+"en",a[0]+"es",a[0]+"er")))
+    if len(p)==len(w) and unordered(p,w):
+        return True
+    # Ordered token match with limited splitting/merging and one edit per word.
+    seen=set()
+    def ordered(i,j):
+        if i==len(p) or j==len(w):
+            return i==len(p) and j==len(w)
+        if (i,j) in seen:
+            return False
+        seen.add((i,j))
+        for a,b in ((1,1),(1,2),(1,3),(2,1),(3,1)):
+            if i+a>len(p) or j+b>len(w):
+                continue
+            left,right="".join(p[i:i+a]),"".join(w[j:j+b])
+            if (left==right or (a==b==1 and _one_edit(left,right))) and ordered(i+a,j+b):
+                return True
+        return False
+    return ordered(0,0)
+
+
 def identify(text, names):
     """Find one exact span or one conservative spelling/word-order candidate.
 
@@ -132,7 +184,7 @@ def identify(text, names):
                     close = (len(a)>=7 and abs(len(a)-len(b))<=2 and
                              (common or (n==1 and width==1 and len(a)>=8)) and
                              SequenceMatcher(None,a,b,autojunk=False).ratio()>=.88)
-                    if same_parts or (close and (common or (n==1 and width==1 and len(a)>=8))):
+                    if (same_parts or close) and _token_alignment(parts,window):
                         near.append((eid,alias,i,i+width))
     if exact:
         # Distinct uncontained spans are multiple mentions, including denied targets.
@@ -190,6 +242,56 @@ def response_schema(operations):
         "value":{"type":"string"},
         "transition":{"type":"integer"}},
         "required":["operation","value","transition"],"additionalProperties":False}
+
+
+def effect_schema(effects):
+    schema=response_schema({"effect"})
+    schema["properties"]["value"]={"type":"string","enum":["",*sorted({normalize(e) for e in effects})]}
+    return schema
+
+
+def compound_schema(operations):
+    return {"type":"object","properties":{
+        "operation":{"type":"string","enum":["unknown",*sorted(operations&{"combined","on_settings"})]},
+        "brightness":{"type":"integer"},"setting":{"type":"string","enum":["none","kelvin","color","rgb","rgbw","rgbww"]},
+        "value":{"type":"string"},"transition":{"type":"integer"}},
+        "required":["operation","brightness","setting","value","transition"],"additionalProperties":False}
+
+
+def decode_compound(raw,operations):
+    try:
+        if not isinstance(raw,str) or len(raw)>600:
+            raise ValueError()
+        data=json.loads(raw,object_pairs_hook=_unique_pairs)
+        if not isinstance(data,dict) or set(data)!={"operation","brightness","setting","value","transition"}:
+            raise ValueError()
+        op,b,k,v,t=(data[x] for x in ("operation","brightness","setting","value","transition"))
+        if type(b) is not int or not 0<=b<=100 or type(t) is not int or not isinstance(k,str) or not isinstance(v,str):
+            raise ValueError()
+        if op=="unknown" and (b,k,v,t)==(0,"none","",0):
+            return json.dumps({"operation":"unknown","value":None,"transition":None})
+        if op not in operations or op not in ("combined","on_settings"):
+            raise ValueError()
+        if k=="none":
+            if op!="on_settings" or not b or v:
+                raise ValueError()
+            value="brightness;"+str(b)
+        else:
+            if k not in ("kelvin","color","rgb","rgbw","rgbww") or not v or ";" in v:
+                raise ValueError()
+            if b:
+                value=f"{b};{k};{v}"
+                if op=="on_settings":
+                    value="combined;"+value
+            elif op=="on_settings":
+                value=f"{k};{v}"
+            else:
+                raise ValueError()
+        result=json.dumps({"operation":op,"value":value,"transition":None if t==0 else t})
+        accept(result,operations)
+        return result
+    except (ValueError,TypeError,ApprovalError) as err:
+        raise ApprovalError("Invalid compound output") from err
 
 
 def _unique_pairs(items):
@@ -314,6 +416,66 @@ def context_phrase(text):
     return bool(_FOLLOW.match(normalize(text))) and all(t in _CONTEXT_WORDS or number(t) is not None for t in words(text))
 
 
+def model_input(text,target):
+    """Mask the already bound entity span; keep original text for validation."""
+    phrase=normalize(text)
+    spans=list(WORDS.finditer(phrase))
+    a,b=target.span
+    if 0<=a<b<=len(spans):
+        phrase=phrase[:spans[a].start()]+"leuchte"+phrase[spans[b-1].end():]
+    return phrase,"Leuchte"
+
+
+def effect_mentions(phrase,effects):
+    """Match native names and existing aliases; longer phrases take precedence."""
+    advertised={normalize(e) for e in effects}
+    vocab={**settings.EFFECT_ALIASES,**{e:e for e in advertised}}
+    hits=[]
+    for name,effect in vocab.items():
+        if effect in advertised:
+            hits.extend((x.start(),x.end(),effect) for x in re.finditer(r"(?<!\w)"+re.escape(name)+r"(?!\w)",phrase))
+    return {e for a,b,e in hits if not any(x<=a and y>=b and (x<a or y>b) for x,y,_ in hits)}
+
+
+def model_scope(text,target,operations,effects):
+    """Narrow schema using generic parameter evidence, never grant new actions."""
+    if power_only(text,target):
+        return set(operations)&{"on","off"},True
+    tokens=words(text)
+    a,b=target.span
+    rest=tokens[:a]+tokens[b:]
+    phrase=" ".join(rest)
+    # An explicit named effect is a distinct command type. No parameter loss.
+    effect=effect_mentions(phrase,effects)
+    percent=bool("%" in text or re.search(r"\b(?:prozent|percent|helligkeit|brightness)\b",phrase))
+    relative=bool(_UP.search(phrase) or _DOWN.search(phrase))
+    temperature="kelvin" in rest or any(w in rest for w in ("warmweiß","warmweiss","neutralweiß","neutralweiss","kaltweiß","kaltweiss"))
+    colors={settings.DE.get(w,w) for w in rest if w in settings.NAMED_RGB or w in settings.DE}
+    rgb={w for w in rest if w in ("rgb","rgbw","rgbww")}
+    switch_on=bool(_ON.search(phrase))
+    switch_off=bool(_OFF.search(phrase))
+    if switch_off or (relative and (temperature or colors or rgb or effect)):
+        return set(operations),False
+    if len(effect)==1 and not (percent or relative or temperature or colors or rgb or switch_on):
+        return set(operations)&{"effect"},False
+    if effect or len(colors)>1 or len(rgb)>1 or (temperature and (colors or rgb)) or (colors and rgb):
+        return set(operations),False
+    second="kelvin" if temperature else "color" if colors else next(iter(rgb),None)
+    if relative and percent and not switch_on:
+        wanted={"brightness_step"}
+    elif second and percent:
+        wanted={"on_settings"} if switch_on else {"combined"}
+    elif switch_on and (second or percent):
+        wanted={"on_settings"}
+    elif second:
+        wanted={second}
+    elif percent:
+        wanted={"brightness"}
+    else:
+        return set(operations),False
+    return set(operations)&wanted,False
+
+
 def grounded(text, target, op, value, transition):
     """Only explicit evidence may skip confirmation. Unstated values are denied.
 
@@ -412,9 +574,11 @@ async def propose(hass, entry, provider, user_id, text, target):
         raise ApprovalError("No available light operation")
     safe_effects=sorted(e for e in effects if isinstance(e,str) and 1<=len(e)<=80 and re.fullmatch(r"[\w -]+", e))[:32] if "effect" in allowed else []
     # The small schema may only emit permitted switch operations.
-    compact=power_only(text,target) and bool(operations&{"on","off"})
-    model_ops=operations&{"on","off"} if compact else operations
-    raw=await provider.classify_light(text,target.label,model_ops,safe_effects if not compact else [],compact)
+    model_ops,compact=model_scope(text,target,operations,safe_effects)
+    if not model_ops:
+        raise ApprovalError("Light operation not approved")
+    model_text,model_label=model_input(text,target)
+    raw=await provider.classify_light(model_text,model_label,model_ops,safe_effects if "effect" in model_ops else [],compact)
     result=accept(raw,model_ops)
     if result is None:
         return None
@@ -426,6 +590,10 @@ async def propose(hass, entry, provider, user_id, text, target):
         if value not in advertised and settings.EFFECT_ALIASES.get(value) not in advertised:
             raise ApprovalError("Effect not advertised")
         phrase=normalize(text)
+        named=effect_mentions(phrase,advertised)
+        native=value if value in advertised else settings.EFFECT_ALIASES.get(value)
+        if named and named!={native}:
+            raise ApprovalError("Contradictory effect")
         if not (re.search(r"\b(?:effekt|effect|pulsier\w*|blink\w*|farbwechsel|farbschleife|stop\w*|beend\w*|atmen|pulse|breathe|colorloop|color loop|colour loop|flash)\b",phrase)
                 or any(re.search(r"(?<!\w)"+re.escape(e)+r"(?!\w)",phrase) for e in advertised)):
             raise ApprovalError("No explicit effect request")
@@ -512,7 +680,7 @@ def safe_metrics(provider):
     safe={k:metrics[k] for k in ("total_duration","load_duration","prompt_eval_duration",
                                 "prompt_eval_count","eval_duration","eval_count","prompt_chars")
           if type(metrics.get(k)) is int and metrics[k]>=0}
-    if metrics.get("variant") in ("power","full"):
+    if metrics.get("variant") in ("power","full","effect","compound"):
         safe["variant"]=metrics["variant"]
     return safe
 

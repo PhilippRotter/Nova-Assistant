@@ -28,7 +28,7 @@ from .light_pilot import command as light_command, prepare as prepare_light, exe
 from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
 from .light_settings import EffectUnavailable, effect_name, canonical
 from . import semantic_light
-from .light_pilot import review as review_light
+from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
 
 def light_feedback(result,reviewed,language):
@@ -194,7 +194,12 @@ class NovaConversation(ConversationEntity):
                         reviewed=await review_light(self.hass,self.entry,key[0],semantic_target.entity,
                             proposal.operation,proposal.value,proposal.transition,regular=True)
                         outcome="simulation"
-                        answer=msg(language,"Simulation – keine Aktion. ","Simulation – no action. ")+light_question(reviewed,language)
+                        de,en=light_phrases(reviewed)
+                        count=len(reviewed.members)
+                        members=msg(language,f" (alle {count} Leuchten)",f" (all {count} lights)") if count else ""
+                        confirm_needed=not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed)
+                        confirmation=msg(language," Im Aktivbetrieb mit Bestätigung."," Confirmation required in active mode.") if confirm_needed else msg(language," Im Aktivbetrieb ohne Bestätigung."," No confirmation in active mode.")
+                        answer=msg(language,"Simulation – keine Aktion. Erkannt: ","Simulation – no action. Recognized: ")+msg(language,de,en)+members+"."+confirmation
                     else:
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,
                             proposal.parsed,expected_entity=semantic_target.entity)

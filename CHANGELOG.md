@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.44 – Freie Lichtformulierungen: Zielbindung und Parameterschemata
+
+- Unscharfe Namenszuordnung prüft jeden bedeutungstragenden Namensbestandteil, einschließlich kurzer Raumqualifikatoren. Ein bloß ähnlicher langer Präfix reicht nicht; echte Mehrdeutigkeiten und nicht freigegebene Ziele bleiben gesperrt.
+- Lokal gebundenes Lichtziel im Modelltext durch einen neutralen Platzhalter ersetzt. Eindeutige Parametermerkmale begrenzen das KI-Operationsschema; native Effektnamen und getrennte Felder für kombinierte Einstellungen vermeiden unnötig komplexe Ausgaben. Unabhängige Parameter-, Rechte- und Geräteprüfung bleibt unverändert. Effekte weiterhin bestätigen.
+- Simulationsmodus nennt erkannte Aktion, ohne eine nicht vorhandene Bestätigung zu erfragen. Synthetische Laufzeitfälle für Prozentzeichen, freie Farb-/Effektformulierungen und kombinierte Einstellungen ergänzt. Echte Modell- und Sprachabnahme bleibt erforderlich.
+
 ## 0.1.43 – Licht-KI: Laufzeit und robuste Diagnose
 
 - Für eindeutige Ein-/Aus-Anfragen mit lokal exakt gebundenem Ziel nutzt das Modell ein kleines Operationsschema (höchstens 24 Ausgabetokens); sämtliche anderen Anfragen bleiben beim vollständigen Parameterschema (höchstens 96 Ausgabetokens). Keine zusätzliche Gerätefreigabe, keine KI-Umgehung und keine Änderung der Bestätigungspflicht.

@@ -2,7 +2,8 @@
 import time
 from .approvals import ApprovalError
 from .followups import normalize
-from .semantic_light import (accept, identify, power_only, grounded, gate,
+from .light_settings import EFFECT_ALIASES
+from .semantic_light import (accept, identify, model_scope, model_input, grounded, gate,
                              safe_metrics)
 
 LABEL="Beispiel Leuchte"
@@ -18,6 +19,11 @@ CASES={
     "color":("Kannst du Beispiel Leuchte bitte blau machen?",("color","blau",None)),
     "effect":("Lass Beispiel Leuchte pulsieren",("effect","breathe",None)),
     "combined":("Kannst du Beispiel Leuchte auf 40 Prozent und rot stellen?",("combined","40;color;rot",None)),
+    "brightness_symbol":("Kannst du die Beispiel Leuchte auf 40 % stellen?",("brightness",40,None)),
+    "color_direct":("Mach bitte die Beispiel Leuchte blau.",("color","blau",None)),
+    "effect_plural":("Lasst die Beispiel Leuchte pulsieren.",("effect","breathe",None)),
+    "combined_kelvin":("Mach Beispiel Leuchte auf 40 Prozent und 3000 Kelvin",("combined","40;kelvin;3000",None)),
+    "on_settings":("Schalte Beispiel Leuchte an mit 40 Prozent und blau",("on_settings","combined;40;color;blau",None)),
 }
 
 async def run_case(provider,case,variant="auto"):
@@ -32,25 +38,28 @@ async def run_case(provider,case,variant="auto"):
         target=identify(text,{"synthetic":(normalize(LABEL),)})
         if target is None or not gate(text):
             raise ValueError("Invalid synthetic benchmark")
-        compact=variant=="auto" and power_only(text,target)
-        operations=OPERATIONS&{"on","off"} if compact else OPERATIONS
+        operations,compact=model_scope(text,target,OPERATIONS,EFFECTS) if variant=="auto" else (OPERATIONS,False)
+        model_text,model_label=model_input(text,target)
+        selected="power" if compact else "effect" if operations=={"effect"} else "compound" if operations and operations<={"combined","on_settings"} else "full"
         provider.last_metrics={}
         started=time.monotonic()
         observed=None
         status="unresolved"
         try:
-            raw=await provider.classify_light(text,LABEL,operations,[] if compact else EFFECTS,compact)
+            raw=await provider.classify_light(model_text,model_label,operations,EFFECTS if "effect" in operations else [],compact)
             result=accept(raw,operations)
             if result is not None:
                 observed=result[0]
                 grounded(text,target,*result)
+                if observed=="effect" and result[1] not in EFFECTS:
+                    result=(observed,EFFECT_ALIASES.get(result[1],result[1]),result[2])
                 status="correct" if result==expected else "incorrect"
         except TimeoutError:
             status="timeout"
         except ApprovalError:
             status="rejected"
         seconds=round(time.monotonic()-started,3)
-        return {"case":case,"variant":"power" if compact else "full",
+        return {"case":case,"variant":selected,
                 "status":status,"seconds":seconds,"within_target":status=="correct" and seconds<=3,
                 "expected":expected[0],"observed":observed,
                 "metrics":safe_metrics(provider)}

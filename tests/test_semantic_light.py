@@ -49,6 +49,18 @@ class GroundingTests(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             m.identify("Mach bitte Indirect Example Room an",{**names,"light.duplicate":("indirect example room",)})
 
+    def test_parameters_are_not_fuzzy_room_qualifiers(self):
+        names={"light.test":("ambient lighting",),"light.other":("ambient lighting spa",)}
+        # The whole name has a long common prefix; a short qualifier still
+        # needs token-level evidence.
+        for value in ("blau","auf 40 %","rot","breathe"):
+            phrase="Mach ambient lighting "+value
+            target=m.identify(phrase,names)
+            self.assertEqual((target.entity,target.evidence),("light.test","exact"))
+        self.assertEqual(m.identify("Mach ambient lighting spa an",names).entity,"light.other")
+        with self.assertRaises(ApprovalError):
+            m.identify("Mach ambient lighting spaa an",names)
+
     def test_command_gate(self):
         for text in ("Kannst du Example Room Indirect anschalten?",
                      "Mach bitte Example Room Indirect an",
@@ -157,7 +169,9 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.pilot.status()["armed"])
         self.hass.services.async_call.assert_not_called()
         args=self.provider.classify_light.call_args.args
-        self.assertEqual(args[1],"Example Light")
+        self.assertEqual(args[1],"Leuchte")
+        self.assertIn("leuchte",args[0])
+        self.assertNotIn("example light",args[0])
         self.assertNotIn("light.example",str(args))
         self.assertNotIn("flash",args[2])
         result2=await m.preview(self.hass,self.entry,self.provider,"admin","Dimme Example Light auf 40 Prozent")
@@ -175,6 +189,9 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(regular.requires_confirmation(regular.options_for(self.entry),"admin",reviewed))
         self.hass.services.async_call.assert_not_called()
         self.pilot.clear()
+        self.provider.classify_light.return_value='{"operation":"effect","value":"colorloop","transition":null}'
+        with self.assertRaises(ApprovalError):
+            await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
         self.provider.classify_light.return_value='{"operation":"effect","value":"unsupported","transition":null}'
         with self.assertRaises(ApprovalError):
             await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
@@ -262,6 +279,44 @@ class CompactModelTests(unittest.IsolatedAsyncioTestCase):
                 decode(op,value,transition)
         with self.assertRaises(ApprovalError):
             m.decode_wire('{"operation":"on","operation":"on","value":"","transition":0}',ops)
+
+    def test_compound_wire_and_scope(self):
+        names={"light.test":("example light",)}
+        ops={"on","off","brightness","brightness_step","kelvin","color","effect","combined","on_settings"}
+        cases=[("Kannst du Example Light auf 40 % stellen?",{"brightness"}),
+               ("Mach Example Light blau",{"color"}),
+               ("Lasst Example Light pulsieren",{"effect"}),
+               ("Kannst du Example Light auf dreitausend Kelvin stellen?",{"kelvin"}),
+               ("Mach Example Light auf 40 Prozent und rot",{"combined"}),
+               ("Schalte Example Light an mit 40 Prozent und rot",{"on_settings"})]
+        for phrase,wanted in cases:
+            with self.subTest(phrase=phrase):
+                t=m.identify(phrase,names)
+                self.assertEqual(m.model_scope(phrase,t,ops,["breathe"]),(wanted,False))
+        def decode(**changes):
+            data=dict(operation="combined",brightness=40,setting="color",value="red",transition=0)
+            data.update(changes)
+            return m.accept(m.decode_compound(json.dumps(data),{"combined","on_settings"}),{"combined","on_settings"})
+        self.assertEqual(decode(),("combined","40;color;rot",None))
+        self.assertEqual(decode(operation="on_settings"),("on_settings","combined;40;color;rot",None))
+        self.assertEqual(decode(operation="on_settings",setting="none",value=""),("on_settings","brightness;40",None))
+        self.assertEqual(decode(operation="on_settings",brightness=0,setting="kelvin",value="3000"),("on_settings","kelvin;3000",None))
+        for changes in (dict(brightness=True),dict(brightness=101),dict(brightness=0),
+                        dict(value="red;blue"),dict(transition=11),dict(setting="none",value=""),dict(operation="off")):
+            with self.subTest(changes=changes),self.assertRaises(ApprovalError):
+                decode(**changes)
+
+    async def test_specialized_provider_schemas(self):
+        from nova_light_pilot_test.provider import Ollama
+        from nova_light_pilot_test.const import DEFAULTS
+        p=Ollama(None,dict(DEFAULTS))
+        p._chat=AsyncMock(return_value='{"operation":"effect","value":"breathe","transition":0}')
+        raw=await p.classify_light("Lasst die Leuchte pulsieren","Leuchte",{"effect"},["breathe","blink"])
+        self.assertEqual(m.accept(raw,{"effect"}),("effect","breathe",None))
+        self.assertEqual(p._chat.call_args.args[2]["properties"]["value"]["enum"],["","blink","breathe"])
+        p._chat.return_value='{"operation":"combined","brightness":40,"setting":"color","value":"rot","transition":0}'
+        raw=await p.classify_light("Leuchte auf 40 Prozent und rot","Leuchte",{"combined"},[])
+        self.assertEqual(m.accept(raw,{"combined"}),("combined","40;color;rot",None))
 
     async def test_short_model_request_and_legacy_contract(self):
         from nova_light_pilot_test.provider import Ollama
@@ -357,7 +412,7 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
             result=await run_case(provider,case)
             self.assertEqual(result["status"],"correct",case)
             self.assertTrue(result["within_target"])
-            self.assertEqual(result["variant"],"power" if case in ("on","off") else "full")
+            self.assertEqual(result["variant"],"power" if case in ("on","off") else "effect" if case in ("effect","effect_plural") else "compound" if case in ("combined","combined_kelvin","on_settings") else "full")
         result=await run_case(provider,"off","full")
         self.assertEqual(result["variant"],"full")
         self.assertFalse(provider.classify_light.call_args.args[-1])

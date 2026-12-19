@@ -162,7 +162,7 @@ class Ollama:
         return accept(raw,kind)
 
     async def classify_light(self,text,label,operations,effects,power_only=False):
-        from .semantic_light import response_schema, decode_wire, power_schema, decode_power
+        from .semantic_light import response_schema, decode_wire, power_schema, decode_power, effect_schema, compound_schema, decode_compound
         self.last_metrics={"source":"semantic_light","variant":"power" if power_only else "full"}
         if power_only:
             prompt=('Classify an immediate German/English light switch request. '
@@ -176,6 +176,34 @@ class Ollama:
                 {"role":"system","content":prompt},{"role":"user","content":text}],
                 power_schema(operations),max_predict=24)
             return decode_power(raw,operations)
+        if operations=={"effect"} and effects:
+            from .light_settings import EFFECT_ALIASES
+            advertised={e.casefold() for e in effects}
+            aliases={k:v for k,v in EFFECT_ALIASES.items() if v in advertised}
+            prompt=('Classify an immediate German/English lighting effect request. '
+                    'Choose the exact advertised effect name, or unknown with empty value. '
+                    'Transition is explicit integer seconds, otherwise 0. No invented effects. '
+                    'Effects: '+json.dumps(effects,ensure_ascii=False)+
+                    '. Spoken aliases: '+json.dumps(aliases,ensure_ascii=False))
+            self.last_metrics["variant"]="effect"
+            self.last_metrics["prompt_chars"]=len(prompt)
+            raw=await self._chat(self.options["router_model"],[
+                {"role":"system","content":prompt},{"role":"user","content":text}],
+                effect_schema(effects),max_predict=64)
+            return decode_wire(raw,operations)
+        if operations and set(operations)<={"combined","on_settings"}:
+            prompt=('Classify an immediate German/English light settings request; do not invent numbers. '
+                    'Return operation combined for brightness plus color/temperature; on_settings only for explicit switch-on with settings. '
+                    'brightness: percent digits as integer, 0 if not requested. setting: color, kelvin, rgb, rgbw, rgbww or none. '
+                    'value: string with the exact color name or Kelvin digits or comma-separated RGB channels; empty if none. '
+                    'transition: explicit seconds 1-10, otherwise 0. '
+                    'For unclear/unsupported use unknown, brightness 0, setting none, value empty, transition 0.')
+            self.last_metrics["variant"]="compound"
+            self.last_metrics["prompt_chars"]=len(prompt)
+            raw=await self._chat(self.options["router_model"],[
+                {"role":"system","content":prompt},{"role":"user","content":text}],
+                compound_schema(set(operations)),max_predict=96)
+            return decode_compound(raw,operations)
         # The target is already selected locally. A short, fixed-type JSON
         # response keeps decoding bounded and avoids nullable union grammars.
         formats={
