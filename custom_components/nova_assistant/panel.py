@@ -28,6 +28,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_light_pilot_disarm)
     websocket_api.async_register_command(hass,ws_semantic_light_mode)
     websocket_api.async_register_command(hass,ws_semantic_light_preview)
+    websocket_api.async_register_command(hass,ws_light_benchmark)
     websocket_api.async_register_command(hass,ws_light_regular_status)
     websocket_api.async_register_command(hass,ws_light_regular_save)
     websocket_api.async_register_command(hass,ws_light_inventory)
@@ -1106,7 +1107,7 @@ async def ws_semantic_light_preview(hass,connection,message):
     entry=profile_entry(hass,connection,message)
     if not entry:
         return
-    from .semantic_light import preview,compare_transcript
+    from .semantic_light import preview_timed,compare_transcript
     from .approvals import ApprovalError
     import time
     started=time.monotonic()
@@ -1114,7 +1115,7 @@ async def ws_semantic_light_preview(hass,connection,message):
         if "reference" in message:
             result=await compare_transcript(hass,entry,entry.runtime_data,connection.user.id,message["reference"],message["text"])
         else:
-            result=await preview(hass,entry,entry.runtime_data,connection.user.id,message["text"])
+            result=await preview_timed(hass,entry,entry.runtime_data,connection.user.id,message["text"])
         connection.send_result(message["id"],{"simulation":True,"seconds":round(time.monotonic()-started,3),**result})
     except ApprovalError:
         connection.send_result(message["id"],{"simulation":True,"source":"rejected"})
@@ -1122,3 +1123,23 @@ async def ws_semantic_light_preview(hass,connection,message):
         connection.send_result(message["id"],{"simulation":True,"source":"timeout"})
     except Exception:
         connection.send_error(message["id"],"preview_failed","Lighting preview unavailable")
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/light_benchmark",
+    vol.Required("case"):vol.In(["on","off","brightness","relative","kelvin","color","effect","combined"]),
+    vol.Optional("variant",default="auto"):vol.In(["auto","full"]),
+})
+@websocket_api.async_response
+async def ws_light_benchmark(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .light_benchmark import run_case
+    try:
+        # Fixed, synthetic probe; no user permissions or state required, no
+        # service calls/confirmation/context/history, and nothing persisted.
+        result=await run_case(entry.runtime_data,message["case"],message.get("variant","auto"))
+        connection.send_result(message["id"],{"simulation":True,**result})
+    except Exception:
+        connection.send_error(message["id"],"benchmark_failed","Lighting benchmark unavailable")

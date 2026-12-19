@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.43 – Licht-KI: Laufzeit und robuste Diagnose
+
+- Für eindeutige Ein-/Aus-Anfragen mit lokal exakt gebundenem Ziel nutzt das Modell ein kleines Operationsschema (höchstens 24 Ausgabetokens); sämtliche anderen Anfragen bleiben beim vollständigen Parameterschema (höchstens 96 Ausgabetokens). Keine zusätzliche Gerätefreigabe, keine KI-Umgehung und keine Änderung der Bestätigungspflicht.
+- Das vollständige Schema nutzt feste JSON-Typen und einen kürzeren Prompt; höfliche Handlungsfragen werden von Sachfragen unterschieden. Korrektur überlappender Namensvarianten bei Höflichkeitswörtern.
+- Testlabor: KI-Zeitüberschreitung und unaufgelöste Zuordnung getrennt von tatsächlichen Bedeutungsänderungen; Lade-, Prompt- und Generierungszeiten sowie Tokenzahlen. Fest vorgegebene synthetische Modellproben vergleichen optimiertes und vollständiges Schema ohne Gerätezugriff oder Speicherung. Ziel: korrekte Klassifizierung innerhalb von drei Sekunden; reale Modell- und Sprachmessung weiterhin erforderlich.
+
 ## 0.1.42 – Phase 5.3: Sprachverständnis und Audioprüfung
 
 - Exakte Lichtbefehle bleiben schnell und unverändert. Ein optionaler KI-Zweitpfad interpretiert freie Wortstellung, gesprochene Werte und eindeutige Namensvarianten anhand eines lokal gebundenen Lichtziels und eines begrenzten, strikt validierten Operationsschemas. Kein Modellzugriff auf Dienste oder rohe Entitäts-IDs.

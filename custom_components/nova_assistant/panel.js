@@ -26,7 +26,7 @@ class NovaAssistantPanel extends HTMLElement {
       finally{save.disabled=false;selector.disabled=false;hint.disabled=false;}
     });sec.append(save,status);
     sec.append(this.node('h3',t('Satz- und Transkriptprüfung','Sentence and transcript check')));
-    sec.append(this.node('p',t('Für einen Sprachtest den Sollsatz und den tatsächlich erkannten Text aus der Assist-Diagnose eintragen. Das Ergebnis wird nicht gespeichert und löst keine Geräteaktion aus.','For a voice test enter the intended sentence and actual transcript from Assist debug. Results are not saved and no device is controlled.')));
+    sec.append(this.node('p',t('Für einen Sprachtest den Sollsatz und den tatsächlich erkannten Text aus der Assist-Diagnose eintragen. Für freie Formulierungen ist die Wortfehlerrate kein Qualitätsmaß. Das Ergebnis wird nicht gespeichert und löst keine Geräteaktion aus.','For a voice test enter the intended sentence and actual transcript from Assist debug. Word error rate is not a quality measure for paraphrases. Results are not saved and no device is controlled.')));
     const reference=this.field(sec,t('Sollsatz (optional)','Intended sentence (optional)'),' ',()=>{},'textarea');reference.value='';reference.maxLength=240;
     const input=this.field(sec,t('Erkannter Satz oder Texteingabe','Recognized sentence or typed input'),'',()=>{},'textarea');input.maxLength=240;
     const result=this.node('pre');result.setAttribute('aria-live','polite');
@@ -35,11 +35,24 @@ class NovaAssistantPanel extends HTMLElement {
       run.disabled=true;result.textContent=t('Prüfung läuft …','Checking …');
       try{const r=await this._hass.callWS({type:'nova_assistant/semantic_light_preview',text:input.value.trim(),...(reference.value.trim()?{reference:reference.value.trim()}:{})});
         const show=x=>x?.label?[x.label,x.operation,x.value,x.transition!=null?x.transition+' s':null].filter(v=>v!=null).join(' · '):x?.source||'—';
-        if(r.reference){const reason={no_transcript:t('Keine Sprache erkannt: Audio/STT prüfen','No transcript: check audio/STT'),same_intent:t('Gleiche Bedeutung','Same intent'),reference_unresolved:t('Sollsatz nicht auflösbar: Routing prüfen','Reference could not resolve: check routing'),transcript_changes_intent:t('Transkript verändert Bedeutung: Spracherkennung prüfen','Transcript changed meaning: check STT'),router_difference:t('Unterschied im Routing','Router difference')};
-          result.textContent=[reason[r.finding]||r.finding,t('Wortfehlerrate','Word error rate')+': '+Math.round(r.word_error_rate*100)+' %',t('Soll','Intended')+': '+show(r.reference),t('Erkannt','Recognized')+': '+show(r.observed),r.seconds+' s'].join('\n');
-        }else{result.textContent=[show(r),r.source,t('Keine Aktion ausgeführt','No action performed'),r.needs_readback?t('Bestätigung erforderlich','Confirmation required'):'',r.seconds!=null?r.seconds+' s':''].filter(Boolean).join('\n');}}
+        const timing=x=>{const m=x?.metrics;if(!m)return '';const sec=n=>(n/1e9).toFixed(2)+' s';return (m.variant?m.variant+' · ':'')+[[t('Modell gesamt','Model total'),m.total_duration],[t('Laden','Loading'),m.load_duration],[t('Prompt','Prompt'),m.prompt_eval_duration],[t('Generierung','Generation'),m.eval_duration]].filter(([k,v])=>v!=null).map(([k,v])=>k+': '+sec(v)).concat(m.eval_count!=null?[t('Ausgabe-Tokens','Output tokens')+': '+m.eval_count]:[]).join(' · ');};
+        if(r.reference){const reason={no_transcript:t('Keine Sprache erkannt: Audio/STT prüfen','No transcript: check audio/STT'),same_intent:t('Gleiche Bedeutung','Same intent'),reference_unresolved:t('Sollsatz nicht auflösbar: Routing prüfen','Reference could not resolve: check routing'),transcript_changes_intent:t('Abweichende Zuordnung: Wortlaut und Routing prüfen','Different interpretation: check wording and routing'),router_difference:t('Unterschied im Routing','Router difference'),router_timeout:t('KI-Zeitüberschreitung: Modelllaufzeit prüfen','AI timeout: check model latency'),router_unresolved:t('Keine eindeutige Zuordnung: Routing prüfen','No unambiguous interpretation: check routing')};
+          result.textContent=[reason[r.finding]||r.finding,t('Wortfehlerrate','Word error rate')+': '+Math.round(r.word_error_rate*100)+' %',t('Soll','Intended')+': '+show(r.reference),t('Erkannt','Recognized')+': '+show(r.observed),r.seconds+' s',timing(r.observed)].filter(Boolean).join('\n');
+        }else{result.textContent=[show(r),r.source,t('Keine Aktion ausgeführt','No action performed'),r.needs_readback?t('Bestätigung erforderlich','Confirmation required'):'',r.seconds!=null?r.seconds+' s':'',timing(r)].filter(Boolean).join('\n');}}
       catch(e){result.textContent=t('Simulation fehlgeschlagen.','Simulation failed.');}finally{run.disabled=false;}
-    });sec.append(run,result);return sec;
+    });sec.append(run,result);
+    sec.append(this.node('h3',t('KI-Laufzeittest','AI latency test')),this.node('p',t('Feste Beispielsätze ohne echte Geräte. Ziel: korrekte Zuordnung in höchstens 3 Sekunden. Mit dem vollständigen Schema vergleichen, um die Beschleunigung zu messen.','Fixed synthetic sentences without real devices. Target: correct classification within 3 seconds. Compare with the full schema to measure speedup.')));
+    const sample=this.pick(sec,t('Testfall','Test case'),[['on',t('Einschalten','Switch on')],['off',t('Ausschalten','Switch off')],['brightness',t('Helligkeit','Brightness')],['relative',t('Relativ dimmen','Relative dimming')],['kelvin',t('Farbtemperatur','Color temperature')],['color',t('Farbe','Color')],['effect',t('Effekt','Effect')],['combined',t('Kombination','Combined')]],'on',()=>{});
+    const variant=this.pick(sec,t('Modell-Schema','Model schema'),[['auto',t('Optimiert (automatisch)','Optimized (automatic)')],['full',t('Vollständig (Vergleich)','Full (comparison)')]],'auto',()=>{});
+    const benchResult=this.node('pre');benchResult.setAttribute('aria-live','polite');
+    const benchRun=this.button(t('KI-Laufzeittest starten','Start AI latency test'),async()=>{
+      benchRun.disabled=true;sample.disabled=true;variant.disabled=true;benchResult.textContent=t('Prüfung läuft …','Checking …');
+      try{const r=await this._hass.callWS({type:'nova_assistant/light_benchmark',case:sample.value,variant:variant.value});
+        const states={correct:t('Korrekt','Correct'),incorrect:t('Abweichend','Incorrect'),rejected:t('Abgelehnt','Rejected'),unresolved:t('Nicht auflösbar','Unresolved'),timeout:t('Zeitüberschreitung','Timeout'),busy:t('Test läuft bereits','Test already running')};
+        const m=r.metrics||{},times=[['Laden / Load',m.load_duration],['Prompt',m.prompt_eval_duration],['Generierung / Generation',m.eval_duration]].filter(([k,v])=>v!=null).map(([k,v])=>k+': '+(v/1e9).toFixed(2)+' s');
+        benchResult.textContent=[states[r.status]||r.status,r.variant,r.seconds!=null?r.seconds+' s':'',r.within_target?t('3-Sekunden-Ziel erreicht','3-second target met'):'',r.expected?t('Soll / Ist','Expected / actual')+': '+r.expected+' / '+(r.observed||'—'):'',...times,m.eval_count!=null?t('Ausgabe-Tokens','Output tokens')+': '+m.eval_count:''].filter(Boolean).join('\n');
+      }catch(e){benchResult.textContent=t('Laufzeittest fehlgeschlagen.','Latency test failed.');}finally{benchRun.disabled=false;sample.disabled=false;variant.disabled=false;}
+    });sec.append(benchRun,benchResult);return sec;
   }
   lightSettingsPage(t){
     const sec=this.node('section');sec.append(this.node('h2',t('Lichtsteuerung','Light control')));

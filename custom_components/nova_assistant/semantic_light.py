@@ -142,8 +142,21 @@ def identify(text, names):
             raise ApprovalError("Ambiguous light target")
         hit=max(best,key=lambda x:x[3]-x[2])
         # Do not let a second independently mentioned fuzzy target go unnoticed.
-        if any(x[0]!=hit[0] and (x[3]<=hit[2] or x[2]>=hit[3] or
-                (x[2]<=hit[2] and x[3]>=hit[3] and x[3]-x[2]>hit[3]-hit[2])) for x in near):
+        # A longer fuzzy window may merely include a neighboring politeness
+        # particle or article. That is not evidence for a second light.
+        # Exact names, distinct spans and extra meaningful tokens still win
+        # over a fuzzy guess, regardless of permission or exposure.
+        filler={"bitte","please","das","die","der","den","dem","the","on"}
+        def conflicts(x):
+            if x[0]==hit[0]:
+                return False
+            if x[3]<=hit[2] or x[2]>=hit[3]:
+                return True
+            if x[2]<=hit[2] and x[3]>=hit[3]:
+                extra=tokens[x[2]:hit[2]]+tokens[hit[3]:x[3]]
+                return bool(set(extra)-filler)
+            return False
+        if any(conflicts(x) for x in near):
             raise ApprovalError("Multiple light targets")
         return Target(hit[0],hit[1],"exact",(hit[2],hit[3]))
     if near:
@@ -174,23 +187,53 @@ def candidate(hass, options, user_id, text, anchor=None):
 def response_schema(operations):
     return {"type":"object","properties":{
         "operation":{"type":"string","enum":["unknown",*sorted(operations)]},
-        "value":{"type":["integer","string","null"]},
-        "transition":{"type":["integer","null"]}},
+        "value":{"type":"string"},
+        "transition":{"type":"integer"}},
         "required":["operation","value","transition"],"additionalProperties":False}
 
 
-def accept(raw, operations):
-    def pairs(items):
-        result={}
-        for k,v in items:
-            if k in result:
-                raise ApprovalError("Duplicate semantic field")
-            result[k]=v
-        return result
+def _unique_pairs(items):
+    result={}
+    for k,v in items:
+        if k in result:
+            raise ApprovalError("Duplicate semantic field")
+        result[k]=v
+    return result
+
+
+def decode_wire(raw, operations):
+    """Convert the compact model response to the existing strict proposal format."""
     try:
         if not isinstance(raw,str) or len(raw)>600:
             raise ValueError()
-        data=json.loads(raw,object_pairs_hook=pairs)
+        data=json.loads(raw,object_pairs_hook=_unique_pairs)
+        if not isinstance(data,dict) or set(data)!={"operation","value","transition"}:
+            raise ValueError()
+        op,value,transition=data["operation"],data["value"],data["transition"]
+        if not isinstance(op,str) or not isinstance(value,str) or type(transition) is not int:
+            raise ValueError()
+        if op not in operations and op!="unknown":
+            raise ValueError()
+        if op in ("unknown","on","off","toggle"):
+            if value!="":
+                raise ValueError()
+            value=None
+        elif op in ("brightness","brightness_step","kelvin"):
+            if not re.fullmatch(r"[+-]?[0-9]{1,5}",value):
+                raise ValueError()
+            value=int(value)
+        result=json.dumps({"operation":op,"value":value,"transition":None if transition==0 else transition})
+        accept(result,operations)
+        return result
+    except (ValueError,TypeError,ApprovalError) as err:
+        raise ApprovalError("Invalid semantic output") from err
+
+
+def accept(raw, operations):
+    try:
+        if not isinstance(raw,str) or len(raw)>600:
+            raise ValueError()
+        data=json.loads(raw,object_pairs_hook=_unique_pairs)
         if not isinstance(data,dict) or set(data)!={"operation","value","transition"}:
             raise ValueError()
         op,value,transition=data["operation"],data["value"],data["transition"]
@@ -208,6 +251,44 @@ _OFF = re.compile(r"\b(?:aus|ausschalt\w*|abschalt\w*|off)\b")
 _UP = re.compile(r"\b(?:heller|brighter|erhöh\w*|increase|brighten)\b")
 _DOWN = re.compile(r"\b(?:dunkler|dimmer|reduzier\w*|senk\w*|reduce|decrease)\b")
 _NUMBERS = {"null":0,"ein":1,"eins":1,"eine":1,"one":1,"zwei":2,"two":2,"drei":3,"three":3,"vier":4,"four":4,"fünf":5,"five":5,"sechs":6,"six":6,"sieben":7,"seven":7,"acht":8,"eight":8,"neun":9,"nine":9,"zehn":10,"ten":10,"elf":11,"zwölf":12,"dreizehn":13,"vierzehn":14,"fünfzehn":15,"sechzehn":16,"siebzehn":17,"achtzehn":18,"neunzehn":19,"zwanzig":20,"dreißig":30,"vierzig":40,"fünfzig":50,"sechzig":60,"siebzig":70,"achtzig":80,"neunzig":90,"hundert":100,"einhundert":100,"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90,"half":50,"halb":50,"halbe":50}
+
+# This selects a small *model schema*, not an action. Every other word
+# (including numbers, modifiers, uncertain spelling and context) uses the
+# full model. The same authorization and evidence checks still follow.
+_POWER_WORDS=frozenset("kannst könntest würdest magst du bitte ich möchte will gerne gern jetzt mal mir das die der den dem the light lamp licht lampe leuchte beleuchtung schalte schalt schalten einschalten anschalten ausschalten abschalten mach mache machen an ein aus turn switch on off can could would you please now for me i want to like".split())
+
+def power_only(text,target):
+    if target.evidence!="exact" or not gate(text):
+        return False
+    tokens=words(text)
+    a,b=target.span
+    if not 0<=a<b<=len(tokens):
+        return False
+    rest=tokens[:a]+tokens[b:]
+    if not rest or not all(t in _POWER_WORDS for t in rest):
+        return False
+    phrase=" ".join(rest)
+    return bool(_ON.search(phrase)) != bool(_OFF.search(phrase))
+
+def power_schema(operations):
+    return {"type":"object","properties":{
+        "operation":{"type":"string","enum":["unknown",*sorted(set(operations)&{"on","off"})]}},
+        "required":["operation"],"additionalProperties":False}
+
+def decode_power(raw,operations):
+    try:
+        if not isinstance(raw,str) or len(raw)>120:
+            raise ValueError()
+        data=json.loads(raw,object_pairs_hook=_unique_pairs)
+        if not isinstance(data,dict) or set(data)!={"operation"}:
+            raise ValueError()
+        op=data["operation"]
+        if not isinstance(op,str) or op not in ({"unknown"}|(set(operations)&{"on","off"})):
+            raise ValueError()
+        return json.dumps({"operation":op,"value":None,"transition":None})
+    except (ValueError,TypeError,ApprovalError) as err:
+        raise ApprovalError("Invalid semantic output") from err
+
 
 def number(token):
     if token.isascii() and token.isdigit() and len(token)<=5:
@@ -330,8 +411,11 @@ async def propose(hass, entry, provider, user_id, text, target):
     if not operations:
         raise ApprovalError("No available light operation")
     safe_effects=sorted(e for e in effects if isinstance(e,str) and 1<=len(e)<=80 and re.fullmatch(r"[\w -]+", e))[:32] if "effect" in allowed else []
-    raw=await provider.classify_light(text,target.label,operations,safe_effects)
-    result=accept(raw,operations)
+    # The small schema may only emit permitted switch operations.
+    compact=power_only(text,target) and bool(operations&{"on","off"})
+    model_ops=operations&{"on","off"} if compact else operations
+    raw=await provider.classify_light(text,target.label,model_ops,safe_effects if not compact else [],compact)
+    result=accept(raw,model_ops)
     if result is None:
         return None
     op,value,transition=result
@@ -423,21 +507,39 @@ def transcript_score(expected, observed):
             "word_errors":prev[-1],"word_error_rate":round(prev[-1]/len(a),3)}
 
 
+def safe_metrics(provider):
+    metrics=getattr(provider,"last_metrics",{})
+    safe={k:metrics[k] for k in ("total_duration","load_duration","prompt_eval_duration",
+                                "prompt_eval_count","eval_duration","eval_count","prompt_chars")
+          if type(metrics.get(k)) is int and metrics[k]>=0}
+    if metrics.get("variant") in ("power","full"):
+        safe["variant"]=metrics["variant"]
+    return safe
+
+
+async def preview_timed(hass,entry,provider,user_id,text):
+    """Return bounded performance counters, never raw model output or text."""
+    started=time.monotonic()
+    provider.last_metrics={}
+    try:
+        result=await preview(hass,entry,provider,user_id,text)
+    except ApprovalError:
+        result={"source":"rejected"}
+    except TimeoutError:
+        result={"source":"timeout"}
+    safe=safe_metrics(provider)
+    return {**result,"seconds":round(time.monotonic()-started,3),**({"metrics":safe} if safe else {})}
+
+
 async def compare_transcript(hass,entry,provider,user_id,expected,observed):
     score=transcript_score(expected,observed)
-    async def simulate(text):
-        started=time.monotonic()
-        try:
-            result=await preview(hass,entry,provider,user_id,text)
-        except ApprovalError:
-            result={"source":"rejected"}
-        except TimeoutError:
-            result={"source":"timeout"}
-        return {**result,"seconds":round(time.monotonic()-started,3)}
-    reference=await simulate(expected)
-    actual=reference if expected==observed else await simulate(observed)
+    reference=await preview_timed(hass,entry,provider,user_id,expected)
+    actual=reference if expected==observed else await preview_timed(hass,entry,provider,user_id,observed)
     fields=("label","operation","value","transition")
     match=reference.get("operation") is not None and all(reference.get(k)==actual.get(k) for k in fields)
-    finding=("no_transcript" if not words(observed) else "same_intent" if match else "reference_unresolved" if not reference.get("operation")
+    finding=("no_transcript" if not words(observed) else "same_intent" if match
+             else "router_timeout" if any(r["source"]=="timeout" for r in (reference,actual))
+             else "reference_unresolved" if not reference.get("operation")
+             else "router_unresolved" if not actual.get("operation")
              else "transcript_changes_intent" if score["word_errors"] else "router_difference")
     return {**score,"reference":reference,"observed":actual,"same_intent":match,"finding":finding}

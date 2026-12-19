@@ -27,6 +27,13 @@ async def chat(request):
     if "intent" in body.get("format",{}).get("properties",{}):
         kind=body["format"]["properties"]["intent"]["enum"][0]
         return web.json_response({"message":{"role":"assistant","content":json.dumps({"intent":kind})},"done":True})
+    if "operation" in body.get("format",{}).get("properties",{}):
+        props=body["format"]["properties"]
+        output={"operation":"on"}
+        if "value" in props:
+            output.update(value="",transition=0)
+        return web.json_response({"message":{"role":"assistant","content":json.dumps(output)},"done":True,
+                                  "eval_count":8,"eval_duration":50000000})
     rid={"bad response":"invalid_id","turn the test lamp on":"light_on","turn test light off":"light_off","what happened at the test camera":"camera_events"}.get(text,"power")
     return web.json_response({"message":{"role":"assistant","content":json.dumps({"routes":[{"id":rid,"value":None}]})},"done":True})
 
@@ -505,6 +512,14 @@ template:
                             sm=await command("nova_assistant/semantic_light_mode",mode="shadow",expected_mode="active",confirm="SET_SEMANTIC_LIGHT_MODE")
                             assert sm["success"],sm
                             assert await light_state()=="off"
+                            for variant,budget,fields in (("auto",24,{"operation"}),("full",96,{"operation","value","transition"})):
+                                bench=await command("nova_assistant/light_benchmark",case="on",variant=variant)
+                                assert bench["success"] and bench["result"]["status"]=="correct",bench
+                                assert bench["result"]["metrics"]["eval_count"]==8,bench
+                                assert CALLS[-1]["options"]["num_predict"]==budget,CALLS[-1]
+                                assert set(CALLS[-1]["format"]["properties"])==fields,CALLS[-1]
+                                assert await light_state()=="off"
+                            assert not (await command("nova_assistant/light_benchmark",case="arbitrary"))["success"]
                             pilot=await command("nova_assistant/light_pilot_status")
                             assert pilot["success"] and pilot["result"]=={"armed":False,"confirmation_pending":False,"running":False},pilot
                             preview=await command("nova_assistant/light_pilot_preview",entity_id=light,operation="on")

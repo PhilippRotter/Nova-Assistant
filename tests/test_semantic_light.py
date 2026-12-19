@@ -35,6 +35,20 @@ class GroundingTests(unittest.TestCase):
             with self.assertRaises(ApprovalError):
                 m.identify(text,names)
 
+    def test_exact_name_beats_fuzzy_reordered_name_with_politeness(self):
+        names={"light.approved":("indirect example room",),
+               "light.denied":("example room indirect",)}
+        for phrase in ("Kannst du bitte Indirect Example Room einschalten?",
+                       "Kannst du Indirect Example Room bitte einschalten?",
+                       "Could you please turn Indirect Example Room on?"):
+            with self.subTest(phrase=phrase):
+                t=m.identify(phrase,names)
+                self.assertEqual((t.entity,t.evidence),("light.approved","exact"))
+        with self.assertRaises(ApprovalError):
+            m.identify("Mach Indirect Example Room und Example Room Indirect an",names)
+        with self.assertRaises(ApprovalError):
+            m.identify("Mach bitte Indirect Example Room an",{**names,"light.duplicate":("indirect example room",)})
+
     def test_command_gate(self):
         for text in ("Kannst du Example Room Indirect anschalten?",
                      "Mach bitte Example Room Indirect an",
@@ -195,6 +209,24 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await pilot.execute_confirmed(self.hass,self.entry,self.pilot,self.key,seq,pending,NS(user_id="admin")),pilot.ExecutionResult.VERIFIED)
         self.hass.services.async_call.assert_awaited_once()
 
+    async def test_power_model_still_uses_live_permissions_and_evidence(self):
+        self.setup_profile()
+        text="Kannst du bitte Example Light einschalten?"
+        target=m.candidate(self.hass,regular.options_for(self.entry),"admin",text)
+        self.provider.classify_light.return_value='{"operation":"on","value":null,"transition":null}'
+        proposal=await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
+        self.assertTrue(proposal.grounded)
+        args=self.provider.classify_light.call_args.args
+        self.assertEqual(args[2],{"on","off"})
+        self.assertTrue(args[4])
+        self.assertFalse(args[3])
+        for response in ('{"operation":"off","value":null,"transition":null}',
+                         '{"operation":"brightness","value":40,"transition":null}'):
+            self.provider.classify_light.return_value=response
+            with self.assertRaises(ApprovalError):
+                await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
+        self.hass.services.async_call.assert_not_called()
+
     async def test_transcript_comparison(self):
         self.setup_profile()
         observed="Kannst du Example Light auf vierzig Prozent stellen?"
@@ -204,3 +236,136 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         missing=await m.compare_transcript(self.hass,self.entry,self.provider,"admin","Dimme Example Light auf 40 Prozent","")
         self.assertEqual(missing["finding"],"no_transcript")
         self.hass.services.async_call.assert_not_called()
+
+
+class CompactModelTests(unittest.IsolatedAsyncioTestCase):
+    def test_wire_type_and_bounds(self):
+        ops={"on","brightness","brightness_step","kelvin","color","combined","on_settings","effect"}
+        schema=m.response_schema(ops)
+        self.assertEqual(schema["properties"]["value"]["type"],"string")
+        def decode(op,value,transition=0):
+            return m.accept(m.decode_wire(json.dumps(dict(operation=op,value=value,transition=transition)),ops),ops)
+        self.assertEqual(decode("on",""),("on",None,None))
+        self.assertEqual(decode("brightness","40",2),("brightness",40,2))
+        self.assertEqual(decode("brightness_step","-15"),("brightness_step",-15,None))
+        self.assertEqual(decode("kelvin","2700"),("kelvin",2700,None))
+        self.assertEqual(decode("combined","40;color;red"),("combined","40;color;rot",None))
+        self.assertEqual(decode("on_settings","combined;40;color;red"),("on_settings","combined;40;color;rot",None))
+        self.assertEqual(decode("effect","breathe"),("effect","breathe",None))
+        self.assertIsNone(decode("unknown",""))
+        for op,value,transition in [
+            ("on",None,0),("on","",False),("on","",None),("on","red",0),
+            ("brightness",40,0),("brightness","101",0),("brightness","40.0",0),
+            ("on","",11),("unknown","",2),("unknown","red",0),("off","",0),
+        ]:
+            with self.subTest(op=op,value=value,transition=transition),self.assertRaises(ApprovalError):
+                decode(op,value,transition)
+        with self.assertRaises(ApprovalError):
+            m.decode_wire('{"operation":"on","operation":"on","value":"","transition":0}',ops)
+
+    async def test_short_model_request_and_legacy_contract(self):
+        from nova_light_pilot_test.provider import Ollama
+        from nova_light_pilot_test.const import DEFAULTS
+        provider=Ollama(None,dict(DEFAULTS))
+        provider._chat=AsyncMock(return_value='{"operation":"on","value":"","transition":0}')
+        raw=await provider.classify_light("Kannst du Example Light einschalten?","Example Light",{"on","off"},[])
+        self.assertEqual(m.accept(raw,{"on","off"}),("on",None,None))
+        args=provider._chat.call_args
+        self.assertEqual(args.kwargs["max_predict"],96)
+        self.assertIn("Polite requests",args.args[1][0]["content"])
+        self.assertNotIn("brightness_step",args.args[1][0]["content"])
+        self.assertNotIn("Effects:",args.args[1][0]["content"])
+
+
+class TimingTests(unittest.IsolatedAsyncioTestCase):
+    setUp=LiveBoundaryTests.setUp
+    change_state=LiveBoundaryTests.change_state
+    dimmable=LiveBoundaryTests.dimmable
+    setup_profile=LiveBoundaryTests.setup_profile
+
+    async def test_timeout_not_transcription_error(self):
+        self.setup_profile()
+        self.provider.classify_light.side_effect=TimeoutError()
+        result=await m.compare_transcript(self.hass,self.entry,self.provider,"admin",
+            "Dimme Example Light auf 40 Prozent","Kannst du Example Light auf vierzig Prozent stellen?")
+        self.assertEqual(result["finding"],"router_timeout")
+        self.assertEqual(result["observed"]["source"],"timeout")
+        self.assertFalse(result["same_intent"])
+        self.assertIn("seconds",result["observed"])
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_metrics_and_unresolved_distinction(self):
+        self.setup_profile()
+        async def unknown(*args):
+            self.provider.last_metrics={"eval_count":18,"eval_duration":200000000,"raw":"private"}
+            return '{"operation":"unknown","value":null,"transition":null}'
+        self.provider.classify_light.side_effect=unknown
+        result=await m.compare_transcript(self.hass,self.entry,self.provider,"admin",
+            "Dimme Example Light auf 40 Prozent","Kannst du Example Light auf vierzig Prozent stellen?")
+        self.assertEqual(result["finding"],"router_unresolved")
+        self.assertEqual(result["observed"]["metrics"],{"eval_count":18,"eval_duration":200000000})
+        self.assertNotIn("metrics",result["reference"])
+        self.hass.services.async_call.assert_not_called()
+
+
+class PowerModelTests(unittest.IsolatedAsyncioTestCase):
+    def test_scope_and_strict_decoder(self):
+        names={"light.test":("example light",)}
+        for phrase in ("Kannst du bitte Example Light einschalten?",
+                       "Könntest du Example Light bitte ausschalten?",
+                       "Mach Example Light an","Could you please turn Example Light off?"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(m.power_only(phrase,m.identify(phrase,names)))
+        for phrase in ("Kannst du Example Light auf 40 Prozent einschalten?",
+                       "Mach Example Light an mit 40 Prozent",
+                       "Mach Example Light nach zwei Sekunden an",
+                       "Mach Example Light rot an",
+                       "Mach Example Light an und aus",
+                       "Mach Example Light nicht an",
+                       "Kannst du Example Lighte einschalten?"):
+            with self.subTest(phrase=phrase):
+                target=m.identify(phrase,names)
+                self.assertTrue(target is None or not m.power_only(phrase,target))
+        self.assertEqual(m.accept(m.decode_power('{"operation":"on"}',{"on"}),{"on"}),("on",None,None))
+        self.assertIsNone(m.accept(m.decode_power('{"operation":"unknown"}',{"on"}),{"on"}))
+        for raw in ('{"operation":"off"}','{"operation":"brightness"}',
+                    '{"operation":"on","value":40}','{"operation":"on","operation":"on"}',
+                    '{"operation":true}','[]'):
+            with self.subTest(raw=raw),self.assertRaises(ApprovalError):
+                m.decode_power(raw,{"on"})
+
+    async def test_model_small_schema(self):
+        from nova_light_pilot_test.provider import Ollama
+        from nova_light_pilot_test.const import DEFAULTS
+        p=Ollama(None,dict(DEFAULTS))
+        p._chat=AsyncMock(return_value='{"operation":"on"}')
+        result=await p.classify_light("Kannst du Example Light einschalten?","Example Light",{"on","off","brightness"},[],True)
+        self.assertEqual(m.accept(result,{"on"}),("on",None,None))
+        args=p._chat.call_args
+        self.assertEqual(args.kwargs["max_predict"],24)
+        self.assertEqual(args.args[2]["required"],["operation"])
+        self.assertNotIn("brightness",args.args[2]["properties"]["operation"]["enum"])
+        self.assertEqual(p.last_metrics["variant"],"power")
+
+    async def test_synthetic_benchmark(self):
+        import asyncio
+        from nova_light_pilot_test.light_benchmark import CASES,run_case
+        provider=NS(light_benchmark_lock=asyncio.Lock(),last_metrics={},
+                    classify_light=AsyncMock())
+        for case,(_,expected) in CASES.items():
+            provider.classify_light.return_value=json.dumps(dict(zip(("operation","value","transition"),expected)))
+            result=await run_case(provider,case)
+            self.assertEqual(result["status"],"correct",case)
+            self.assertTrue(result["within_target"])
+            self.assertEqual(result["variant"],"power" if case in ("on","off") else "full")
+        result=await run_case(provider,"off","full")
+        self.assertEqual(result["variant"],"full")
+        self.assertFalse(provider.classify_light.call_args.args[-1])
+        provider.classify_light.side_effect=TimeoutError()
+        result=await run_case(provider,"on")
+        self.assertEqual(result["status"],"timeout")
+        self.assertFalse(result["within_target"])
+        async with provider.light_benchmark_lock:
+            self.assertEqual((await run_case(provider,"on"))["status"],"busy")
+        with self.assertRaises(ValueError):
+            await run_case(provider,"arbitrary user text")

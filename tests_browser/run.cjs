@@ -19,6 +19,7 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_save'){window.profileCalls.push(msg);const revision=msg.expected_revision+1,id='custom:'+msg.slug+':'+revision;library.profiles.push({id,slug:msg.slug,revision,name:msg.name,instructions:msg.instructions,builtin:false,sha256:'test'});return {...structuredClone(library),saved:id};}
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
+      if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;return {simulation:true,status:'correct',variant:'power',seconds:0.8,within_target:true,expected:'on',observed:'on',metrics:{eval_count:8}};}
       if(msg.type==='nova_assistant/semantic_light_mode'){window.lightMode=msg;return {mode:msg.mode,restart_required:false};}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
@@ -56,6 +57,10 @@ const path=require('node:path');
   await page.getByRole('button',{name:'Lichtbefehl simulieren',exact:true}).click();
   await page.getByText('Example Light · brightness · 40',{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.lightPreview.text),'Make Example Light 40 percent');
+  await page.getByRole('button',{name:'KI-Laufzeittest starten',exact:true}).click();
+  await page.getByText('3-Sekunden-Ziel erreicht',{exact:false}).waitFor();
+  assert.equal(await page.evaluate(()=>window.lightBench.case),'on');
+  assert.equal(await page.evaluate(()=>window.lightBench.variant),'auto');
   await page.getByLabel('KI-Lichtmodus',{exact:true}).selectOption('active');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Sprachmodus speichern',exact:true}).click();
