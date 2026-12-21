@@ -35,7 +35,9 @@ class DiagnosticLog:
             source=timings.get("source")
             if source in {"exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","clarification","followup_unresolved","unknown"}:
                 row["source"]=source
-            for key in ("eligibility_seconds","routing_seconds","response_seconds","load_seconds","prompt_eval_seconds","eval_seconds"):
+            if timings.get("model_variant") in ("power","full","effect","compound","choice"):
+                row["model_variant"]=timings["model_variant"]
+            for key in ("eligibility_seconds","routing_seconds","response_seconds","load_seconds","prompt_eval_seconds","eval_seconds","api_seconds","total_seconds","overhead_seconds"):
                 value=timings.get(key)
                 if type(value) in {int,float} and math.isfinite(value) and value>=0:
                     row[key]=round(value,6)

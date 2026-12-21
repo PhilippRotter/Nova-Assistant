@@ -46,6 +46,22 @@ def light_feedback(result,reviewed,language):
     return False,"unverified",answer
 
 
+def light_already_feedback(reviewed,language):
+    count=len(reviewed.members)
+    return msg(language,f"Der gewünschte Zustand ist bereits bei allen {count} Leuchten erreicht.",
+               f"The requested state is already reached for all {count} lights.") if count else msg(
+               language,"Die Leuchte ist bereits wie gewünscht eingestellt.","The light is already in the requested state.")
+
+
+def add_model_timings(timings,provider):
+    metrics=provider.last_metrics
+    for field in ("load_duration","prompt_eval_duration","eval_duration","api_duration","total_duration","overhead_duration"):
+        if type(metrics.get(field)) is int and metrics[field]>=0:
+            timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
+    if metrics.get("variant") in ("power","full","effect","compound","choice"):
+        timings["model_variant"]=metrics["variant"]
+
+
 async def async_setup_entry(hass,entry,async_add_entities):
     async_add_entities([NovaConversation(entry)])
 
@@ -203,7 +219,9 @@ class NovaConversation(ConversationEntity):
                     else:
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,
                             proposal.parsed,expected_entity=semantic_target.entity)
-                        if not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed):
+                        if reviewed.already_satisfied:
+                            success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
+                        elif not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed):
                             answer=light_question(reviewed,language)
                             outcome="confirmation_required"
                         else:
@@ -218,6 +236,7 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Die Lichtaktion konnte nicht eindeutig und sicher zugeordnet werden. Bitte nenne Leuchte und gewünschten Wert oder Effekt.","The light action could not be resolved safely. Please name the light and desired value or effect.")
                 finally:
                     timings.setdefault("routing_seconds",time.monotonic()-started)
+                    add_model_timings(timings,self.provider)
             elif light_request is not None:
                 timings["source"]="light_pilot"
                 timings["routing_seconds"]=0
@@ -226,7 +245,9 @@ class NovaConversation(ConversationEntity):
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,light_request)
                     else:
                         reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
-                    if requires_confirmation(light_options(self.entry),key[0],reviewed):
+                    if reviewed.already_satisfied:
+                        success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
+                    elif requires_confirmation(light_options(self.entry),key[0],reviewed):
                         answer=light_question(reviewed,language)
                         outcome="confirmation_required"
                     else:
@@ -388,9 +409,7 @@ class NovaConversation(ConversationEntity):
                     timings["routing_seconds"]=time.monotonic()-route_start
                     metrics=dict(self.provider.last_metrics)
                     timings["source"]=metrics.get("source","unknown")
-                    for field in ("load_duration","prompt_eval_duration","eval_duration"):
-                        if type(metrics.get(field)) is int:
-                            timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
+                    add_model_timings(timings,self.provider)
                 stage="execution"
                 if plan[0][0]=="knowledge" and options["allow_knowledge"] and knowledge_safe(user_input.text):
                     answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)

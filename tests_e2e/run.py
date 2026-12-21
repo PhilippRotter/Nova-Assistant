@@ -27,6 +27,8 @@ async def chat(request):
     if "intent" in body.get("format",{}).get("properties",{}):
         kind=body["format"]["properties"]["intent"]["enum"][0]
         return web.json_response({"message":{"role":"assistant","content":json.dumps({"intent":kind})},"done":True})
+    if "choice" in body.get("format",{}).get("properties",{}):
+        return web.json_response({"message":{"role":"assistant","content":json.dumps({"choice":"1"})},"done":True,"eval_count":8,"eval_duration":50000000})
     if "operation" in body.get("format",{}).get("properties",{}):
         props=body["format"]["properties"]
         allowed=props["operation"]["enum"]
@@ -523,10 +525,11 @@ template:
                                 assert CALLS[-1]["options"]["num_predict"]==budget,CALLS[-1]
                                 assert set(CALLS[-1]["format"]["properties"])==fields,CALLS[-1]
                                 assert await light_state()=="off"
-                            for case,operation in (("brightness_symbol","brightness"),("color_direct","color"),("effect_plural","effect"),("combined","combined")):
+                            for case,operation in (("brightness_symbol","brightness"),("color_direct","color"),("effect_plural","effect"),("combined","combined"),("combined_kelvin","combined"),("on_settings","on_settings"),("cycle","effect"),("cycle_stop","effect"),("brightness_60","brightness")):
                                 bench=await command("nova_assistant/light_benchmark",case=case)
                                 assert bench["success"] and bench["result"]["status"]=="correct",bench
-                                assert CALLS[-1]["format"]["properties"]["operation"]["enum"]==["unknown",operation],CALLS[-1]
+                                assert CALLS[-1]["format"]["properties"]["choice"]["enum"]==["unknown","1"],CALLS[-1]
+                                assert bench["result"]["observed"]==operation,bench
                                 assert "Beispiel Leuchte" not in json.dumps(CALLS[-1]),CALLS[-1]
                                 assert await light_state()=="off"
                             assert not (await command("nova_assistant/light_benchmark",case="arbitrary"))["success"]

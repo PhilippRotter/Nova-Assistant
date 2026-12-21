@@ -300,6 +300,8 @@ async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity
             or resolve_label(hass,label)!=eid
             or request_key(label,op,value,transition)[1:]!=request_key(label,reviewed.operation,reviewed.value,reviewed.transition)[1:]):
         raise ApprovalError("Regular light review changed")
+    if reviewed.already_satisfied:
+        return reviewed  # fully authorized and already matched; no arm or service
     pilot.enable(key[0],reviewed)
     seq,_=pilot.begin(key)
     pilot.challenge(key,seq,reviewed)

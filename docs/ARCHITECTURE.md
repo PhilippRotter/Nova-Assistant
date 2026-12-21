@@ -6,6 +6,8 @@ A separate Home Assistant conversation agent classifies requests using Ollama st
 
 Native Assist can remain preferred in the pipeline. Nova has its own optional short conversation history, model settings and explicit knowledge handling. Unknown household requests must not silently become knowledge queries. General knowledge is disabled by default; administrators may enable a separate Ollama knowledge model or an explicitly trusted HA knowledge conversation agent without advertised control features. Third-party agents need independent review; they may use a cloud provider.
 
+The reusable semantic contract separates local name binding and bounded candidate selection from domain adapters and authorization. A model can select a locally prepared typed candidate or reject it; it cannot supply an entity ID or introduce additional parameter fields. The lighting adapter retains its independent device, policy, evidence and confirmation checks. This foundation does not enable any new device class.
+
 ## Security
 
 Read and control permissions are checked separately using the authenticated HA context and approved rules; optional per-rule user restrictions apply. The administrator chooses Assist-exposed intersection or an explicit Nova allowlist. Unauthenticated requests fail closed. Control is disabled by default. Exact approved commands can execute directly; ordinary semantic control otherwise requires confirmation bound to user, device and session, expiring after 45 seconds. The pending action is consumed once and revalidated. Arbitrary services, locks, garage doors and alarm control are not model operations.

@@ -1127,7 +1127,7 @@ async def ws_semantic_light_preview(hass,connection,message):
 
 @websocket_api.websocket_command({
     "type":"nova_assistant/light_benchmark",
-    vol.Required("case"):vol.In(["on","off","brightness","relative","kelvin","color","effect","combined","brightness_symbol","color_direct","effect_plural","combined_kelvin","on_settings"]),
+    vol.Required("case"):vol.In(["on","off","brightness","relative","kelvin","color","effect","combined","brightness_symbol","color_direct","effect_plural","combined_kelvin","on_settings","cycle","cycle_stop","brightness_60"]),
     vol.Optional("variant",default="auto"):vol.In(["auto","full"]),
 })
 @websocket_api.async_response

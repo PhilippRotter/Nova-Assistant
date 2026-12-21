@@ -243,6 +243,7 @@ class Review:
     policy_stamp: str = ''
     regular: bool = False
     curve_stamp: tuple | None = None
+    already_satisfied: bool = False
 
 
 async def review(hass,entry,user_id,eid,operation,value=None,transition=None,regular=False):
@@ -362,7 +363,11 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
         leaf_plan.append((mid,ops,transport,effect))
     if operation=='effect' and len({normalize(effect) for _,_,_,effect in leaf_plan})!=1:
         raise settings.EffectUnavailable('No common native group effect')
-    if all(all(matches(s,op,v) for op,v in ops) for (_,s,_),(_,ops,_,_) in zip(targets,leaf_plan)):
+    already_satisfied=all(all(matches(s,op,v) for op,v in ops)
+                          for (_,s,_),(_,ops,_,_) in zip(targets,leaf_plan))
+    # Duplicate absolute requests are idempotent in regular mode. Preserve the
+    # one-shot pilot's old guard, and never treat effects/relative changes as no-op.
+    if already_satisfied and (not regular or operation in ("effect","flash","toggle","brightness_step")):
         raise ApprovalError("Already satisfied target")
     if operation=='brightness_step':
         effective_operation='brightness'
@@ -400,7 +405,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
                   tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None,
                   transition,effective_operation,effective_value,effect,
                   relay['source'] if relay else None,relay['source_identity'] if relay else None,
-                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular,curve_stamp)
+                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular,curve_stamp,already_satisfied)
 
 
 class Pilot:

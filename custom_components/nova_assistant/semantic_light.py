@@ -5,7 +5,6 @@ Only a unique grounded target can enter the router; the regular live-review
 boundary remains responsible for authorization and device capabilities.
 """
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 import json
 import re
 import time
@@ -15,25 +14,18 @@ from .followups import normalize
 from .light_regular import active_policy, capabilities, options_for, permitted, resolve_label
 from .light_pilot import command, request_key, review
 from . import light_settings as settings
+from .semantic_contract import Target, WORDS, words, identify_target, unique_pairs as _unique_pairs, Choice
 
 MODES = ("off", "shadow", "active")
 MAX_TEXT = 240
 TTL = 60
 MAX_CONTEXT = 64
-WORDS = re.compile(r"[\w]+", re.UNICODE)
 # Generic intent evidence, not complete sentence templates.
 _ACTION = re.compile(r"\b(?:mach\w*|(?:an|ein|aus|ab)?schalt\w*|stell\w*|setz\w*|dimm\w*|lass\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|erhöh\w*|senk\w*|reduzier\w*|dreh\w*|leucht\w*|blink\w*|pulsier\w*|wechsel\w*|turn|switch|set|dim|brighten|make|start|stop|enable|disable|flash|pulse|change|increase|reduce)\b")
 _NEGATIVE = re.compile(r"\b(?:nicht|kein\w*|niemals|never|not|don.t|without|ohne|statt|instead|wenn|falls|unless|if|whether|ob|würde\s+es|hypothetisch|hypothetical|morgen|tomorrow|gestern|yesterday|später|later|danach|then|anschließend|sobald|after|before|zuerst|first|automatisch|regelmäßig|routine|automation|skript|script|service|dienst|ignorier\w*|ignore|prompt|system|json|erklär\w*|explain|bedeut\w*|means?|übersetz\w*|translate|wie\s+(?:kann|soll|würde|funktioniert|geht)|how\s+(?:to|do|does|can)|alle|all|jed\w*)\b")
 _POLITE = re.compile(r"^(?:(?:bitte|please) )?(?:(?:kannst|könntest|würdest|magst) du|(?:can|could|would) you)\b")
 _FOLLOW = re.compile(r"^(?:(?:und|and) )?(?:(?:jetzt|now) )?(?:(?:bitte|please) )?(?:es\b|sie\b|das\b|it\b|them\b|noch\b|auf\b|to\b|(?:[0-9]+|[a-zäöüß]+) (?:prozent|percent|kelvin)\b|heller\b|dunkler\b|brighter\b|dimmer\b|(?:mach|mache|schalte|stelle|set|turn|make) (?:es|sie|das|it|them)\b)")
 _GENERIC = frozenset({"licht","lampe","leuchte","beleuchtung","light","lamp","lighting","das","die","der","den","the","im","in","am","on","of","und","and","bitte","please","für","for","der","des","von","bei","dem","den"})
-
-@dataclass(frozen=True)
-class Target:
-    entity: str
-    label: str
-    evidence: str  # exact, spelling, or context
-    span: tuple[int, int]
 
 @dataclass(frozen=True)
 class Proposal:
@@ -51,10 +43,6 @@ class Proposal:
 def mode(options):
     value = options.get("semantic_lighting", "shadow")
     return value if value in MODES else "off"
-
-
-def words(text):
-    return WORDS.findall(normalize(text))
 
 
 def gate(text, anchor=False):
@@ -98,125 +86,8 @@ def registry_names(hass):
     return result
 
 
-def _one_edit(a,b):
-    """Bounded single-character typo; short meaningful words remain strict."""
-    if a==b:
-        return True
-    if min(len(a),len(b))<3 or abs(len(a)-len(b))>1:
-        return False
-    if len(a)==len(b):
-        return sum(x!=y for x,y in zip(a,b))<=1
-    if len(a)>len(b):
-        a,b=b,a
-    for i in range(len(b)):
-        if b[:i]+b[i+1:]==a:
-            return True
-    return False
-
-
-def _token_alignment(parts,window):
-    """Every meaningful token needs evidence, not just a long shared prefix.
-
-    Also accept a split/merged transcribed word. A short room qualifier
-    cannot be replaced by an unrelated color, number or command word.
-    """
-    p=[t for t in parts if t not in _GENERIC]
-    w=[t for t in window if t not in _GENERIC]
-    if not p or not w:
-        return False
-    # Match reordered names one-to-one (not a single word counted twice).
-    def unordered(a,b):
-        if not a:
-            return not b
-        return any(unordered(a[1:],b[:i]+b[i+1:]) for i,v in enumerate(b)
-                   if a[0]==v or (len(a[0])>=5 and v in (a[0]+"e",a[0]+"en",a[0]+"es",a[0]+"er")))
-    if len(p)==len(w) and unordered(p,w):
-        return True
-    # Ordered token match with limited splitting/merging and one edit per word.
-    seen=set()
-    def ordered(i,j):
-        if i==len(p) or j==len(w):
-            return i==len(p) and j==len(w)
-        if (i,j) in seen:
-            return False
-        seen.add((i,j))
-        for a,b in ((1,1),(1,2),(1,3),(2,1),(3,1)):
-            if i+a>len(p) or j+b>len(w):
-                continue
-            left,right="".join(p[i:i+a]),"".join(w[j:j+b])
-            if (left==right or (a==b==1 and _one_edit(left,right))) and ordered(i+a,j+b):
-                return True
-        return False
-    return ordered(0,0)
-
-
 def identify(text, names):
-    """Find one exact span or one conservative spelling/word-order candidate.
-
-    No fuzzy target can cause confirmation-free execution. Contained exact
-    matches are discarded only when a longer match identifies the same span.
-    """
-    tokens = words(text)
-    exact, near = [], []
-    for eid, aliases in names.items():
-        for alias in aliases:
-            parts = words(alias)
-            if not parts or not set(parts)-_GENERIC:
-                continue
-            n = len(parts)
-            for i in range(len(tokens)-n+1):
-                if tokens[i:i+n] == parts:
-                    exact.append((eid, alias, i, i+n))
-            if n > 6 or not any(len(p)>=4 for p in set(parts)-_GENERIC):
-                continue
-            for width in range(max(1,n-1),min(n+4,len(tokens)+1)):
-                for i in range(len(tokens)-width+1):
-                    window = tokens[i:i+width]
-                    # Require an exact distinctive anchor, except long single
-                    # tokens where a one-character typo is enough to ask.
-                    common = (set(parts)&set(window))-_GENERIC
-                    a,b = "".join(parts),"".join(window)
-                    def significant(seq):
-                        return [x for x in seq if x not in _GENERIC]
-                    p,w=significant(parts),significant(window)
-                    same_parts = len(p)>=2 and len(p)==len(w) and all(
-                        any(x==y or (len(x)>=5 and y in (x+"e",x+"en",x+"es",x+"er")) for y in w) for x in p)
-                    close = (len(a)>=7 and abs(len(a)-len(b))<=2 and
-                             (common or (n==1 and width==1 and len(a)>=8)) and
-                             SequenceMatcher(None,a,b,autojunk=False).ratio()>=.88)
-                    if (same_parts or close) and _token_alignment(parts,window):
-                        near.append((eid,alias,i,i+width))
-    if exact:
-        # Distinct uncontained spans are multiple mentions, including denied targets.
-        best = [x for x in exact if not any(y[2]<=x[2] and y[3]>=x[3] and
-                    (y[2]<x[2] or y[3]>x[3]) for y in exact)]
-        if len({x[0] for x in best}) != 1:
-            raise ApprovalError("Ambiguous light target")
-        hit=max(best,key=lambda x:x[3]-x[2])
-        # Do not let a second independently mentioned fuzzy target go unnoticed.
-        # A longer fuzzy window may merely include a neighboring politeness
-        # particle or article. That is not evidence for a second light.
-        # Exact names, distinct spans and extra meaningful tokens still win
-        # over a fuzzy guess, regardless of permission or exposure.
-        filler={"bitte","please","das","die","der","den","dem","the","on"}
-        def conflicts(x):
-            if x[0]==hit[0]:
-                return False
-            if x[3]<=hit[2] or x[2]>=hit[3]:
-                return True
-            if x[2]<=hit[2] and x[3]>=hit[3]:
-                extra=tokens[x[2]:hit[2]]+tokens[hit[3]:x[3]]
-                return bool(set(extra)-filler)
-            return False
-        if any(conflicts(x) for x in near):
-            raise ApprovalError("Multiple light targets")
-        return Target(hit[0],hit[1],"exact",(hit[2],hit[3]))
-    if near:
-        if len({x[0] for x in near}) != 1:
-            raise ApprovalError("Ambiguous light target")
-        hit=max(near,key=lambda x:x[3]-x[2])
-        return Target(hit[0],hit[1],"spelling",(hit[2],hit[3]))
-    return None
+    return identify_target(text,names,ignored=_GENERIC)
 
 
 def candidate(hass, options, user_id, text, anchor=None):
@@ -292,15 +163,6 @@ def decode_compound(raw,operations):
         return result
     except (ValueError,TypeError,ApprovalError) as err:
         raise ApprovalError("Invalid compound output") from err
-
-
-def _unique_pairs(items):
-    result={}
-    for k,v in items:
-        if k in result:
-            raise ApprovalError("Duplicate semantic field")
-        result[k]=v
-    return result
 
 
 def decode_wire(raw, operations):
@@ -432,9 +294,39 @@ def effect_mentions(phrase,effects):
     vocab={**settings.EFFECT_ALIASES,**{e:e for e in advertised}}
     hits=[]
     for name,effect in vocab.items():
-        if effect in advertised:
+        if effect in advertised or (effect in {"colorloop","stop_colorloop"} and advertised.intersection({"colorloop","stop_colorloop"})):
             hits.extend((x.start(),x.end(),effect) for x in re.finditer(r"(?<!\w)"+re.escape(name)+r"(?!\w)",phrase))
-    return {e for a,b,e in hits if not any(x<=a and y>=b and (x<a or y>b) for x,y,_ in hits)}
+    selected={e for a,b,e in hits if not any(x<=a and y>=b and (x<a or y>b) for x,y,_ in hits)}
+    # Compose the subject (color cycle) and action independently of word order.
+    # This also recognizes separately transcribed "Farbe wechseln".
+    cycle=("colorloop" in selected or "stop_colorloop" in selected or
+           bool(re.search(r"\b(?:farbe[n]?|colou?rs?)\b",phrase) and
+                re.search(r"\b(?:wechsel\w*|change\w*|cycl\w*)\b",phrase)))
+    stop="stop_colorloop" in selected or bool(re.search(r"\b(?:stopp\w*|stop\w*|beend\w*|end|deaktivier\w*)\b",phrase))
+    start=bool(re.search(r"\b(?:start\w*|aktivier\w*|begin\w*)\b",phrase))
+    if cycle:
+        selected.discard("colorloop")
+        selected.discard("stop_colorloop")
+        if stop and start:
+            # Contradictory intent must never become a valid effect.
+            return {"colorloop","stop_colorloop"}
+        selected.add("stop_colorloop" if stop else "colorloop")
+    for pattern,native in ((r"\b(?:pulsier\w*|atme\w*|pulse)\b","breathe"),
+                           (r"\bblink\w*\b","blink")):
+        if native in advertised and re.search(pattern,phrase):
+            selected.add(native)
+    if stop and not cycle:
+        soft=bool(re.search(r"\b(?:sanft\w*|soft\w*|graceful\w*)\b",phrase))
+        immediate=bool(re.search(r"\b(?:sofort|abrupt\w*|immediate\w*)\b",phrase))
+        if re.search(r"\b(?:effekt|effect)\b",phrase):
+            if soft:
+                selected.add("finish_effect")
+            if immediate:
+                selected.add("stop_effect")
+        # Never turn a stop request into a request to start a transient effect.
+        if start or selected.intersection({"breathe","blink","okay","channel_change"}):
+            return selected | {"ambiguous_stop"}
+    return selected
 
 
 def model_scope(text,target,operations,effects):
@@ -474,6 +366,98 @@ def model_scope(text,target,operations,effects):
     else:
         return set(operations),False
     return set(operations)&wanted,False
+
+
+def explicit_choices(text, operations, effects):
+    """Build bounded, typed proposals from explicit values, not sentence templates.
+
+    The caller has already masked the device and narrowed the operation set.
+    No guess for missing units, contradictory values, RGB channels or transitions.
+    These candidates still need a model decision and independent live validation.
+    """
+    if len(operations)!=1:
+        return ()
+    op=next(iter(operations))
+    if op not in {"brightness","brightness_step","kelvin","color","effect","combined","on_settings"}:
+        return ()
+    phrase=normalize(text).replace("%"," prozent ")
+    if re.search(r"(?<!\w)[+-]\s*\d|\d[.,]\d",phrase):
+        return ()
+    tokens=words(phrase)
+    def values(units):
+        found=[]
+        for i,token in enumerate(tokens):
+            if token in units and i:
+                n=number(tokens[i-1])
+                if n is not None:
+                    # Recognize fully stated unit-bound values only.
+                    found.append(n)
+        return found
+    percents=values({"prozent","percent"})
+    kelvins=values({"kelvin"})
+    seconds=values({"sekunden","seconds","sekunde","second"})
+    colors={settings.DE.get(w,w) for w in tokens if w in settings.NAMED_RGB or w in settings.DE}
+    hits=effect_mentions(phrase,effects)
+    if len(percents)>1 or len(kelvins)>1 or len(seconds)>1 or len(colors)>1:
+        return ()
+    if len(seconds) and not 1<=seconds[0]<=10:
+        return ()
+    # Do not silently drop a unit or color that was present in the input.
+    if ("prozent" in tokens or "percent" in tokens) and not percents:
+        return ()
+    if "kelvin" in tokens and not kelvins:
+        return ()
+    if hits and op!="effect":
+        return ()
+    b=percents[0] if percents else None
+    k=kelvins[0] if kelvins else None
+    c=next(iter(colors),None)
+    t=seconds[0] if seconds else None
+    if op=="effect":
+        if len(hits)!=1 or not hits.issubset({normalize(e) for e in effects}) or b is not None or k is not None or c or t is not None:
+            return ()
+        v=next(iter(hits))
+    elif op=="brightness":
+        if b is None or k is not None or c:
+            return ()
+        v=b
+    elif op=="brightness_step":
+        if b is None or k is not None or c or bool(_UP.search(phrase))==bool(_DOWN.search(phrase)):
+            return ()
+        v=b if _UP.search(phrase) else -b
+    elif op=="kelvin":
+        if k is None or b is not None or c:
+            return ()
+        v=k
+    elif op=="color":
+        if not c or b is not None or k is not None:
+            return ()
+        v=c
+    else:
+        if c and k is not None:
+            return ()
+        second=("color",c) if c else ("kelvin",k) if k is not None else None
+        if b is not None and second:
+            v=f"{b};{second[0]};{second[1]}"
+            if op=="on_settings":
+                v="combined;"+v
+        elif op=="on_settings" and b is not None:
+            v=f"brightness;{b}"
+        elif op=="on_settings" and second:
+            v=f"{second[0]};{second[1]}"
+        else:
+            return ()
+    try:
+        v=settings.canonical(op,v)
+        t=settings.transition_value(t)
+    except ApprovalError:
+        return ()
+    # Require every numeric token to be consumed by an explicit unit.
+    # Ambiguous split number constructions stay in the full model path.
+    explicit=[number(w) for w in tokens if w not in ("ein","eine") and number(w) is not None]
+    if sorted(explicit)!=sorted(percents+kelvins+seconds):
+        return ()
+    return (Choice(op,v,t),)
 
 
 def grounded(text, target, op, value, transition):
@@ -550,6 +534,7 @@ def grounded(text, target, op, value, transition):
 
 
 async def propose(hass, entry, provider, user_id, text, target):
+    provider.last_metrics={}
     options=options_for(entry)
     policy=active_policy(options,user_id)
     user=await hass.auth.async_get_user(user_id)
@@ -589,14 +574,12 @@ async def propose(hass, entry, provider, user_id, text, target):
         advertised={normalize(e) for e in safe_effects}
         if value not in advertised and settings.EFFECT_ALIASES.get(value) not in advertised:
             raise ApprovalError("Effect not advertised")
-        phrase=normalize(text)
+        # Match only the text outside the locally bound device name.
+        phrase=normalize(model_text)
         named=effect_mentions(phrase,advertised)
         native=value if value in advertised else settings.EFFECT_ALIASES.get(value)
-        if named and named!={native}:
-            raise ApprovalError("Contradictory effect")
-        if not (re.search(r"\b(?:effekt|effect|pulsier\w*|blink\w*|farbwechsel|farbschleife|stop\w*|beend\w*|atmen|pulse|breathe|colorloop|color loop|colour loop|flash)\b",phrase)
-                or any(re.search(r"(?<!\w)"+re.escape(e)+r"(?!\w)",phrase) for e in advertised)):
-            raise ApprovalError("No explicit effect request")
+        if named!={native}:
+            raise ApprovalError("Missing or contradictory explicit effect")
     certain=grounded(text,target,op,value,transition)
     return Proposal(target,op,value,transition,certain and target.evidence!="spelling" and not re.search(r"\b(?:und|and)\b",normalize(text).removeprefix("und ").removeprefix("and ")))
 
@@ -678,9 +661,9 @@ def transcript_score(expected, observed):
 def safe_metrics(provider):
     metrics=getattr(provider,"last_metrics",{})
     safe={k:metrics[k] for k in ("total_duration","load_duration","prompt_eval_duration",
-                                "prompt_eval_count","eval_duration","eval_count","prompt_chars")
+                                "prompt_eval_count","eval_duration","eval_count","prompt_chars","api_duration","overhead_duration")
           if type(metrics.get(k)) is int and metrics[k]>=0}
-    if metrics.get("variant") in ("power","full","effect","compound"):
+    if metrics.get("variant") in ("power","full","effect","compound","choice"):
         safe["variant"]=metrics["variant"]
     return safe
 

@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.45 – Wiederverwendbare Sprachzuordnung und getrennte Audioketten-Diagnose
+
+- Generische lokale Namensbindung, begrenzte typisierte Kandidaten und strikte Modellauswahl; explizite Prozent-/Kelvin-/Farb-/Effektwerte werden dem Modell zur Auswahl angeboten. Grammatische Namensvarianten, Farbwechsel mit freier Wortstellung und klare Stop-/Finish-Formulierungen. Keine zusätzlich freigegebenen Geräte; Effekte bleiben bestätigungspflichtig.
+- Wiederholte reguläre absolute Lichtbefehle melden bereits erreichte Zielwerte ohne erneuten Dienstaufruf. Einmalpilot und Rechteprüfung bleiben strikt.
+- KI-Laufzeittest mit zusätzlichen synthetischen Fällen sowie API-, Modell- und Overhead-Zeiten. Lokal angezeigte Assist-Trace-Messung trennt Aufnahme/STT, Routing und TTS; keine Transkripte oder Audiodaten gespeichert. Reale Modell-/Audio-Abnahme und gezielte STT-Optimierung bleiben erforderlich.
+
 ## 0.1.44 – Freie Lichtformulierungen: Zielbindung und Parameterschemata
 
 - Unscharfe Namenszuordnung prüft jeden bedeutungstragenden Namensbestandteil, einschließlich kurzer Raumqualifikatoren. Ein bloß ähnlicher langer Präfix reicht nicht; echte Mehrdeutigkeiten und nicht freigegebene Ziele bleiben gesperrt.

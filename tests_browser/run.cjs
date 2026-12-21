@@ -12,6 +12,7 @@ const path=require('node:path');
     const panel=document.querySelector('nova-assistant-panel');
     window.saved=[];window.testCalls=[];window.profileCalls=[];
     const library={active:'legacy',profiles:['legacy','qwen_de_v1','qwen_v2','qwen_v2_scope'].map(id=>({id,name:id,builtin:true,instructions:'Test prompt '+id,sha256:'test'}))};
+    const assertPipeline=msg=>{if(msg.pipeline_id!=='p-example')throw Error('Incorrect pipeline')};
     panel.hass={language:'de',callWS:async msg=>{
       if(msg.type==='nova_assistant/get')return {options:{rules:[],exposure:'assist',router_model:'4b',diagnostic_days:7,diagnostic_text:false},entities:[{id:'sensor.test',label:'Leistung',aliases:['Stromverbrauch'],exposed:true}],stats:[]};
       if(msg.type==='nova_assistant/save'){window.saved.push(msg.rules);return {};}
@@ -20,6 +21,9 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
       if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;return {simulation:true,status:'correct',variant:'power',seconds:0.8,within_target:true,expected:'on',observed:'on',metrics:{eval_count:8}};}
+      if(msg.type==='assist_pipeline/pipeline/list')return {pipelines:[{id:'p-example',name:'Example Nova',conversation_engine:'conversation.nova_assistant',stt_language:'de',stt_engine:'stt.example'},{id:'other',conversation_engine:'conversation.home_assistant'}]};
+      if(msg.type==='assist_pipeline/pipeline_debug/list'){assertPipeline(msg);return {pipeline_runs:[{pipeline_run_id:'example-run',timestamp:'2026-01-01T10:00:00Z'},{pipeline_run_id:'example-empty',timestamp:'2026-01-01T10:01:00Z'}]};}
+      if(msg.type==='assist_pipeline/pipeline_debug/get'){assertPipeline(msg);const timestamp='2026-01-01T10:00:';return {events:[{type:'stt-start',timestamp:timestamp+'00Z'},{type:msg.pipeline_run_id==='example-run'?'stt-end':'error',timestamp:timestamp+'02Z',data:msg.pipeline_run_id==='example-run'?{stt_output:{text:'DO NOT RENDER TRANSCRIPT'}}:{code:'stt-no-text-recognized'}}]};}
       if(msg.type==='nova_assistant/semantic_light_mode'){window.lightMode=msg;return {mode:msg.mode,restart_required:false};}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
@@ -61,6 +65,9 @@ const path=require('node:path');
   await page.getByText('3-Sekunden-Ziel erreicht',{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.lightBench.case),'on');
   assert.equal(await page.evaluate(()=>window.lightBench.variant),'auto');
+  await page.getByRole('button',{name:'Audiokette prüfen',exact:true}).click();
+  await page.getByText('Sprachläufe: 2 · Text erkannt: 1 · Kein Text: 1 · STT-Zeitüberschreitung: 0',{exact:true}).waitFor();
+  assert.equal(await page.getByText('DO NOT RENDER TRANSCRIPT',{exact:false}).count(),0);
   await page.getByLabel('KI-Lichtmodus',{exact:true}).selectOption('active');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Sprachmodus speichern',exact:true}).click();

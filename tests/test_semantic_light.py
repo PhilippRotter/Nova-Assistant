@@ -310,11 +310,11 @@ class CompactModelTests(unittest.IsolatedAsyncioTestCase):
         from nova_light_pilot_test.provider import Ollama
         from nova_light_pilot_test.const import DEFAULTS
         p=Ollama(None,dict(DEFAULTS))
-        p._chat=AsyncMock(return_value='{"operation":"effect","value":"breathe","transition":0}')
+        p._chat=AsyncMock(return_value='{"choice":"1"}')
         raw=await p.classify_light("Lasst die Leuchte pulsieren","Leuchte",{"effect"},["breathe","blink"])
         self.assertEqual(m.accept(raw,{"effect"}),("effect","breathe",None))
-        self.assertEqual(p._chat.call_args.args[2]["properties"]["value"]["enum"],["","blink","breathe"])
-        p._chat.return_value='{"operation":"combined","brightness":40,"setting":"color","value":"rot","transition":0}'
+        self.assertEqual(p._chat.call_args.args[2]["properties"]["choice"]["enum"],["unknown","1"])
+        p._chat.return_value='{"choice":"1"}'
         raw=await p.classify_light("Leuchte auf 40 Prozent und rot","Leuchte",{"combined"},[])
         self.assertEqual(m.accept(raw,{"combined"}),("combined","40;color;rot",None))
 
@@ -412,7 +412,7 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
             result=await run_case(provider,case)
             self.assertEqual(result["status"],"correct",case)
             self.assertTrue(result["within_target"])
-            self.assertEqual(result["variant"],"power" if case in ("on","off") else "effect" if case in ("effect","effect_plural") else "compound" if case in ("combined","combined_kelvin","on_settings") else "full")
+            self.assertEqual(result["variant"],"power" if case in ("on","off") else "choice")
         result=await run_case(provider,"off","full")
         self.assertEqual(result["variant"],"full")
         self.assertFalse(provider.classify_light.call_args.args[-1])
@@ -424,3 +424,103 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await run_case(provider,"on"))["status"],"busy")
         with self.assertRaises(ValueError):
             await run_case(provider,"arbitrary user text")
+
+
+class CommonContractTests(unittest.TestCase):
+    def test_inflected_target_no_permission_bypass(self):
+        names={"light.test":("indirekte testbeleuchtung",),"light.other":("indirekte testbeleuchtung bad",)}
+        text="Starte den Farbwechsel der indirekten Testbeleuchtung"
+        target=m.identify(text,names)
+        self.assertEqual((target.entity,target.evidence),("light.test","spelling"))
+        with self.assertRaises(ApprovalError):
+            m.identify(text,{**names,"light.duplicate":("indirekten testbeleuchtung",),"light.denied":("indirekten testbeleuchtung",)})
+        self.assertTrue(m.gate(text))
+
+    def test_effect_composition_and_contradiction(self):
+        effects=["breathe","blink","colorloop","stop_colorloop","finish_effect","stop_effect"]
+        for phrase,wanted in [
+            ("lass die leuchte die farbe wechseln","colorloop"),
+            ("lass die leuchte die farben wechseln","colorloop"),
+            ("starte den farbwechsel der leuchte","colorloop"),
+            ("stoppe den farbwechsel der leuchte","stop_colorloop"),
+            ("stelle leuchte auf effekt stop_colorloop","stop_colorloop"),
+            ("lass leuchte pulsieren","breathe"),
+            ("beende den effekt der leuchte sanft","finish_effect"),
+            ("stoppe den effekt der leuchte sofort","stop_effect"),
+        ]:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(m.effect_mentions(phrase,effects),{wanted})
+                choices=m.explicit_choices(phrase,{"effect"},effects)
+                self.assertEqual((choices[0].operation,choices[0].value),("effect",wanted))
+        self.assertEqual(m.explicit_choices("Starte und stoppe den Farbwechsel",{"effect"},effects),())
+        self.assertEqual(m.explicit_choices("Stoppe das Pulsieren",{"effect"},effects),())
+        self.assertEqual(m.explicit_choices("Beende den Effekt sofort und sanft",{"effect"},effects),())
+        self.assertEqual(m.explicit_choices("Lass leuchte kursieren",{"effect"},effects),())
+        self.assertEqual(m.explicit_choices("Lass leuchte pulsieren",{"effect"},["colorloop"]),())
+
+    def test_unit_bound_candidates(self):
+        for phrase,op,value in [
+            ("stelle leuchte auf 60%","brightness",60),
+            ("dimme leuchte um fünfzehn prozent dunkler","brightness_step",-15),
+            ("stelle leuchte auf 40 prozent und rot","combined","40;color;rot"),
+            ("stell leuchte auf 40% und dreitausend kelvin","combined","40;kelvin;3000"),
+            ("schalte leuchte an mit 40 % und blau","on_settings","combined;40;color;blau"),
+            ("schalte leuchte an mit 40 prozent","on_settings","brightness;40"),
+        ]:
+            with self.subTest(phrase=phrase):
+                self.assertEqual(m.explicit_choices(phrase,{op},[])[0].value,value)
+        for phrase in ("40 prozent und 60 prozent","40.5 prozent","-40 prozent","200 prozent","40 prozent 60","40 prozent blau"):
+            self.assertEqual(m.explicit_choices(phrase,{"brightness"},[]),(),phrase)
+
+    def test_generic_choice_strict_no_model_added_values(self):
+        from nova_light_pilot_test.semantic_contract import Choice,decode_choice,choice_schema
+        # A future device class can use this contract without any light functions.
+        choices=(Choice("temperature",21),Choice("temperature",22))
+        self.assertEqual(choice_schema(choices)["properties"]["choice"]["enum"],["unknown","1","2"])
+        self.assertEqual(decode_choice('{"choice":"2"}',choices),choices[1])
+        self.assertIsNone(decode_choice('{"choice":"unknown"}',choices))
+        for raw in ('{"choice":"3"}','{"choice":1}','{"choice":"1","value":99}','{"choice":"1","choice":"2"}','[]'):
+            with self.assertRaises(ApprovalError):
+                decode_choice(raw,choices)
+
+
+class IdempotenceTests(unittest.IsolatedAsyncioTestCase):
+    setUp=LiveBoundaryTests.setUp
+    change_state=LiveBoundaryTests.change_state
+    dimmable=LiveBoundaryTests.dimmable
+    setup_profile=LiveBoundaryTests.setup_profile
+
+    async def test_repeat_absolute_request_no_arm_no_service(self):
+        self.setup_profile()
+        self.state.state="on"
+        self.state.attributes["brightness"]=102
+        self.row.aliases=["Example Lighting"]
+        text="Stelle die Example Lighting auf 40 Prozent"
+        parsed=pilot.command(text)
+        reviewed=await regular.prepare_regular(self.hass,self.entry,self.pilot,self.key,self.pilot.seq,parsed)
+        self.assertTrue(reviewed.already_satisfied)
+        self.assertFalse(self.pilot.status()["armed"])
+        self.hass.services.async_call.assert_not_called()
+        result=await m.preview(self.hass,self.entry,self.provider,"admin","Kannst du Example Lighting auf vierzig Prozent stellen?")
+        self.assertEqual(result["value"],40)
+        # One-shot manual pilot stays fail-closed and denied users never get no-op success.
+        with self.assertRaises(ApprovalError):
+            await pilot.review(self.hass,self.entry,"admin",self.eid,"brightness",40)
+        with self.assertRaises(ApprovalError):
+            await regular.prepare_regular(self.hass,self.entry,self.pilot,("other","session","device"),self.pilot.seq,parsed)
+        self.hass.services.async_call.assert_not_called()
+
+    async def test_effect_direction_grounded_live(self):
+        self.setup_profile()
+        self.state.attributes["effect_list"]=["colorloop","stop_colorloop"]
+        self.row.aliases=["indirekte Testbeleuchtung"]
+        for text,expected in [("Lass die indirekte Testbeleuchtung die Farbe wechseln","colorloop"),("Stoppe den Farbwechsel der indirekten Testbeleuchtung","stop_colorloop")]:
+            self.provider.classify_light.return_value=json.dumps({"operation":"effect","value":expected,"transition":None})
+            target=m.candidate(self.hass,regular.options_for(self.entry),"admin",text)
+            proposal=await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
+            self.assertEqual(proposal.value,expected)
+            self.assertFalse(proposal.grounded)
+            self.provider.classify_light.return_value=json.dumps({"operation":"effect","value":"stop_colorloop" if expected=="colorloop" else "colorloop","transition":None})
+            with self.assertRaises(ApprovalError):
+                await m.propose(self.hass,self.entry,self.provider,"admin",text,target)
+        self.hass.services.async_call.assert_not_called()
