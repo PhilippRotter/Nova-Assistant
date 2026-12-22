@@ -221,6 +221,8 @@ class NovaConversation(ConversationEntity):
                             proposal.parsed,expected_entity=semantic_target.entity)
                         if reviewed.already_satisfied:
                             success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
+                            if options["history"]:
+                                self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
                         elif not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed):
                             answer=light_question(reviewed,language)
                             outcome="confirmation_required"
@@ -247,6 +249,8 @@ class NovaConversation(ConversationEntity):
                         reviewed=await prepare_light(self.hass,self.entry,pilot,key,pilot_seq,light_request)
                     if reviewed.already_satisfied:
                         success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
+                        if options["history"]:
+                            self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
                     elif requires_confirmation(light_options(self.entry),key[0],reviewed):
                         answer=light_question(reviewed,language)
                         outcome="confirmation_required"

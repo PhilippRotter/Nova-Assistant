@@ -120,6 +120,50 @@ class GroundingTests(unittest.TestCase):
             with self.subTest(text=text,op=op),self.assertRaises(ApprovalError):
                 m.grounded(text,self.target,op,val,None)
 
+    def test_generic_quantity_normalization(self):
+        from nova_light_pilot_test.semantic_numbers import normalize_quantities,number
+        for raw,expected in [("3.000 Kelvin","3000 kelvin"),("3 000 Kelvin","3000 kelvin"),
+                             ("drei tausend Kelvin","3000 kelvin"),("zweitausend siebenhundert Kelvin","2700 kelvin"),
+                             ("drei und zwanzig Prozent","23 prozent"),("3,000 Kelvin","3,000 kelvin"),
+                             ("-3.000 Kelvin","-3.000 kelvin"),("3.00 Kelvin","3.00 kelvin"),
+                             ("3.000 Beispiel","3.000 beispiel")]:
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_quantities(raw,{"kelvin","prozent"}),expected)
+        self.assertEqual(number("dreißig"),30)
+        self.assertEqual(normalize_quantities("2.000 Watt",{"watt"}),"2000 watt")
+
+    def test_full_parameter_grounding_and_rejections(self):
+        for text,op,val,transition in [
+            ("Stell Example Room Indirect auf 3.000 Kelvin","kelvin",3000,None),
+            ("Stell Example Room Indirect auf 30% und mache sie blau","combined","30;color;blau",None),
+            ("Stell Example Room Indirect auf 30 Prozent mit Übergang von 3 Sekunden","brightness",30,3),
+            ("Stell Example Room Indirect auf RGB 10,20,30","rgb","10,20,30",None),
+            ("Stell Example Room Indirect auf ein Prozent","brightness",1,None),
+        ]:
+            with self.subTest(text=text):
+                target=m.identify(text,self.names)
+                self.assertIsNotNone(target)
+                m.grounded(text,target,op,val,transition,["breathe","colorloop"])
+        for text,op,val,transition in [
+            ("Stell Example Room Indirect auf 3,000 Kelvin","kelvin",3000,None),
+            ("Stell Example Room Indirect auf -3.000 Kelvin","kelvin",3000,None),
+            ("Stell Example Room Indirect auf 3.00 Kelvin","kelvin",3000,None),
+            ("Stell Example Room Indirect auf 30 Prozent und mache sie blau","brightness",30,None),
+            ("Stell Example Room Indirect auf 30 Prozent und mache sie blau","combined","30;color;rot",None),
+            ("Stell Example Room Indirect auf 30 Prozent und mache sie aus","combined","30;color;rot",None),
+            ("Stell Example Room Indirect auf 3000 Kelvin","brightness",30,None),
+            ("Stell Example Room Indirect auf 30 Prozent mit Übergang von 3 Sekunden","brightness",30,2),
+            ("Stell Example Room Indirect auf 30 Prozent mit Übergang von 30 Sekunden","brightness",30,10),
+            ("Stell Example Room Indirect auf RGB 10,20,30","rgb","30,20,10",None),
+            ("Stell Example Room Indirect auf RGB 10,20,30,40","rgb","10,20,30",None),
+            ("Stell Example Room Indirect auf 30 Prozent 40","brightness",30,None),
+            ("Stell Example Room Indirect auf blau mit Effekt beliebig","color","blau",None),
+            ("Lass Example Room Indirect blau pulsieren","color","blau",None),
+            ("Stell Example Room Indirect auf 30 Prozent","toggle",None,None),
+        ]:
+            with self.subTest(text=text,op=op),self.assertRaises(ApprovalError):
+                m.grounded(text,m.identify(text,self.names),op,val,transition,[])
+
     def test_transcript_metric_and_context(self):
         self.assertEqual(m.transcript_score("Mach das Licht an","Mach das Licht aus")["word_error_rate"],.25)
         self.assertEqual(m.transcript_score("Licht an!","licht an")["word_errors"],0)
@@ -404,7 +448,7 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_synthetic_benchmark(self):
         import asyncio
-        from nova_light_pilot_test.light_benchmark import CASES,run_case
+        from nova_light_pilot_test.light_benchmark import CASES,NEGATIVE_CASES,run_case
         provider=NS(light_benchmark_lock=asyncio.Lock(),last_metrics={},
                     classify_light=AsyncMock())
         for case,(_,expected) in CASES.items():
@@ -413,6 +457,13 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["status"],"correct",case)
             self.assertTrue(result["within_target"])
             self.assertEqual(result["variant"],"power" if case in ("on","off") else "choice")
+        for case in NEGATIVE_CASES:
+            provider.classify_light.reset_mock()
+            result=await run_case(provider,case)
+            self.assertEqual(result["status"],"correct_rejection",case)
+            self.assertFalse(result["within_target"])
+            provider.classify_light.assert_not_awaited()
+        provider.classify_light.return_value=json.dumps({"operation":"off","value":None,"transition":None})
         result=await run_case(provider,"off","full")
         self.assertEqual(result["variant"],"full")
         self.assertFalse(provider.classify_light.call_args.args[-1])

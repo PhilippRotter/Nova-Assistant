@@ -11,6 +11,7 @@ from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
+from .light_benchmark import ALL_CASES
 
 async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
@@ -1127,7 +1128,7 @@ async def ws_semantic_light_preview(hass,connection,message):
 
 @websocket_api.websocket_command({
     "type":"nova_assistant/light_benchmark",
-    vol.Required("case"):vol.In(["on","off","brightness","relative","kelvin","color","effect","combined","brightness_symbol","color_direct","effect_plural","combined_kelvin","on_settings","cycle","cycle_stop","brightness_60"]),
+    vol.Required("case"):vol.In(ALL_CASES),
     vol.Optional("variant",default="auto"):vol.In(["auto","full"]),
 })
 @websocket_api.async_response

@@ -20,7 +20,7 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_save'){window.profileCalls.push(msg);const revision=msg.expected_revision+1,id='custom:'+msg.slug+':'+revision;library.profiles.push({id,slug:msg.slug,revision,name:msg.name,instructions:msg.instructions,builtin:false,sha256:'test'});return {...structuredClone(library),saved:id};}
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
-      if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;return {simulation:true,status:'correct',variant:'power',seconds:0.8,within_target:true,expected:'on',observed:'on',metrics:{eval_count:8}};}
+      if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;window.lightBenchCases=(window.lightBenchCases||[]).concat(msg.case);const neg=msg.case.startsWith('negative_');return {case:msg.case,simulation:true,status:neg?'correct_rejection':'correct',variant:'power',seconds:0.8,within_target:!neg,expected:neg?'reject':'on',observed:neg?null:'on',metrics:{eval_count:8}};}
       if(msg.type==='assist_pipeline/pipeline/list')return {pipelines:[{id:'p-example',name:'Example Nova',conversation_engine:'conversation.nova_assistant',stt_language:'de',stt_engine:'stt.example'},{id:'other',conversation_engine:'conversation.home_assistant'}]};
       if(msg.type==='assist_pipeline/pipeline_debug/list'){assertPipeline(msg);return {pipeline_runs:[{pipeline_run_id:'example-run',timestamp:'2026-01-01T10:00:00Z'},{pipeline_run_id:'example-empty',timestamp:'2026-01-01T10:01:00Z'}]};}
       if(msg.type==='assist_pipeline/pipeline_debug/get'){assertPipeline(msg);const timestamp='2026-01-01T10:00:';return {events:[{type:'stt-start',timestamp:timestamp+'00Z'},{type:msg.pipeline_run_id==='example-run'?'stt-end':'error',timestamp:timestamp+'02Z',data:msg.pipeline_run_id==='example-run'?{stt_output:{text:'DO NOT RENDER TRANSCRIPT'}}:{code:'stt-no-text-recognized'}}]};}
@@ -65,8 +65,13 @@ const path=require('node:path');
   await page.getByText('3-Sekunden-Ziel erreicht',{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.lightBench.case),'on');
   assert.equal(await page.evaluate(()=>window.lightBench.variant),'auto');
+  await page.getByRole('button',{name:'Alle Licht-Testfälle prüfen',exact:true}).click();
+  await page.getByText('36/36 · Abgeschlossen',{exact:false}).waitFor();
+  await page.getByText('Negative Fälle sicher abgelehnt: 8/8',{exact:false}).waitFor();
+  assert.equal(await page.evaluate(()=>new Set(window.lightBenchCases).size),36);
   await page.getByRole('button',{name:'Audiokette prüfen',exact:true}).click();
   await page.getByText('Sprachläufe: 2 · Text erkannt: 1 · Kein Text: 1 · STT-Zeitüberschreitung: 0',{exact:true}).waitFor();
+  await page.getByText('STT · n=1 · p50 2.00 s · p95 2.00 s',{exact:true}).waitFor();
   assert.equal(await page.getByText('DO NOT RENDER TRANSCRIPT',{exact:false}).count(),0);
   await page.getByLabel('KI-Lichtmodus',{exact:true}).selectOption('active');
   page.once('dialog',d=>d.accept());

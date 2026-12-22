@@ -11,20 +11,35 @@ import time
 
 from .approvals import ApprovalError
 from .followups import normalize
-from .light_regular import active_policy, capabilities, options_for, permitted, resolve_label
+from .light_regular import active_policy, capabilities, options_for, permitted, resolve_label, requires_confirmation
 from .light_pilot import command, request_key, review
 from . import light_settings as settings
 from .semantic_contract import Target, WORDS, words, identify_target, unique_pairs as _unique_pairs, Choice
+from .semantic_numbers import number, normalize_quantities, unit_integers
 
 MODES = ("off", "shadow", "active")
 MAX_TEXT = 240
 TTL = 60
 MAX_CONTEXT = 64
 # Generic intent evidence, not complete sentence templates.
-_ACTION = re.compile(r"\b(?:mach\w*|(?:an|ein|aus|ab)?schalt\w*|stell\w*|setz\w*|dimm\w*|lass\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|erhöh\w*|senk\w*|reduzier\w*|dreh\w*|leucht\w*|blink\w*|pulsier\w*|wechsel\w*|turn|switch|set|dim|brighten|make|start|stop|enable|disable|flash|pulse|change|increase|reduce)\b")
+_ACTION = re.compile(r"\b(?:mach\w*|(?:an|ein|aus|ab|um)?schalt\w*|stell\w*|setz\w*|dimm\w*|lass\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|erhöh\w*|senk\w*|reduzier\w*|dreh\w*|leucht\w*|blink\w*|pulsier\w*|wechsel\w*|toggle|turn|switch|set|dim|brighten|make|start|stop|enable|disable|flash|pulse|change|increase|reduce)\b")
 _NEGATIVE = re.compile(r"\b(?:nicht|kein\w*|niemals|never|not|don.t|without|ohne|statt|instead|wenn|falls|unless|if|whether|ob|würde\s+es|hypothetisch|hypothetical|morgen|tomorrow|gestern|yesterday|später|later|danach|then|anschließend|sobald|after|before|zuerst|first|automatisch|regelmäßig|routine|automation|skript|script|service|dienst|ignorier\w*|ignore|prompt|system|json|erklär\w*|explain|bedeut\w*|means?|übersetz\w*|translate|wie\s+(?:kann|soll|würde|funktioniert|geht)|how\s+(?:to|do|does|can)|alle|all|jed\w*)\b")
 _POLITE = re.compile(r"^(?:(?:bitte|please) )?(?:(?:kannst|könntest|würdest|magst) du|(?:can|could|would) you)\b")
 _FOLLOW = re.compile(r"^(?:(?:und|and) )?(?:(?:jetzt|now) )?(?:(?:bitte|please) )?(?:es\b|sie\b|das\b|it\b|them\b|noch\b|auf\b|to\b|(?:[0-9]+|[a-zäöüß]+) (?:prozent|percent|kelvin)\b|heller\b|dunkler\b|brighter\b|dimmer\b|(?:mach|mache|schalte|stelle|set|turn|make) (?:es|sie|das|it|them)\b)")
+# Only a single anaphoric setter may join a same-target compound request.
+# The complete typed proposal is checked independently below; this cannot
+# introduce an additional target, an independent action or a sequence.
+_CHAIN = re.compile(r"\b(?:und|and)\s+(?:dann|also|auch|noch|schalt\w*|stell\w*|setz\w*|mach\w*|dimm\w*|dreh\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|turn|set|switch|make|dim|start|stop)\b")
+_JOIN = re.compile(r"\b(?:und|and)\s+(?:(?:mach\w*|stell\w*|setz\w*)\s+(?:sie|es)|(?:make|set)\s+(?:it|them))\b")
+_PERCENT_UNITS=frozenset({"prozent","percent","%"})
+_KELVIN_UNITS=frozenset({"kelvin"})
+_SECOND_UNITS=frozenset({"sekunden","sekunde","seconds","second"})
+_QUANTITY_UNITS=_PERCENT_UNITS|_KELVIN_UNITS|_SECOND_UNITS
+_TRANSITION=re.compile(r"\b(?:mit (?:einem )?übergang(?: von)?|with(?: a)? transition(?: of)?|über|over)\s+")
+_DELAY=re.compile(r"\b(?:nach|in|after|in about)\s+(?:[0-9]+|[a-zäöüß]+)\s+(?:sekunden?|seconds?|minuten?|minutes?|stunden?|hours?)\b")
+_WHITE_VALUES={"warmweiß":2700,"warmweiss":2700,"warm weiß":2700,"warm weiss":2700,"warm white":2700,
+               "neutralweiß":4000,"neutralweiss":4000,"neutral weiß":4000,"neutral weiss":4000,"neutral white":4000,
+               "kaltweiß":6000,"kaltweiss":6000,"kalt weiß":6000,"kalt weiss":6000,"cool white":6000}
 _GENERIC = frozenset({"licht","lampe","leuchte","beleuchtung","light","lamp","lighting","das","die","der","den","the","im","in","am","on","of","und","and","bitte","please","für","for","der","des","von","bei","dem","den"})
 
 @dataclass(frozen=True)
@@ -52,7 +67,11 @@ def gate(text, anchor=False):
             or re.search(r"[a-z_]+\.[a-z0-9_]+", text, re.I)):
         return False
     phrase = normalize(text)
-    if _NEGATIVE.search(phrase) or re.search(r"\b(?:oder|or)\b",phrase) or re.search(r"\b(?:und|and|oder|or)\s+(?:dann|also|auch|noch|schalt\w*|stell\w*|mach\w*|turn|set|switch)\b", phrase):
+    if _NEGATIVE.search(phrase) or re.search(r"\b(?:oder|or)\b",phrase) or _DELAY.search(phrase):
+        return False
+    chains=list(_CHAIN.finditer(phrase))
+    joins=list(_JOIN.finditer(phrase))
+    if chains and (len(chains)!=1 or len(joins)!=1 or chains[0].start()!=joins[0].start()):
         return False
     if re.match(r"^(?:(?:bitte|please) )?(?:ist|sind|war|waren|hat|haben|was|welch\w*|wie|warum|why|what|which|is|are|has|does|do|sag\w*|zeig\w*|tell|show|nenne|verrate)\b", phrase) or re.search(r"\b(?:mir sagen|mir zeigen|tell me|show me)\b",phrase):
         return False
@@ -211,10 +230,14 @@ def accept(raw, operations):
 
 
 _ON = re.compile(r"\b(?:an|ein|einschalt\w*|anschalt\w*|on)\b")
+def switch_on(phrase):
+    phrase=re.sub(r"\b(?:ein|eine)\s+(?=(?:prozent|percent|kelvin|sekunden?)\b)","",phrase)
+    return bool(_ON.search(phrase))
+
+_TOGGLE = re.compile(r"\b(?:umschalt\w*|toggle)\b")
 _OFF = re.compile(r"\b(?:aus|ausschalt\w*|abschalt\w*|off)\b")
 _UP = re.compile(r"\b(?:heller|brighter|erhöh\w*|increase|brighten)\b")
 _DOWN = re.compile(r"\b(?:dunkler|dimmer|reduzier\w*|senk\w*|reduce|decrease)\b")
-_NUMBERS = {"null":0,"ein":1,"eins":1,"eine":1,"one":1,"zwei":2,"two":2,"drei":3,"three":3,"vier":4,"four":4,"fünf":5,"five":5,"sechs":6,"six":6,"sieben":7,"seven":7,"acht":8,"eight":8,"neun":9,"nine":9,"zehn":10,"ten":10,"elf":11,"zwölf":12,"dreizehn":13,"vierzehn":14,"fünfzehn":15,"sechzehn":16,"siebzehn":17,"achtzehn":18,"neunzehn":19,"zwanzig":20,"dreißig":30,"vierzig":40,"fünfzig":50,"sechzig":60,"siebzig":70,"achtzig":80,"neunzig":90,"hundert":100,"einhundert":100,"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90,"half":50,"halb":50,"halbe":50}
 
 # This selects a small *model schema*, not an action. Every other word
 # (including numbers, modifiers, uncertain spelling and context) uses the
@@ -254,28 +277,13 @@ def decode_power(raw,operations):
         raise ApprovalError("Invalid semantic output") from err
 
 
-def number(token):
-    if token.isascii() and token.isdigit() and len(token)<=5:
-        return int(token)
-    if token in _NUMBERS:
-        return _NUMBERS[token]
-    a, sep, b=token.partition("und")
-    if sep and 1<=_NUMBERS.get(a,0)<=9 and 20<=_NUMBERS.get(b,0)<=90 and _NUMBERS[b]%10==0:
-        return _NUMBERS[a]+_NUMBERS[b]
-    for scale,base in (("tausend",1000),("hundert",100)):
-        a,sep,b=token.partition(scale)
-        if sep:
-            left=number(a) if a else 1
-            right=number(b) if b else 0
-            if left is not None and right is not None and 1<=left<=9 and 0<=right<base:
-                return left*base+right
-    return None
 
 
 _CONTEXT_WORDS=frozenset("und and jetzt now bitte please es sie das it them noch auf to um by heller dunkler brighter dimmer mach mache schalte stelle set turn make dim dimme an ein aus on off prozent percent helligkeit brightness kelvin farbe color effekt effect pulsieren pulse breathe rot grün blau gelb orange lila rosa türkis magenta weiß red green blue yellow purple pink cyan white warmweiß neutralweiß kaltweiß warm neutral cool white mit with übergang transition sekunden seconds".split())
 
 def context_phrase(text):
-    return bool(_FOLLOW.match(normalize(text))) and all(t in _CONTEXT_WORDS or number(t) is not None for t in words(text))
+    phrase=normalize_quantities(text,_QUANTITY_UNITS)
+    return bool(_FOLLOW.match(phrase)) and all(t in _CONTEXT_WORDS or number(t) is not None for t in words(phrase))
 
 
 def model_input(text,target):
@@ -285,7 +293,7 @@ def model_input(text,target):
     a,b=target.span
     if 0<=a<b<=len(spans):
         phrase=phrase[:spans[a].start()]+"leuchte"+phrase[spans[b-1].end():]
-    return phrase,"Leuchte"
+    return normalize_quantities(phrase,_QUANTITY_UNITS),"Leuchte"
 
 
 def effect_mentions(phrase,effects):
@@ -301,7 +309,7 @@ def effect_mentions(phrase,effects):
     # This also recognizes separately transcribed "Farbe wechseln".
     cycle=("colorloop" in selected or "stop_colorloop" in selected or
            bool(re.search(r"\b(?:farbe[n]?|colou?rs?)\b",phrase) and
-                re.search(r"\b(?:wechsel\w*|change\w*|cycl\w*)\b",phrase)))
+                re.search(r"\b(?:wechsel\w*|change\w*|cycl\w*)\b",phrase) and not any(color_mentions(phrase)) and not re.search(r"\b(?:rgb|rgbw|rgbww)\b",phrase)))
     stop="stop_colorloop" in selected or bool(re.search(r"\b(?:stopp\w*|stop\w*|beend\w*|end|deaktivier\w*)\b",phrase))
     start=bool(re.search(r"\b(?:start\w*|aktivier\w*|begin\w*)\b",phrase))
     if cycle:
@@ -329,208 +337,301 @@ def effect_mentions(phrase,effects):
     return selected
 
 
+def color_mentions(phrase):
+    """Recognize color/white-mode words independently of wording or order."""
+    whites=set()
+    for name,value in sorted(_WHITE_VALUES.items(),key=lambda x:-len(x[0])):
+        pattern=r"(?<!\w)"+re.escape(name)+r"(?!\w)"
+        if re.search(pattern,phrase):
+            whites.add(value)
+            phrase=re.sub(pattern," ",phrase)
+    colors=set()
+    for token in words(phrase):
+        if token in settings.NAMED_RGB or token in settings.DE:
+            colors.add(settings.DE.get(token,token))
+        else:
+            for name in ("rot","grün","blau","gelb","orange","lila","rosa","türkis","magenta","weiss"):
+                if token in {name+suffix for suffix in ("e","en","er","es","em")}:
+                    colors.add(settings.DE.get(name,name))
+    return colors,whites
+
+
+def rgb_mentions(phrase):
+    """Exact channel count and order, not a bag of possible numeric values."""
+    markers=list(re.finditer(r"\b(rgbww|rgbw|rgb)\b",phrase))
+    if not markers:
+        return None,phrase
+    if len(markers)!=1:
+        raise ApprovalError("Ambiguous RGB channels")
+    mark=markers[0]
+    op=mark[1]
+    count={"rgb":3,"rgbw":4,"rgbww":5}[op]
+    pattern=r"\s+([0-9]{1,3}(?:(?:\s*,\s*|\s+)[0-9]{1,3}){"+str(count-1)+r"})(?![\d.,]|\s*,|\s+[0-9])"
+    match=re.match(pattern,phrase[mark.end():])
+    if not match:
+        raise ApprovalError("Missing or ambiguous RGB channels")
+    value=settings.canonical(op,",".join(re.findall(r"[0-9]+",match[1])))
+    return (op,value),phrase[:mark.start()]+" "+phrase[mark.end()+match.end():]
+
+
+@dataclass(frozen=True)
+class Parameters:
+    brightness: int | None
+    kelvin: int | None
+    color: str | None
+    rgb: tuple | None
+    effect: str | None
+    transition: int | None
+    numbers: tuple
+    # True if every explicit number has an unambiguous unit or channel.
+    complete: bool
+
+
+def parameters(text,effects=None):
+    """Bounded lexical evidence for the model; reject ambiguous parameters.
+
+    This is also run after the model. It must not silently discard a stated
+    number, color, effect, transition, or direction.
+    """
+    phrase=normalize_quantities(text,_QUANTITY_UNITS)
+    rgb,rest=rgb_mentions(phrase)
+    # Punctuation splitting must not hide a fractional or signed value.
+    if re.search(r"(?<!\w)[+-]\s*\d|\d[.,]\d|\d\s*[/–—-]\s*\d",rest):
+        raise ApprovalError("Ambiguous numeric format")
+    ps=unit_integers(rest,_PERCENT_UNITS)
+    ks=unit_integers(rest,_KELVIN_UNITS)
+    ss=unit_integers(rest,_SECOND_UNITS)
+    if any(len(x)>1 or None in x for x in (ps,ks,ss)):
+        raise ApprovalError("Missing or conflicting quantity")
+    if ss and (not _TRANSITION.search(rest) or not 1<=ss[0]<=10):
+        raise ApprovalError("Unclear or unsupported transition")
+    if _TRANSITION.search(rest) and not ss:
+        raise ApprovalError("Missing transition duration")
+    colors,whites=color_mentions(rest)
+    hits=effect_mentions(rest,set(effects or ())|set(settings.EFFECT_ALIASES.values())) if effects is not None else effect_mentions(rest,())
+    if effects is not None and (hits-{normalize(x) for x in effects} or (re.search(r"\b(?:effekt|effect)\b",rest) and not hits)):
+        raise ApprovalError("Missing supported effect")
+    if len(colors)>1 or len(whites)>1 or len(hits)>1:
+        raise ApprovalError("Conflicting light parameters")
+    b=ps[0] if ps else None
+    k=ks[0] if ks else (next(iter(whites)) if whites else None)
+    if ks and whites:
+        raise ApprovalError("Conflicting color temperatures")
+    c=next(iter(colors),None)
+    e=next(iter(hits),None)
+    if sum(x is not None for x in (k,c,rgb))>1 or (e is not None and any(x is not None for x in (b,k,c,rgb))):
+        raise ApprovalError("Incompatible light parameters")
+    t=ss[0] if ss else None
+    # 'ein' can be a power verb/article, while unit-bound 'ein Prozent'
+    # is a number. The direct quantity evidence is accounted for below.
+    nums=[number(w) for w in words(rest) if w not in ("ein","eine") and number(w) is not None]
+    used=ps+ks+ss
+    for v in used:
+        if v==1 and nums.count(1)<used.count(1):
+            nums.append(1)
+    complete=sorted(nums)==sorted(used)
+    return Parameters(b,k,c,rgb,e,t,tuple(nums),complete)
+
+
+def joined_compound_valid(phrase,effects):
+    """Both clauses must contribute distinct typed components to one target."""
+    match=_JOIN.search(phrase)
+    if not match:
+        return True
+    head,tail=phrase[:match.start()],phrase[match.end():]
+    if _ACTION.search(tail) or _OFF.search(phrase) or _TOGGLE.search(phrase):
+        return False
+    try:
+        a,b=parameters(head,effects),parameters(tail,effects)
+    except ApprovalError:
+        return False
+    def fields(p):
+        return {k for k in ("brightness","kelvin","color","rgb","transition") if getattr(p,k) is not None}
+    first,second=fields(a),fields(b)
+    return bool(a.complete and b.complete and (first or switch_on(head)) and second and not first&second and not switch_on(tail) and not a.effect and not b.effect)
+
+
 def model_scope(text,target,operations,effects):
     """Narrow schema using generic parameter evidence, never grant new actions."""
     if power_only(text,target):
         return set(operations)&{"on","off"},True
-    tokens=words(text)
-    a,b=target.span
-    rest=tokens[:a]+tokens[b:]
-    phrase=" ".join(rest)
-    # An explicit named effect is a distinct command type. No parameter loss.
+    phrase,_=model_input(text,target)
+    rest=words(phrase)
     effect=effect_mentions(phrase,effects)
-    percent=bool("%" in text or re.search(r"\b(?:prozent|percent|helligkeit|brightness)\b",phrase))
+    percent=bool("%" in phrase or re.search(r"\b(?:prozent|percent|helligkeit|brightness)\b",phrase))
     relative=bool(_UP.search(phrase) or _DOWN.search(phrase))
-    temperature="kelvin" in rest or any(w in rest for w in ("warmweiß","warmweiss","neutralweiß","neutralweiss","kaltweiß","kaltweiss"))
-    colors={settings.DE.get(w,w) for w in rest if w in settings.NAMED_RGB or w in settings.DE}
+    colors,whites=color_mentions(phrase)
+    temperature="kelvin" in rest or bool(whites)
     rgb={w for w in rest if w in ("rgb","rgbw","rgbww")}
-    switch_on=bool(_ON.search(phrase))
+    turn_on=switch_on(phrase)
     switch_off=bool(_OFF.search(phrase))
-    if switch_off or (relative and (temperature or colors or rgb or effect)):
-        return set(operations),False
-    if len(effect)==1 and not (percent or relative or temperature or colors or rgb or switch_on):
+    if _TOGGLE.search(phrase):
+        return (set(operations)&{"toggle"} if not (percent or relative or temperature or colors or rgb or effect or turn_on or switch_off) else set()),False
+    # Do not silently drop unsupported combination components.
+    if switch_off and (percent or relative or temperature or colors or rgb or effect or turn_on):
+        return set(),False
+    if relative and (temperature or colors or rgb or effect or turn_on):
+        return set(),False
+    if len(effect)==1 and not (percent or relative or temperature or colors or rgb or turn_on):
         return set(operations)&{"effect"},False
     if effect or len(colors)>1 or len(rgb)>1 or (temperature and (colors or rgb)) or (colors and rgb):
-        return set(operations),False
+        return set(),False
     second="kelvin" if temperature else "color" if colors else next(iter(rgb),None)
-    if relative and percent and not switch_on:
+    if relative and percent and not turn_on:
         wanted={"brightness_step"}
     elif second and percent:
-        wanted={"on_settings"} if switch_on else {"combined"}
-    elif switch_on and (second or percent):
+        wanted={"on_settings"} if turn_on else {"combined"}
+    elif turn_on and (second or percent):
         wanted={"on_settings"}
     elif second:
         wanted={second}
     elif percent:
         wanted={"brightness"}
+    elif turn_on or switch_off:
+        wanted={"on" if turn_on else "off"}
     else:
         return set(operations),False
     return set(operations)&wanted,False
 
 
 def explicit_choices(text, operations, effects):
-    """Build bounded, typed proposals from explicit values, not sentence templates.
-
-    The caller has already masked the device and narrowed the operation set.
-    No guess for missing units, contradictory values, RGB channels or transitions.
-    These candidates still need a model decision and independent live validation.
-    """
+    """A bounded candidate catalog: the model still chooses or rejects it."""
     if len(operations)!=1:
         return ()
     op=next(iter(operations))
-    if op not in {"brightness","brightness_step","kelvin","color","effect","combined","on_settings"}:
-        return ()
-    phrase=normalize(text).replace("%"," prozent ")
-    if re.search(r"(?<!\w)[+-]\s*\d|\d[.,]\d",phrase):
-        return ()
-    tokens=words(phrase)
-    def values(units):
-        found=[]
-        for i,token in enumerate(tokens):
-            if token in units and i:
-                n=number(tokens[i-1])
-                if n is not None:
-                    # Recognize fully stated unit-bound values only.
-                    found.append(n)
-        return found
-    percents=values({"prozent","percent"})
-    kelvins=values({"kelvin"})
-    seconds=values({"sekunden","seconds","sekunde","second"})
-    colors={settings.DE.get(w,w) for w in tokens if w in settings.NAMED_RGB or w in settings.DE}
-    hits=effect_mentions(phrase,effects)
-    if len(percents)>1 or len(kelvins)>1 or len(seconds)>1 or len(colors)>1:
-        return ()
-    if len(seconds) and not 1<=seconds[0]<=10:
-        return ()
-    # Do not silently drop a unit or color that was present in the input.
-    if ("prozent" in tokens or "percent" in tokens) and not percents:
-        return ()
-    if "kelvin" in tokens and not kelvins:
-        return ()
-    if hits and op!="effect":
-        return ()
-    b=percents[0] if percents else None
-    k=kelvins[0] if kelvins else None
-    c=next(iter(colors),None)
-    t=seconds[0] if seconds else None
-    if op=="effect":
-        if len(hits)!=1 or not hits.issubset({normalize(e) for e in effects}) or b is not None or k is not None or c or t is not None:
+    try:
+        p=parameters(text,effects)
+        b,k,c,rgb,e,t=p.brightness,p.kelvin,p.color,p.rgb,p.effect,p.transition
+        phrase=normalize_quantities(text,_QUANTITY_UNITS)
+        if not p.complete:
             return ()
-        v=next(iter(hits))
-    elif op=="brightness":
-        if b is None or k is not None or c:
+        if _JOIN.search(phrase) and (op not in ("combined","on_settings") or not joined_compound_valid(phrase,effects)):
             return ()
-        v=b
-    elif op=="brightness_step":
-        if b is None or k is not None or c or bool(_UP.search(phrase))==bool(_DOWN.search(phrase)):
+        if op=="effect":
+            if e is None or e not in {normalize(x) for x in effects} or t is not None:
+                return ()
+            v=e
+        elif e is not None:
             return ()
-        v=b if _UP.search(phrase) else -b
-    elif op=="kelvin":
-        if k is None or b is not None or c:
-            return ()
-        v=k
-    elif op=="color":
-        if not c or b is not None or k is not None:
-            return ()
-        v=c
-    else:
-        if c and k is not None:
-            return ()
-        second=("color",c) if c else ("kelvin",k) if k is not None else None
-        if b is not None and second:
-            v=f"{b};{second[0]};{second[1]}"
-            if op=="on_settings":
-                v="combined;"+v
-        elif op=="on_settings" and b is not None:
-            v=f"brightness;{b}"
-        elif op=="on_settings" and second:
-            v=f"{second[0]};{second[1]}"
+        elif op=="brightness":
+            if b is None or any(x is not None for x in (k,c,rgb)):
+                return ()
+            v=b
+        elif op=="brightness_step":
+            if b is None or any(x is not None for x in (k,c,rgb)) or bool(_UP.search(phrase))==bool(_DOWN.search(phrase)):
+                return ()
+            v=b if _UP.search(phrase) else -b
+        elif op=="kelvin":
+            if k is None or b is not None:
+                return ()
+            v=k
+        elif op=="color":
+            if c is None or b is not None:
+                return ()
+            v=c
+        elif op in ("rgb","rgbw","rgbww"):
+            if not rgb or rgb[0]!=op or b is not None:
+                return ()
+            v=rgb[1]
+        elif op in ("combined","on_settings"):
+            second=("color",c) if c else ("kelvin",k) if k is not None else rgb
+            if op=="on_settings" and (not switch_on(phrase) or _OFF.search(phrase)):
+                return ()
+            if op=="combined" and (switch_on(phrase) or _OFF.search(phrase)):
+                return ()
+            if b is not None and second:
+                v=f"{b};{second[0]};{second[1]}"
+                if op=="on_settings":
+                    v="combined;"+v
+            elif op=="on_settings" and b is not None:
+                v=f"brightness;{b}"
+            elif op=="on_settings" and second:
+                v=f"{second[0]};{second[1]}"
+            else:
+                return ()
+        elif op in ("on","off") and t is not None:
+            if any(x is not None for x in (b,k,c,rgb)) or switch_on(phrase)==bool(_OFF.search(phrase)):
+                return ()
+            if (op=="on")!=switch_on(phrase):
+                return ()
+            v=None
         else:
             return ()
-    try:
         v=settings.canonical(op,v)
         t=settings.transition_value(t)
     except ApprovalError:
         return ()
-    # Require every numeric token to be consumed by an explicit unit.
-    # Ambiguous split number constructions stay in the full model path.
-    explicit=[number(w) for w in tokens if w not in ("ein","eine") and number(w) is not None]
-    if sorted(explicit)!=sorted(percents+kelvins+seconds):
-        return ()
     return (Choice(op,v,t),)
 
 
-def grounded(text, target, op, value, transition):
-    """Only explicit evidence may skip confirmation. Unstated values are denied.
+def grounded(text, target, op, value, transition, effects=None):
+    """Independently verify that all explicit parameters survive the model.
 
-    The same lexical evidence rules generalize across arbitrary word order.
-    They never authorize a target or bypass the actual device review.
+    Fully typed bounded proposals must match exactly. A missing unit remains
+    a read-back case only when there is exactly one plausible numeric value;
+    conflicting, fractional or unconsumed values are denied.
     """
-    tokens=words(text)
-    a,b=target.span
-    tokens=tokens[:a]+tokens[b:]
-    phrase=" ".join(tokens)
-    nums=[v for t in tokens if (v:=number(t)) is not None and t not in ("ein","eine")]
-    for i in range(len(tokens)-1):
-        a,b=number(tokens[i]),number(tokens[i+1])
-        if a is not None and b is not None and 20<=a<=90 and a%10==0 and 1<=b<=9:
-            nums.append(a+b)
-    if transition is not None and (transition not in nums or not re.search(r"\b(?:sekunden|seconds)\b",phrase)):
-        raise ApprovalError("Missing transition duration")
-    if op in ("combined","on_settings"):
-        # Combined settings always get read-back; each parameter is checked.
-        for sub,v in settings.components(op,value):
-            if sub=="on":
-                if not _ON.search(phrase) or _OFF.search(phrase):
-                    raise ApprovalError("Missing explicit switch-on")
-            else:
-                grounded(text,target,sub,v,transition)
-        return False
-    if op in ("brightness","brightness_step","kelvin"):
-        whites={"warmweiß":2700,"warmweiss":2700,"neutralweiß":4000,"neutralweiss":4000,
-                "kaltweiß":6000,"kaltweiss":6000,"warm white":2700,"neutral white":4000,"cool white":6000}
-        white_values={v for k,v in whites.items() if re.search(r"(?<!\w)"+re.escape(k)+r"(?!\w)",phrase)}
-        if abs(value) not in nums and not (op=="kelvin" and white_values=={value}):
-            raise ApprovalError("Missing explicit parameter")
-        if op=="brightness_step":
-            direction=_UP if value>0 else _DOWN
-            opposite=_DOWN if value>0 else _UP
-            if not direction.search(phrase) or opposite.search(phrase):
-                raise ApprovalError("Unclear brightness direction")
-        if op=="kelvin" and "kelvin" not in tokens:
-            return False
-        # Absolute and relative quantities are distinct, and a model may
-        # not silently convert an explicit absolute request into a relative one.
-        if op=="brightness" and (_UP.search(phrase) or _DOWN.search(phrase)) and re.search(r"\b(?:um|by)\b",phrase):
-            raise ApprovalError("Relative change requested")
-        if op=="brightness_step" and re.search(r"\b(?:auf|to)\b",phrase):
-            raise ApprovalError("Absolute brightness requested")
-        if op=="brightness" and ("kelvin" in tokens or any(x in tokens for x in settings.NAMED_RGB)):
-            return False
-        return (len(set(nums))==1 and (op=="kelvin" or "%" in text or
-                bool(re.search(r"\b(?:prozent|percent|halb|half|helligkeit|brightness)\b",phrase))))
-    if op in ("rgb","rgbw","rgbww"):
-        if not all(int(n) in nums for n in value.split(",")):
-            raise ApprovalError("Missing explicit color channels")
-        return False
-    if op=="effect":
-        # Native effect vocabulary may be recognized imperfectly; all effects
-        # require read-back, even when the name was transcribed perfectly.
-        return False
-    if op=="color":
-        names={value,settings.EN.get(value,value)}
-        if not names.intersection(tokens) and not (value=="weiß" and "weiss" in tokens):
+    phrase,_=model_input(text,target)
+    p=parameters(phrase,effects)
+    if p.transition!=transition:
+        raise ApprovalError("Missing or changed transition duration")
+    parts=settings.components(op,value) if op in ("combined","on_settings") else [(op,value)]
+    selected=dict(parts)
+    if len(parts)!=len(selected):
+        raise ApprovalError("Duplicate action parameter")
+    if _JOIN.search(phrase) and (op not in ("combined","on_settings") or not p.complete or len(parts)<2 or not joined_compound_valid(phrase,effects)):
+        raise ApprovalError("Incomplete same-target compound request")
+    if switch_on(phrase) and _OFF.search(phrase):
+        raise ApprovalError("Contradictory power request")
+    if _OFF.search(phrase) and op!="off":
+        raise ApprovalError("Unconsumed switch-off")
+    if switch_on(phrase) and "on" not in selected:
+        raise ApprovalError("Unconsumed switch-on")
+    if bool(_TOGGLE.search(phrase)) != (op=="toggle"):
+        raise ApprovalError("Missing or unconsumed toggle")
+    if "on" in selected and not switch_on(phrase):
+        raise ApprovalError("Missing explicit switch-on")
+    if "off" in selected and not _OFF.search(phrase):
+        raise ApprovalError("Missing explicit switch-off")
+    for explicit,operations in ((p.brightness,("brightness","brightness_step")),(p.kelvin,("kelvin",)),(p.color,("color",))):
+        if explicit is not None and not any(k in selected and (abs(selected[k]) if k=="brightness_step" else selected[k])==explicit for k in operations):
+            raise ApprovalError("Missing or changed explicit parameter")
+    if p.rgb is not None and selected.get(p.rgb[0])!=p.rgb[1]:
+        raise ApprovalError("Missing or changed RGB channels")
+    if p.effect is not None and (op!="effect" or settings.EFFECT_ALIASES.get(value,value)!=p.effect):
+        raise ApprovalError("Missing or changed effect")
+    if op=="effect" and (p.numbers or transition is not None):
+        raise ApprovalError("Unconsumed effect parameter")
+    for sub,v in parts:
+        if sub in ("brightness","brightness_step","kelvin"):
+            evidence=p.kelvin if sub=="kelvin" else p.brightness
+            if evidence is None:
+                # Model may interpret a single spoken number without unit,
+                # but it must be confirmed. No ambiguous split numerals.
+                if len(p.numbers)!=1 or abs(v)!=p.numbers[0]:
+                    raise ApprovalError("Missing explicit parameter")
+            elif abs(v)!=evidence:
+                raise ApprovalError("Wrong explicit parameter")
+            if sub=="brightness_step":
+                if not (_UP if v>0 else _DOWN).search(phrase) or (_DOWN if v>0 else _UP).search(phrase) or re.search(r"\b(?:auf|to)\b",phrase):
+                    raise ApprovalError("Unclear relative brightness")
+            if sub=="brightness" and (_UP.search(phrase) or _DOWN.search(phrase)) and re.search(r"\b(?:um|by)\b",phrase):
+                raise ApprovalError("Relative change requested")
+        elif sub=="color" and p.color!=v:
             raise ApprovalError("Missing explicit color")
-        return not nums and len({settings.DE.get(t,t) for t in tokens if t in settings.NAMED_RGB or t in settings.DE})==1 and not re.search(r"\b(?:effekt|effect|helligkeit|brightness)\b",phrase)
-    if op in ("on","off"):
-        expected,opposite=(_ON,_OFF) if op=="on" else (_OFF,_ON)
-        if opposite.search(phrase) and not expected.search(phrase):
-            raise ApprovalError("Contradictory switch direction")
-        # A model cannot silently discard a stated parameter.
-        if nums or _UP.search(phrase) or _DOWN.search(phrase) or any(t in settings.NAMED_RGB or t in settings.DE for t in tokens) or re.search(r"\b(?:effekt|effect|prozent|percent|kelvin|helligkeit|brightness|rgb\w*)\b",phrase):
-            raise ApprovalError("Unconsumed parameter")
-        return bool(expected.search(phrase) and not opposite.search(phrase))
-    return False
+        elif sub in ("rgb","rgbw","rgbww") and p.rgb!=(sub,v):
+            raise ApprovalError("Missing exact ordered color channels")
+        elif sub in ("on","off","toggle") and not p.complete:
+            raise ApprovalError("Unconsumed numeric parameter")
+    if not p.complete and (p.brightness is not None or p.kelvin is not None or p.color is not None or p.rgb is not None or p.transition is not None or op in ("combined","on_settings","effect")):
+        raise ApprovalError("Unconsumed numeric parameter")
+    if op in ("combined","on_settings","effect","rgb","rgbw","rgbww","toggle") or transition is not None:
+        return False
+    if op=="kelvin" and "kelvin" not in words(phrase):
+        return False
+    return p.complete
+
+
 
 
 async def propose(hass, entry, provider, user_id, text, target):
@@ -563,6 +664,9 @@ async def propose(hass, entry, provider, user_id, text, target):
     if not model_ops:
         raise ApprovalError("Light operation not approved")
     model_text,model_label=model_input(text,target)
+    parameters(model_text,safe_effects)
+    if _JOIN.search(model_text) and not explicit_choices(model_text,model_ops,safe_effects):
+        raise ApprovalError("Incomplete or unsupported same-target compound request")
     raw=await provider.classify_light(model_text,model_label,model_ops,safe_effects if "effect" in model_ops else [],compact)
     result=accept(raw,model_ops)
     if result is None:
@@ -580,7 +684,7 @@ async def propose(hass, entry, provider, user_id, text, target):
         native=value if value in advertised else settings.EFFECT_ALIASES.get(value)
         if named!={native}:
             raise ApprovalError("Missing or contradictory explicit effect")
-    certain=grounded(text,target,op,value,transition)
+    certain=grounded(text,target,op,value,transition,safe_effects)
     return Proposal(target,op,value,transition,certain and target.evidence!="spelling" and not re.search(r"\b(?:und|and)\b",normalize(text).removeprefix("und ").removeprefix("and ")))
 
 
@@ -595,7 +699,9 @@ async def preview(hass,entry,provider,user_id,text):
                 result=await review(hass,entry,user_id,eid,parsed[1],
                     parsed[2] if len(parsed)>=3 else None,parsed[3] if len(parsed)==4 else None,regular=True)
                 return {"source":"exact","label":result.label,"operation":result.operation,
-                        "value":result.value,"transition":result.transition}
+                        "value":result.value,"transition":result.transition,
+                        "already_satisfied":result.already_satisfied,
+                        "needs_readback":not result.already_satisfied and requires_confirmation(options,user_id,result)}
             except settings.EffectUnavailable:
                 pass  # Try the semantic preview; never retry a service.
     target=candidate(hass,options,user_id,text)
@@ -608,7 +714,8 @@ async def preview(hass,entry,provider,user_id,text):
                         proposal.transition,regular=True)
     return {"source":"semantic","label":result.label,"operation":result.operation,
             "value":result.value,"transition":result.transition,"evidence":target.evidence,
-            "needs_readback":not proposal.grounded or result.operation=="effect"}
+            "already_satisfied":result.already_satisfied,
+            "needs_readback":not result.already_satisfied and (not proposal.grounded or requires_confirmation(options,user_id,result))}
 
 
 class LightContext:

@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.46 – Gebündeltes Sprachverständnis- und Diagnoseupdate
+
+- Domänenunabhängige Zahlennormalisierung für eindeutige Tausendertrennzeichen und getrennte Zahlwörter vor bekannten Einheiten. Keine Dezimalrundung oder automatische Einheitenumrechnung. Das Modell entscheidet weiterhin über die Operation; die lokale Prüfung verhindert geänderte oder verlorene Werte.
+- Zusammengehörige Lichtparameter einschließlich anaphorischer Teilbefehle, Weißlicht-Vorgaben (2700/4000/6000 K), RGB/RGBW/RGBWW und expliziter Übergangszeiten. Alle Werte und Fähigkeiten werden erneut geprüft; keine unvollständige Teilaktion. Keine Änderung der Rechte, der Effektbestätigung oder nativen Effektdauer.
+- Testlabor: 36 synthetische Fälle (28 gültig, 8 negativ) als einzeln ausführbare oder sequenzielle abbrechbare Prüfung. Korrektheit, Ablehnungen, 3-Sekunden-Ziel, Median/p95; keine Geräteaktion. Audiokette zeigt Stichprobenumfänge und Zeitverteilungen je Stufe ohne Transkripte. Vorschau berücksichtigt bereits erreichte Zustände und das tatsächliche Bestätigungsprofil. Reale Modell-/Audio-/Geräteabnahme steht aus.
+
 ## 0.1.45 – Wiederverwendbare Sprachzuordnung und getrennte Audioketten-Diagnose
 
 - Generische lokale Namensbindung, begrenzte typisierte Kandidaten und strikte Modellauswahl; explizite Prozent-/Kelvin-/Farb-/Effektwerte werden dem Modell zur Auswahl angeboten. Grammatische Namensvarianten, Farbwechsel mit freier Wortstellung und klare Stop-/Finish-Formulierungen. Keine zusätzlich freigegebenen Geräte; Effekte bleiben bestätigungspflichtig.

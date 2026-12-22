@@ -38,21 +38,49 @@ class NovaAssistantPanel extends HTMLElement {
         const timing=x=>{const m=x?.metrics;if(!m)return '';const sec=n=>(n/1e9).toFixed(2)+' s';return (m.variant?m.variant+' · ':'')+[[t('Modell gesamt','Model total'),m.total_duration],[t('API gesamt','API total'),m.api_duration],[t('API-Overhead','API overhead'),m.overhead_duration],[t('Laden','Loading'),m.load_duration],[t('Prompt','Prompt'),m.prompt_eval_duration],[t('Generierung','Generation'),m.eval_duration]].filter(([k,v])=>v!=null).map(([k,v])=>k+': '+sec(v)).concat(m.eval_count!=null?[t('Ausgabe-Tokens','Output tokens')+': '+m.eval_count]:[]).join(' · ');};
         if(r.reference){const reason={no_transcript:t('Keine Sprache erkannt: Audio/STT prüfen','No transcript: check audio/STT'),same_intent:t('Gleiche Bedeutung','Same intent'),reference_unresolved:t('Sollsatz nicht auflösbar: Routing prüfen','Reference could not resolve: check routing'),transcript_changes_intent:t('Abweichende Zuordnung: Wortlaut und Routing prüfen','Different interpretation: check wording and routing'),router_difference:t('Unterschied im Routing','Router difference'),router_timeout:t('KI-Zeitüberschreitung: Modelllaufzeit prüfen','AI timeout: check model latency'),router_unresolved:t('Keine eindeutige Zuordnung: Routing prüfen','No unambiguous interpretation: check routing')};
           result.textContent=[reason[r.finding]||r.finding,t('Wortfehlerrate','Word error rate')+': '+Math.round(r.word_error_rate*100)+' %',t('Soll','Intended')+': '+show(r.reference),t('Erkannt','Recognized')+': '+show(r.observed),r.seconds+' s',timing(r.observed)].filter(Boolean).join('\n');
-        }else{result.textContent=[show(r),r.source,t('Keine Aktion ausgeführt','No action performed'),r.needs_readback?t('Bestätigung erforderlich','Confirmation required'):'',r.seconds!=null?r.seconds+' s':'',timing(r)].filter(Boolean).join('\n');}}
+        }else{result.textContent=[show(r),r.source,t('Keine Aktion ausgeführt','No action performed'),r.already_satisfied?t('Zielzustand bereits erreicht','Target already satisfied'):r.needs_readback?t('Bestätigung erforderlich','Confirmation required'):t('Keine Bestätigung erforderlich','No confirmation required'),r.seconds!=null?r.seconds+' s':'',timing(r)].filter(Boolean).join('\n');}}
       catch(e){result.textContent=t('Simulation fehlgeschlagen.','Simulation failed.');}finally{run.disabled=false;}
     });sec.append(run,result);
     sec.append(this.node('h3',t('KI-Laufzeittest','AI latency test')),this.node('p',t('Feste Beispielsätze ohne echte Geräte. Ziel: korrekte Zuordnung in höchstens 3 Sekunden. Mit dem vollständigen Schema vergleichen, um die Beschleunigung zu messen.','Fixed synthetic sentences without real devices. Target: correct classification within 3 seconds. Compare with the full schema to measure speedup.')));
-    const sample=this.pick(sec,t('Testfall','Test case'),[['on',t('Einschalten','Switch on')],['off',t('Ausschalten','Switch off')],['brightness',t('Helligkeit','Brightness')],['relative',t('Relativ dimmen','Relative dimming')],['kelvin',t('Farbtemperatur','Color temperature')],['color',t('Farbe','Color')],['effect',t('Effekt','Effect')],['combined',t('Kombination','Combined')],['brightness_symbol',t('Helligkeit mit %-Zeichen','Brightness with % sign')],['color_direct',t('Farbe – freie Form','Color – free form')],['effect_plural',t('Effekt – freie Form','Effect – free form')],['combined_kelvin',t('Helligkeit und Kelvin','Brightness and Kelvin')],['on_settings',t('Einschalten mit Werten','Switch on with settings')],['cycle',t('Farben wechseln','Cycle colors')],['cycle_stop',t('Farbwechsel stoppen','Stop color cycle')],['brightness_60',t('Helligkeit 60 %','Brightness 60%')]],'on',()=>{});
+    const cases=[['on',t('Einschalten','Switch on')],['off',t('Ausschalten','Switch off')],['brightness',t('Helligkeit','Brightness')],['relative',t('Relativ dimmen','Relative dimming')],['kelvin',t('Farbtemperatur','Color temperature')],['color',t('Farbe','Color')],['effect',t('Effekt','Effect')],['combined',t('Kombination','Combined')],['brightness_symbol',t('Helligkeit mit %-Zeichen','Brightness with % sign')],['color_direct',t('Farbe – freie Form','Color – free form')],['effect_plural',t('Effekt – freie Form','Effect – free form')],['combined_kelvin',t('Helligkeit und Kelvin','Brightness and Kelvin')],['on_settings',t('Einschalten mit Werten','Switch on with settings')],['cycle',t('Farben wechseln','Cycle colors')],['cycle_stop',t('Farbwechsel stoppen','Stop color cycle')],['brightness_60',t('Helligkeit 60 %','Brightness 60%')],
+      ['kelvin_grouped','3.000 Kelvin'],['kelvin_split',t('Getrennte Zahlwörter','Split number words')],['combined_clause',t('Kombination mit Pronomen','Combined with pronoun')],
+      ['warm_white',t('Warmweiß','Warm white')],['neutral_white',t('Neutralweiß','Neutral white')],['cool_white',t('Kaltweiß','Cool white')],['transition',t('Übergang','Transition')],['rgb','RGB'],['rgbw','RGBW'],['rgbww','RGBWW'],['power_transition',t('Ausschalten mit Übergang','Switch off with transition')],['color_change',t('Farbe gezielt wechseln','Change to specific color')],
+      ['negative_negation',t('Negation','Negation')],['negative_other_target',t('Mehrere Ziele','Multiple targets')],['negative_conflicting',t('Widersprüchliche Farben','Conflicting colors')],['negative_decimal',t('Dezimalwert','Decimal value')],['negative_delay',t('Verzögerte Aktion','Delayed action')],['negative_wrong_rgb',t('Unvollständige RGB-Werte','Incomplete RGB values')],['negative_join',t('Widersprüchliche Teilbefehle','Conflicting clauses')],['negative_effect',t('Unbekannter Effekt','Unknown effect')]];
+    const sample=this.pick(sec,t('Testfall','Test case'),cases,'on',()=>{});
     const variant=this.pick(sec,t('Modell-Schema','Model schema'),[['auto',t('Optimiert (automatisch)','Optimized (automatic)')],['full',t('Vollständig (Vergleich)','Full (comparison)')]],'auto',()=>{});
     const benchResult=this.node('pre');benchResult.setAttribute('aria-live','polite');
     const benchRun=this.button(t('KI-Laufzeittest starten','Start AI latency test'),async()=>{
-      benchRun.disabled=true;sample.disabled=true;variant.disabled=true;benchResult.textContent=t('Prüfung läuft …','Checking …');
+      benchRun.disabled=true;batchRun.disabled=true;sample.disabled=true;variant.disabled=true;benchResult.textContent=t('Prüfung läuft …','Checking …');
       try{const r=await this._hass.callWS({type:'nova_assistant/light_benchmark',case:sample.value,variant:variant.value});
-        const states={correct:t('Korrekt','Correct'),incorrect:t('Abweichend','Incorrect'),rejected:t('Abgelehnt','Rejected'),unresolved:t('Nicht auflösbar','Unresolved'),timeout:t('Zeitüberschreitung','Timeout'),busy:t('Test läuft bereits','Test already running')};
+        const states={correct_rejection:t('Korrekt abgelehnt','Correctly rejected'),correct:t('Korrekt','Correct'),incorrect:t('Abweichend','Incorrect'),rejected:t('Abgelehnt','Rejected'),unresolved:t('Nicht auflösbar','Unresolved'),timeout:t('Zeitüberschreitung','Timeout'),busy:t('Test läuft bereits','Test already running')};
         const m=r.metrics||{},times=[['API',m.api_duration],['Laden / Load',m.load_duration],['Prompt',m.prompt_eval_duration],['Generierung / Generation',m.eval_duration],['API-Overhead',m.overhead_duration]].filter(([k,v])=>v!=null).map(([k,v])=>k+': '+(v/1e9).toFixed(2)+' s');
         benchResult.textContent=[states[r.status]||r.status,r.variant,r.seconds!=null?r.seconds+' s':'',r.within_target?t('3-Sekunden-Ziel erreicht','3-second target met'):'',r.expected?t('Soll / Ist','Expected / actual')+': '+r.expected+(r.expected_value!=null?' '+r.expected_value:'')+' / '+(r.observed||'—')+(r.observed_value!=null?' '+r.observed_value:''):'',...times,m.eval_count!=null?t('Ausgabe-Tokens','Output tokens')+': '+m.eval_count:''].filter(Boolean).join('\n');
-      }catch(e){benchResult.textContent=t('Laufzeittest fehlgeschlagen.','Latency test failed.');}finally{benchRun.disabled=false;sample.disabled=false;variant.disabled=false;}
-    });sec.append(benchRun,benchResult);
+      }catch(e){benchResult.textContent=t('Laufzeittest fehlgeschlagen.','Latency test failed.');}finally{benchRun.disabled=false;batchRun.disabled=false;sample.disabled=false;variant.disabled=false;}
+    });
+    let stopBatch=false;
+    const batchOutput=this.node('pre');batchOutput.setAttribute('aria-live','polite');
+    const cancelBatch=this.button(t('Nach aktuellem Test stoppen','Stop after current test'),()=>{stopBatch=true;cancelBatch.disabled=true;});cancelBatch.disabled=true;
+    const batchRun=this.button(t('Alle Licht-Testfälle prüfen','Check all lighting cases'),async()=>{
+      stopBatch=false;benchRun.disabled=true;batchRun.disabled=true;cancelBatch.disabled=false;sample.disabled=true;variant.disabled=true;
+      const results=[],selectedVariant=variant.value;
+      const report=()=>{
+        const valid=results.filter(r=>!r.case.startsWith('negative_')),negative=results.filter(r=>r.case.startsWith('negative_'));
+        const ok=valid.filter(r=>r.status==='correct'),rejected=negative.filter(r=>r.status==='correct_rejection'),fast=ok.filter(r=>r.within_target);
+        const durations=ok.map(r=>r.seconds).filter(Number.isFinite).sort((a,b)=>a-b);
+        const percentile=p=>durations.length?durations[Math.ceil(p*durations.length)-1].toFixed(2)+' s':'—';
+        const names={correct:t('Korrekt','Correct'),correct_rejection:t('Korrekt abgelehnt','Correctly rejected'),timeout:t('Zeitüberschreitung','Timeout'),rejected:t('Abgelehnt','Rejected'),incorrect:t('Abweichend','Incorrect'),unresolved:t('Nicht auflösbar','Unresolved'),busy:t('Belegt','Busy'),error:t('Fehler','Error')};
+        batchOutput.textContent=[results.length+'/'+cases.length+' · '+(stopBatch?t('Abgebrochen','Stopped'):results.length===cases.length?t('Abgeschlossen','Complete'):t('Läuft','Running')),
+          t('Gültige Befehle korrekt','Valid commands correct')+': '+ok.length+'/'+valid.length,t('Negative Fälle sicher abgelehnt','Negative cases safely rejected')+': '+rejected.length+'/'+negative.length,t('Korrekt innerhalb 3 s','Correct within 3 s')+': '+fast.length+'/'+valid.length,
+          'p50 / p95: '+percentile(.5)+' / '+percentile(.95),'',...results.map(r=>(cases.find(([id])=>id===r.case)?.[1]||r.case)+' · '+(names[r.status]||r.status)+(Number.isFinite(r.seconds)?' · '+r.seconds+' s':''))].join('\n');
+      };
+      try{report();for(const [id] of cases){
+        if(stopBatch||!sec.isConnected){stopBatch=true;break;}
+        try{results.push(await this._hass.callWS({type:'nova_assistant/light_benchmark',case:id,variant:selectedVariant}));}
+        catch(e){results.push({case:id,status:'error'});}
+        report();
+      }}finally{report();benchRun.disabled=false;batchRun.disabled=false;cancelBatch.disabled=true;sample.disabled=false;variant.disabled=false;}
+    });
+    sec.append(benchRun,benchResult,batchRun,cancelBatch,batchOutput);
     sec.append(this.node('h3',t('Audiokette (Assist)','Audio pipeline (Assist)')),
       this.node('p',t('Prüft die letzten bis zu 10 lokal vorhandenen Assist-Traces der Nova-Pipeline. Sprachaufnahme/STT, Befehlsinterpretation und Sprachausgabe werden getrennt angezeigt. Keine Transkripte oder Audiodaten gespeichert oder an ein Modell gesendet.','Checks up to 10 existing local Assist traces for the Nova pipeline. Audio/STT, interpretation and speech output are separated. No transcripts or audio stored or sent to a model.')));
     const audioOutput=this.node('div');audioOutput.setAttribute('aria-live','polite');
@@ -66,21 +94,32 @@ class NovaAssistantPanel extends HTMLElement {
         for(const p of pipelines.slice(0,4)){
           const data=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/list',pipeline_id:p.id});
           audioOutput.append(this.node('h4',p.name),this.node('p',t('STT-Sprache','STT language')+': '+(p.stt_language||'—')+' · '+(p.stt_engine||'—')));
-          const items=(data.pipeline_runs||[]).slice(-10);
-          let voice=0,empty=0,timeout=0,recognized=0;
+          const items=(data.pipeline_runs||[]).slice().sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp)).slice(0,10);
+          let voice=0,empty=0,timeout=0,recognized=0,unavailable=0;
+          const durations={STT:[],VAD:[],Nova:[],TTS:[],Total:[]};
           for(const run of items){
-            const r=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/get',pipeline_id:p.id,pipeline_run_id:run.pipeline_run_id});
+            let r;try{r=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/get',pipeline_id:p.id,pipeline_run_id:run.pipeline_run_id});}catch(e){unavailable++;continue;}
             const e=Array.isArray(r.events)?r.events:[],find=type=>e.find(x=>x.type===type),start=find('stt-start'),end=find('stt-end'),err=find('error');
             if(!start)continue;
             voice++;const code=err?.data?.code;
             if(code==='stt-no-text-recognized')empty++;
             if(code==='timeout'&&!end)timeout++;
             if(end)recognized++;
-            const dt=(from,to)=>{const a=Date.parse(from?.timestamp),b=Date.parse(to?.timestamp);return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?((b-a)/1000).toFixed(2)+' s':'—';};
+            const elapsed=(from,to)=>{const a=Date.parse(from?.timestamp),b=Date.parse(to?.timestamp);return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?(b-a)/1000:null;};
+            const dt=(from,to)=>{const value=elapsed(from,to);return value===null?'—':value.toFixed(2)+' s';};
+            for(const [key,from,to] of [['STT',start,end],['VAD',start,find('stt-vad-start')],['Nova',find('intent-start'),find('intent-end')],['TTS',find('tts-start'),find('tts-end')],['Total',find('run-start'),find('run-end')]]){
+              const value=elapsed(from,to);if(value!==null)durations[key].push(value);
+            }
             const reason=end?t('Text erkannt','Text recognized'):code==='stt-no-text-recognized'?t('Kein Text erkannt','No text recognized'):code==='timeout'?t('Zeitüberschreitung','Timeout'):t('Unvollständig/Fehler','Incomplete/error');
             audioOutput.append(this.node('p',new Date(run.timestamp).toLocaleString()+' · '+reason+' · STT '+dt(start,end||err)+' · VAD '+(find('stt-vad-start')?t('Start erkannt','start detected'):t('kein Start-Ereignis','no start event'))+' · '+t('Nova','Nova')+' '+dt(find('intent-start'),find('intent-end'))+' · TTS '+dt(find('tts-start'),find('tts-end'))));
           }
           audioOutput.append(this.node('p',t('Sprachläufe','Voice runs')+': '+voice+' · '+t('Text erkannt','Recognized')+': '+recognized+' · '+t('Kein Text','No text')+': '+empty+' · '+t('STT-Zeitüberschreitung','STT timeout')+': '+timeout));
+          if(unavailable)audioOutput.append(this.node('p',t('Nicht lesbare Traces','Unavailable traces')+': '+unavailable));
+          for(const [key,values] of Object.entries(durations)){
+            if(!values.length)continue;
+            values.sort((a,b)=>a-b);const q=p=>values[Math.ceil(p*values.length)-1].toFixed(2)+' s';
+            audioOutput.append(this.node('p',key+' · n='+values.length+' · p50 '+q(.5)+' · p95 '+q(.95)));
+          }
         }
       }catch(e){audioOutput.append(this.node('p',t('Assist-Diagnose nicht verfügbar. Prüfe die native Assist-Diagnose.','Assist debug unavailable. Check native Assist diagnostics.')));}
       finally{audioRun.disabled=false;}

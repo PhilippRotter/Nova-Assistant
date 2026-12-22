@@ -27,5 +27,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/PhilippRotter/Nova-Assistant/issues",
   "requirements": [],
-  "version": "0.1.45"
+  "version": "0.1.46"
 }
