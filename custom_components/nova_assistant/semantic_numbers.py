@@ -4,9 +4,9 @@ Only clearly unit-bound/grouped values are normalized. No intent recognition,
 unit conversion, range clamping, decimal rounding or device selection.
 """
 import re
-from .followups import normalize
+from .language_fragments import frame as normalize
 
-_NUMBERS = {"null":0,"ein":1,"eins":1,"eine":1,"one":1,"zwei":2,"two":2,"drei":3,"three":3,"vier":4,"four":4,"fünf":5,"five":5,"sechs":6,"six":6,"sieben":7,"seven":7,"acht":8,"eight":8,"neun":9,"nine":9,"zehn":10,"ten":10,"elf":11,"zwölf":12,"dreizehn":13,"vierzehn":14,"fünfzehn":15,"sechzehn":16,"siebzehn":17,"achtzehn":18,"neunzehn":19,"zwanzig":20,"dreißig":30,"dreissig":30,"vierzig":40,"fünfzig":50,"sechzig":60,"siebzig":70,"achtzig":80,"neunzig":90,"hundert":100,"einhundert":100,"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90,"half":50,"halb":50,"halbe":50}
+_NUMBERS = {"null":0,"ein":1,"eins":1,"eine":1,"one":1,"zwei":2,"two":2,"drei":3,"three":3,"vier":4,"four":4,"fünf":5,"five":5,"sechs":6,"six":6,"sieben":7,"seven":7,"acht":8,"eight":8,"neun":9,"nine":9,"zehn":10,"ten":10,"elf":11,"zwölf":12,"dreizehn":13,"vierzehn":14,"fünfzehn":15,"sechzehn":16,"siebzehn":17,"achtzehn":18,"neunzehn":19,"zwanzig":20,"dreißig":30,"dreissig":30,"vierzig":40,"fünfzig":50,"sechzig":60,"siebzig":70,"achtzig":80,"neunzig":90,"hundert":100,"einhundert":100,"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90}
 
 
 def number(token):

@@ -164,6 +164,19 @@ class GroundingTests(unittest.TestCase):
             with self.subTest(text=text,op=op),self.assertRaises(ApprovalError):
                 m.grounded(text,m.identify(text,self.names),op,val,transition,[])
 
+    def test_context_discourse_and_percent_fragments(self):
+        for phrase in ("Jetzt bitte 50%", "Und jetzt auf 50 Prozent?", "50 % bitte", "Stell sie auf 50 Prozent"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(m.context_phrase(phrase))
+                self.assertTrue(m.gate(phrase,anchor=True))
+        for phrase in ("Jetzt 50% im anderen Raum", "50% und die andere Leuchte", "Nicht auf 50 Prozent", "50 Prozent oder 80 Prozent"):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(m.context_phrase(phrase))
+                self.assertFalse(m.gate(phrase,anchor=True))
+        self.assertFalse(m.gate("50% bitte",anchor=False))
+        from nova_light_pilot_test.semantic_numbers import number
+        self.assertIsNone(number("halb"))
+
     def test_transcript_metric_and_context(self):
         self.assertEqual(m.transcript_score("Mach das Licht an","Mach das Licht aus")["word_error_rate"],.25)
         self.assertEqual(m.transcript_score("Licht an!","licht an")["word_errors"],0)
@@ -445,6 +458,24 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args.args[2]["required"],["operation"])
         self.assertNotIn("brightness",args.args[2]["properties"]["operation"]["enum"])
         self.assertEqual(p.last_metrics["variant"],"power")
+
+    async def test_cross_domain_language_benchmark(self):
+        import asyncio
+        from nova_light_pilot_test.language_benchmark import CASES,run_case
+        provider=NS(light_benchmark_lock=asyncio.Lock(),last_metrics={},
+                    classify_light=AsyncMock(),classify_measurement=AsyncMock(return_value=True))
+        for key,(mode,text,expected) in CASES.items():
+            provider.classify_light.reset_mock();provider.classify_measurement.reset_mock()
+            if mode=="light" and expected is not None:
+                provider.classify_light.return_value=json.dumps(dict(zip(("operation","value","transition"),expected)))
+            result=await run_case(provider,key)
+            self.assertEqual(result["status"],"correct_rejection" if expected is None else "correct",key)
+            if expected is None:
+                provider.classify_light.assert_not_awaited();provider.classify_measurement.assert_not_awaited()
+        provider.classify_measurement.side_effect=TimeoutError()
+        self.assertEqual((await run_case(provider,"read_polite"))["status"],"timeout")
+        with self.assertRaises(ValueError):
+            await run_case(provider,"arbitrary request")
 
     async def test_synthetic_benchmark(self):
         import asyncio

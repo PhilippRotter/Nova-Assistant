@@ -413,10 +413,16 @@ def approved_clauses(text,plan,rules):
 CONFIRMABLE_OPS={"on","off","brightness","dim_relative","volume","temperature","media_play","media_pause"}
 
 def confirmation_answer(text):
-    normalized=" ".join(text.casefold().strip().rstrip(".!?").split())
-    if normalized in {"ja","yes","ja bitte","yes please","bestätigen","confirm"}:
+    # STT may repeat the same short answer or insert punctuation. Only
+    # identical explicit answers are accepted; never mixed yes/no or new actions.
+    if not isinstance(text,str) or not 1<=len(text)<=80 or not all(c.isprintable() for c in text):
+        return None
+    if "?" in text:
+        return None
+    normalized=" ".join(re.sub(r"[,.!]"," ",text.casefold()).split())
+    if normalized in {"ja","yes","ja bitte","yes please","bestätigen","confirm"} or re.fullmatch(r"(?:ja(?: ja){1,2}|yes(?: yes){1,2})(?: bitte| please)?",normalized):
         return True
-    if normalized in {"nein","no","abbrechen","cancel","nein danke","no thanks"}:
+    if normalized in {"nein","no","abbrechen","cancel","nein danke","no thanks"} or re.fullmatch(r"(?:nein(?: nein){1,2}|no(?: no){1,2})(?: danke| thanks)?",normalized):
         return False
     return None
 

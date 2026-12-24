@@ -1,3 +1,19 @@
+// Only timing and outcome fields leave this helper. No transcript retained.
+function novaAudioTrace(events){
+  const e=Array.isArray(events)?events:[],find=type=>e.find(x=>x.type===type);
+  const start=find('stt-start'),end=find('stt-end'),err=find('error'),vadStart=find('stt-vad-start'),vadEnd=find('stt-vad-end');
+  if(!start)return null;
+  const elapsed=(a,b)=>{const x=Date.parse(a?.timestamp),y=Date.parse(b?.timestamp);return Number.isFinite(x)&&Number.isFinite(y)&&y>=x?(y-x)/1000:null;};
+  const code=err?.data?.code;
+  const outcome=end?'recognized':code==='stt-no-text-recognized'?'empty':typeof code==='string'&&code.includes('timeout')?'timeout':err?'error':'incomplete';
+  return {outcome,hasVad:!!vadStart,durations:{STT:elapsed(start,end),VAD:elapsed(start,vadStart),Speech:elapsed(vadStart,vadEnd),AfterSpeech:elapsed(vadEnd,end),Nova:elapsed(find('intent-start'),find('intent-end')),TTS:elapsed(find('tts-start'),find('tts-end')),Total:elapsed(find('run-start'),find('run-end'))},sttObserved:elapsed(start,end||err)};
+}
+function novaAudioStats(rows){
+  const durations={STT:[],VAD:[],Speech:[],AfterSpeech:[],Nova:[],TTS:[],Total:[]},counts={recognized:0,empty:0,timeout:0,error:0,incomplete:0};
+  for(const row of rows){if(!row)continue;counts[row.outcome]++;for(const [k,v] of Object.entries(row.durations))if(Number.isFinite(v))durations[k].push(v);}
+  const quantiles={};for(const [k,v] of Object.entries(durations)){if(!v.length)continue;v.sort((a,b)=>a-b);const q=p=>v[Math.ceil(p*v.length)-1];quantiles[k]={n:v.length,p50:q(.5),p95:q(.95)};}
+  return {counts,quantiles,voice:Object.values(counts).reduce((a,b)=>a+b,0)};
+}
 class NovaAssistantPanel extends HTMLElement {
   constructor(){super();this.root=this.attachShadow({mode:'open'});this.tab='overview';this.ruleFilter='';this.openRules=new Set();}
   set hass(v){this._hass=v;if(!this.started&&v){this.started=true;this.load();}}
@@ -50,18 +66,18 @@ class NovaAssistantPanel extends HTMLElement {
     const variant=this.pick(sec,t('Modell-Schema','Model schema'),[['auto',t('Optimiert (automatisch)','Optimized (automatic)')],['full',t('Vollständig (Vergleich)','Full (comparison)')]],'auto',()=>{});
     const benchResult=this.node('pre');benchResult.setAttribute('aria-live','polite');
     const benchRun=this.button(t('KI-Laufzeittest starten','Start AI latency test'),async()=>{
-      benchRun.disabled=true;batchRun.disabled=true;sample.disabled=true;variant.disabled=true;benchResult.textContent=t('Prüfung läuft …','Checking …');
+      benchRun.disabled=true;batchRun.disabled=true;languageRun.disabled=true;sample.disabled=true;variant.disabled=true;benchResult.textContent=t('Prüfung läuft …','Checking …');
       try{const r=await this._hass.callWS({type:'nova_assistant/light_benchmark',case:sample.value,variant:variant.value});
         const states={correct_rejection:t('Korrekt abgelehnt','Correctly rejected'),correct:t('Korrekt','Correct'),incorrect:t('Abweichend','Incorrect'),rejected:t('Abgelehnt','Rejected'),unresolved:t('Nicht auflösbar','Unresolved'),timeout:t('Zeitüberschreitung','Timeout'),busy:t('Test läuft bereits','Test already running')};
         const m=r.metrics||{},times=[['API',m.api_duration],['Laden / Load',m.load_duration],['Prompt',m.prompt_eval_duration],['Generierung / Generation',m.eval_duration],['API-Overhead',m.overhead_duration]].filter(([k,v])=>v!=null).map(([k,v])=>k+': '+(v/1e9).toFixed(2)+' s');
         benchResult.textContent=[states[r.status]||r.status,r.variant,r.seconds!=null?r.seconds+' s':'',r.within_target?t('3-Sekunden-Ziel erreicht','3-second target met'):'',r.expected?t('Soll / Ist','Expected / actual')+': '+r.expected+(r.expected_value!=null?' '+r.expected_value:'')+' / '+(r.observed||'—')+(r.observed_value!=null?' '+r.observed_value:''):'',...times,m.eval_count!=null?t('Ausgabe-Tokens','Output tokens')+': '+m.eval_count:''].filter(Boolean).join('\n');
-      }catch(e){benchResult.textContent=t('Laufzeittest fehlgeschlagen.','Latency test failed.');}finally{benchRun.disabled=false;batchRun.disabled=false;sample.disabled=false;variant.disabled=false;}
+      }catch(e){benchResult.textContent=t('Laufzeittest fehlgeschlagen.','Latency test failed.');}finally{benchRun.disabled=false;batchRun.disabled=false;languageRun.disabled=false;sample.disabled=false;variant.disabled=false;}
     });
     let stopBatch=false;
     const batchOutput=this.node('pre');batchOutput.setAttribute('aria-live','polite');
     const cancelBatch=this.button(t('Nach aktuellem Test stoppen','Stop after current test'),()=>{stopBatch=true;cancelBatch.disabled=true;});cancelBatch.disabled=true;
     const batchRun=this.button(t('Alle Licht-Testfälle prüfen','Check all lighting cases'),async()=>{
-      stopBatch=false;benchRun.disabled=true;batchRun.disabled=true;cancelBatch.disabled=false;sample.disabled=true;variant.disabled=true;
+      stopBatch=false;benchRun.disabled=true;batchRun.disabled=true;languageRun.disabled=true;cancelBatch.disabled=false;sample.disabled=true;variant.disabled=true;
       const results=[],selectedVariant=variant.value;
       const report=()=>{
         const valid=results.filter(r=>!r.case.startsWith('negative_')),negative=results.filter(r=>r.case.startsWith('negative_'));
@@ -78,9 +94,18 @@ class NovaAssistantPanel extends HTMLElement {
         try{results.push(await this._hass.callWS({type:'nova_assistant/light_benchmark',case:id,variant:selectedVariant}));}
         catch(e){results.push({case:id,status:'error'});}
         report();
-      }}finally{report();benchRun.disabled=false;batchRun.disabled=false;cancelBatch.disabled=true;sample.disabled=false;variant.disabled=false;}
+      }}finally{report();benchRun.disabled=false;batchRun.disabled=false;languageRun.disabled=false;cancelBatch.disabled=true;sample.disabled=false;variant.disabled=false;}
     });
     sec.append(benchRun,benchResult,batchRun,cancelBatch,batchOutput);
+    sec.append(this.node('h3',t('Allgemeines Sprachverständnis','General language understanding')),this.node('p',t('Feste domänenübergreifende Sätze zu Messwerten, Verlauf, Kontext, Bestätigung und Ablehnung. Keine echten Geräte oder Daten.','Fixed cross-domain probes for measurements, history, context, confirmation and rejection. No real devices or data.')));
+    const langCases=['read_polite','read_order','read_pressure','context_topic','context_room','context_history','light_percent','light_question','confirmation','negative_read','negative_history','negative_context','negative_target','negative_confirmation'];
+    const langOutput=this.node('pre');langOutput.setAttribute('aria-live','polite');let stopLang=false;
+    const stopLanguage=this.button(t('Sprachtest stoppen','Stop language test'),()=>{stopLang=true;stopLanguage.disabled=true;});stopLanguage.disabled=true;
+    const languageRun=this.button(t('Allgemeine Sprachtests starten','Run general language tests'),async()=>{
+      languageRun.disabled=true;stopLanguage.disabled=false;stopLang=false;batchRun.disabled=true;benchRun.disabled=true;const rows=[];
+      const report=()=>{const ok=rows.filter(r=>r.status==='correct'||r.status==='correct_rejection').length;const tested=rows.filter(r=>r.model&&r.status==='correct');langOutput.textContent=[rows.length+'/'+langCases.length+' · '+ok+' '+t('korrekt','correct')+' · '+(stopLang?t('Abgebrochen','Stopped'):rows.length===langCases.length?t('Abgeschlossen','Complete'):t('Läuft','Running')),t('KI-Fälle innerhalb 3 s','Model cases within 3 s')+': '+tested.filter(r=>r.within_target).length+'/'+rows.filter(r=>r.model).length,'',...rows.map(r=>r.case+' · '+r.status+(r.model?' · KI':'')+(Number.isFinite(r.seconds)?' · '+r.seconds+' s':''))].join('\n');};
+      try{report();for(const id of langCases){if(stopLang||!sec.isConnected){stopLang=true;break;}try{rows.push(await this._hass.callWS({type:'nova_assistant/language_benchmark',case:id}));}catch(e){rows.push({case:id,status:'error'});}report();}}finally{report();languageRun.disabled=false;stopLanguage.disabled=true;batchRun.disabled=false;benchRun.disabled=false;}
+    });sec.append(languageRun,stopLanguage,langOutput);
     sec.append(this.node('h3',t('Audiokette (Assist)','Audio pipeline (Assist)')),
       this.node('p',t('Prüft die letzten bis zu 10 lokal vorhandenen Assist-Traces der Nova-Pipeline. Sprachaufnahme/STT, Befehlsinterpretation und Sprachausgabe werden getrennt angezeigt. Keine Transkripte oder Audiodaten gespeichert oder an ein Modell gesendet.','Checks up to 10 existing local Assist traces for the Nova pipeline. Audio/STT, interpretation and speech output are separated. No transcripts or audio stored or sent to a model.')));
     const audioOutput=this.node('div');audioOutput.setAttribute('aria-live','polite');
@@ -95,35 +120,72 @@ class NovaAssistantPanel extends HTMLElement {
           const data=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/list',pipeline_id:p.id});
           audioOutput.append(this.node('h4',p.name),this.node('p',t('STT-Sprache','STT language')+': '+(p.stt_language||'—')+' · '+(p.stt_engine||'—')));
           const items=(data.pipeline_runs||[]).slice().sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp)).slice(0,10);
-          let voice=0,empty=0,timeout=0,recognized=0,unavailable=0;
-          const durations={STT:[],VAD:[],Nova:[],TTS:[],Total:[]};
+          let unavailable=0;const rows=[];
           for(const run of items){
             let r;try{r=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/get',pipeline_id:p.id,pipeline_run_id:run.pipeline_run_id});}catch(e){unavailable++;continue;}
-            const e=Array.isArray(r.events)?r.events:[],find=type=>e.find(x=>x.type===type),start=find('stt-start'),end=find('stt-end'),err=find('error');
-            if(!start)continue;
-            voice++;const code=err?.data?.code;
-            if(code==='stt-no-text-recognized')empty++;
-            if(code==='timeout'&&!end)timeout++;
-            if(end)recognized++;
-            const elapsed=(from,to)=>{const a=Date.parse(from?.timestamp),b=Date.parse(to?.timestamp);return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?(b-a)/1000:null;};
-            const dt=(from,to)=>{const value=elapsed(from,to);return value===null?'—':value.toFixed(2)+' s';};
-            for(const [key,from,to] of [['STT',start,end],['VAD',start,find('stt-vad-start')],['Nova',find('intent-start'),find('intent-end')],['TTS',find('tts-start'),find('tts-end')],['Total',find('run-start'),find('run-end')]]){
-              const value=elapsed(from,to);if(value!==null)durations[key].push(value);
-            }
-            const reason=end?t('Text erkannt','Text recognized'):code==='stt-no-text-recognized'?t('Kein Text erkannt','No text recognized'):code==='timeout'?t('Zeitüberschreitung','Timeout'):t('Unvollständig/Fehler','Incomplete/error');
-            audioOutput.append(this.node('p',new Date(run.timestamp).toLocaleString()+' · '+reason+' · STT '+dt(start,end||err)+' · VAD '+(find('stt-vad-start')?t('Start erkannt','start detected'):t('kein Start-Ereignis','no start event'))+' · '+t('Nova','Nova')+' '+dt(find('intent-start'),find('intent-end'))+' · TTS '+dt(find('tts-start'),find('tts-end'))));
+            const row=novaAudioTrace(r.events);if(!row)continue;rows.push(row);
+            const names={recognized:t('Text erkannt','Text recognized'),empty:t('Kein Text erkannt','No text recognized'),timeout:t('Zeitüberschreitung','Timeout'),error:t('Fehler','Error'),incomplete:t('Unvollständig','Incomplete')};
+            const dt=v=>v===null?'—':v.toFixed(2)+' s';
+            audioOutput.append(this.node('p',new Date(run.timestamp).toLocaleString()+' · '+names[row.outcome]+' · STT '+dt(row.sttObserved)+' · '+t('Nach Sprechende','After speech')+' '+dt(row.durations.AfterSpeech)+' · Nova '+dt(row.durations.Nova)+' · TTS '+dt(row.durations.TTS)));
           }
-          audioOutput.append(this.node('p',t('Sprachläufe','Voice runs')+': '+voice+' · '+t('Text erkannt','Recognized')+': '+recognized+' · '+t('Kein Text','No text')+': '+empty+' · '+t('STT-Zeitüberschreitung','STT timeout')+': '+timeout));
+          const stats=novaAudioStats(rows),c=stats.counts;
+          audioOutput.append(this.node('p',t('Sprachläufe','Voice runs')+': '+stats.voice+' · '+t('Text erkannt','Recognized')+': '+c.recognized+' · '+t('Kein Text','No text')+': '+c.empty+' · '+t('STT-Zeitüberschreitung','STT timeout')+': '+c.timeout));
+          if(c.incomplete||c.error)audioOutput.append(this.node('p',t('Unvollständig / sonstige Fehler','Incomplete / other errors')+': '+c.incomplete+' / '+c.error));
           if(unavailable)audioOutput.append(this.node('p',t('Nicht lesbare Traces','Unavailable traces')+': '+unavailable));
-          for(const [key,values] of Object.entries(durations)){
-            if(!values.length)continue;
-            values.sort((a,b)=>a-b);const q=p=>values[Math.ceil(p*values.length)-1].toFixed(2)+' s';
-            audioOutput.append(this.node('p',key+' · n='+values.length+' · p50 '+q(.5)+' · p95 '+q(.95)));
-          }
+          for(const [key,q] of Object.entries(stats.quantiles))audioOutput.append(this.node('p',key+' · n='+q.n+' · p50 '+q.p50.toFixed(2)+' s · p95 '+q.p95.toFixed(2)+' s'));
         }
       }catch(e){audioOutput.append(this.node('p',t('Assist-Diagnose nicht verfügbar. Prüfe die native Assist-Diagnose.','Assist debug unavailable. Check native Assist diagnostics.')));}
       finally{audioRun.disabled=false;}
-    });sec.append(audioRun,audioOutput);return sec;
+    });sec.append(audioRun,audioOutput);
+    sec.append(this.node('h3',t('Spracherkennung: A/B-Vergleich','Speech recognition: A/B comparison')),
+      this.node('p',t('Zwei Messreihen mit denselben sechs gesprochenen Sätzen, demselben Mikrofon und nur einer geänderten STT-Einstellung. Verwende harmlose Leseabfragen. Die Messung schaltet keine Geräte; Assist selbst bleibt wie konfiguriert. Nur flüchtige Messwerte im Browser, keine Audio- oder Transkriptspeicherung.','Two runs with the same six spoken sentences and microphone, change only one STT setting. Use harmless read queries. The measurement controls no devices; Assist itself remains as configured. Only transient browser metrics, no audio or transcript storage.')));
+    const ab=this._audioAB??(this._audioAB={A:null,B:null,active:null});
+    const pickGroup=this.pick(sec,t('Messreihe','Series'),[['A',t('A – Ausgangskonfiguration','A – baseline')],['B',t('B – Alternative','B – alternative')]],'A',()=>{});
+    const pipe=this.pick(sec,t('Nova-Pipeline','Nova pipeline'),[['',t('Pipelines laden','Load pipelines')]],'',()=>{});
+    const abOutput=this.node('pre');abOutput.setAttribute('aria-live','polite');
+    const config=this.field(sec,t('STT-Einstellung (lokale Notiz, optional)','STT setting (local note, optional)'),' ',()=>{});config.value='';config.maxLength=80;
+    const correct=this.field(sec,t('Korrekt verstandene Sätze (0–6, optional)','Correctly understood sentences (0–6, optional)'),' ',()=>{});correct.value='';correct.maxLength=1;
+    const abReport=()=>{
+      const lines=[];
+      for(const group of ['A','B']){const r=ab[group];if(!r)continue;const c=r.stats.counts,q=r.stats.quantiles;
+        lines.push(group+' · '+r.label+' · '+r.stats.voice+'/6 '+t('Sprachläufe','Voice runs')+' · '+c.recognized+' '+t('Text erkannt','recognized')+' · '+(r.correct===null?'—':r.correct+'/6')+' '+t('inhaltlich korrekt','semantically correct'));
+        lines.push(t('Fehlend/unvollständig/Fehler','Missing/incomplete/errors')+': '+Math.max(0,6-r.stats.voice)+' / '+c.incomplete+' / '+(c.error+c.timeout+c.empty)+' · '+t('nicht lesbar','unavailable')+': '+r.unavailable);
+        for(const [key,v] of Object.entries(q))lines.push(key+' · n='+v.n+' · p50 '+v.p50.toFixed(2)+' s · p95 '+v.p95.toFixed(2)+' s');
+      }
+      if(ab.A&&ab.B){const same=ab.A.pipeline===ab.B.pipeline&&ab.A.engine===ab.B.engine&&ab.A.language===ab.B.language;
+        if(!same||[ab.A,ab.B].some(r=>r.stats.voice!==6||r.unavailable||r.correct===null))lines.push(t('Nicht direkt vergleichbar: Pipeline, sechs Sprachläufe und manuelle Korrektheitsbewertung prüfen.','Not directly comparable: check pipeline, six voice runs and manual correctness rating.'));
+        else if(ab.A.stats.quantiles.STT&&ab.B.stats.quantiles.STT)lines.push(t('Differenz STT-p50 B−A (nur erkannter Text)','STT p50 difference B−A (recognized text only)')+': '+(ab.B.stats.quantiles.STT.p50-ab.A.stats.quantiles.STT.p50).toFixed(2)+' s');
+      }
+      abOutput.textContent=lines.join('\n')||t('Noch keine Messreihe.','No series yet.');
+    };
+    let pipelines=[];
+    const getPipelines=async()=>{const list=await this._hass.callWS({type:'assist_pipeline/pipeline/list'});pipelines=(list.pipelines||[]).filter(p=>/^conversation\.nova_assistant(?:_|$)/.test(p.conversation_engine||''));
+      const prev=ab.active?.pipeline||pipe.value;pipe.replaceChildren();for(const p of pipelines){const o=this.node('option',p.name);o.value=p.id;pipe.append(o);}if(pipelines.some(p=>p.id===prev))pipe.value=prev;};
+    const listRuns=async id=>{const r=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/list',pipeline_id:id});return (r.pipeline_runs||[]).slice().sort((a,b)=>Date.parse(b.timestamp)-Date.parse(a.timestamp)).slice(0,10);};
+    const lock=busy=>{startAB.disabled=busy||!!ab.active;finishAB.disabled=busy||!ab.active;resetAB.disabled=busy;loadAB.disabled=busy||!!ab.active;pipe.disabled=busy||!!ab.active;pickGroup.disabled=busy||!!ab.active;config.disabled=busy||!!ab.active;};
+    const abStatus=this.node('p');abStatus.setAttribute('role','status');
+    const loadAB=this.button(t('Nova-Pipelines laden','Load Nova pipelines'),async()=>{lock(true);try{await getPipelines();abStatus.textContent=pipelines.length?'':t('Keine Pipeline gefunden.','No pipeline found.');}catch(e){abStatus.textContent=t('Laden fehlgeschlagen.','Load failed.');}finally{lock(false);}});
+    const startAB=this.button(t('Messreihe starten','Start series'),async()=>{lock(true);try{
+      if(!pipelines.length)await getPipelines();
+      const p=pipelines.find(x=>x.id===pipe.value);if(!p)throw Error('pipeline');
+      const group=pickGroup.value;if(group==='B'&&!ab.A){abStatus.textContent=t('Zuerst Messreihe A abschließen.','Complete series A first.');return;}
+      if(ab[group]&&!confirm(t('Vorherige Messreihe ersetzen?','Replace previous series?')))return;
+      ab.active={group,pipeline:p.id,engine:p.stt_engine,language:p.stt_language,label:config.value.trim()||group,prior:new Set((await listRuns(p.id)).map(x=>x.pipeline_run_id))};
+      if(group==='A'){ab.A=null;ab.B=null;}else ab.B=null;
+      correct.value='';abStatus.textContent=t('Jetzt sechs Leseabfragen sprechen, danach Messreihe abschließen.','Speak six read queries, then finish the series.');abReport();
+    }catch(e){abStatus.textContent=t('Messreihe konnte nicht gestartet werden.','Could not start series.');}finally{lock(false);}});
+    const finishAB=this.button(t('Messreihe abschließen','Finish series'),async()=>{lock(true);try{
+      const a=ab.active;if(!a)return;
+      const n=correct.value.trim()===''?null:Number(correct.value);if(n!==null&&(!Number.isInteger(n)||n<0||n>6)){abStatus.textContent=t('Bitte eine Zahl von 0 bis 6 eingeben.','Enter a number from 0 to 6.');return;}
+      const fresh=(await listRuns(a.pipeline)).filter(x=>!a.prior.has(x.pipeline_run_id));
+      if(fresh.length!==6){abStatus.textContent=t('Genau sechs neue Assist-Läufe erforderlich; gefunden: ','Exactly six new Assist runs required; found: ')+fresh.length;return;}
+      let unavailable=0;const rows=[];for(const run of fresh){try{const r=await this._hass.callWS({type:'assist_pipeline/pipeline_debug/get',pipeline_id:a.pipeline,pipeline_run_id:run.pipeline_run_id});const row=novaAudioTrace(r.events);if(row)rows.push(row);}catch(e){unavailable++;}}
+      ab[a.group]={pipeline:a.pipeline,engine:a.engine,language:a.language,label:a.label,stats:novaAudioStats(rows),correct:n,unavailable};
+      ab.active=null;abReport();abStatus.textContent=t('Messreihe abgeschlossen.','Series complete.');
+    }catch(e){abStatus.textContent=t('Messreihe konnte nicht gelesen werden.','Could not read series.');}finally{lock(false);}});
+    const resetAB=this.button(t('Messreihen verwerfen','Discard series'),()=>{ab.A=null;ab.B=null;ab.active=null;abReport();abStatus.textContent='';lock(false);});
+    sec.append(loadAB,startAB,finishAB,resetAB,abStatus,abOutput);abReport();lock(false);
+    return sec;
   }
   lightSettingsPage(t){
     const sec=this.node('section');sec.append(this.node('h2',t('Lichtsteuerung','Light control')));

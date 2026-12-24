@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, date, time, timedelta, timezone
 from .data_quality import QualityError
 from .history_quality import parse_window, Window
+from .semantic_numbers import number, normalize_quantities
 
 @dataclass(frozen=True)
 class HistoryPhrase:
@@ -62,9 +63,14 @@ def period_window(text,now):
             raise QualityError("ambiguous_local_time")
         return candidates[0]
     end=now
-    # Spoken small numbers and common grammatical variants.
-    numbers={"eine":1,"einer":1,"einen":1,"ein":1,"eins":1,"zwei":2,"drei":3,"vier":4,"fünf":5,"sechs":6,"sieben":7,"acht":8,"neun":9,"zehn":10,"elf":11,"zwölf":12}
-    text=re.sub(r"\b("+"|".join(numbers)+r")\b",lambda m:str(numbers[m[0]]),text)
+    # Reuse the unit-bound quantity layer; date/time and signed or
+    # fractional values remain untouched. Existing history bounds still apply.
+    units={"stunden","tagen","tage","wochen","monaten","monate","jahren","jahre","hours","days","weeks","months","years"}
+    text=normalize_quantities(text,units)
+    def spoken(m):
+        n=number(m[1])
+        return (str(n) if n is not None else m[1])+" "+m[2]
+    text=re.sub(r"(?<![\w.,+\-])([a-zäöüß]+) ("+"|".join(sorted(units))+r")(?!\w)",spoken,text)
     text=text.replace("in den vergangenen ","in den letzten ").replace("vergangene woche","letzte woche").replace("vergangenen monat","letzten monat").replace("vergangenes jahr","letztes jahr")
     text=text.replace("in der letzten woche","letzte woche").replace("im letzten monat","letzten monat").replace("im letzten jahr","letztes jahr").replace("in dieser woche","diese woche").replace("in diesem monat","diesen monat").replace("in diesem jahr","dieses jahr")
     if text.startswith("seit "):

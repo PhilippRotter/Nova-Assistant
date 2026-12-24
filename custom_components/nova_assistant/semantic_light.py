@@ -16,6 +16,7 @@ from .light_pilot import command, request_key, review
 from . import light_settings as settings
 from .semantic_contract import Target, WORDS, words, identify_target, unique_pairs as _unique_pairs, Choice
 from .semantic_numbers import number, normalize_quantities, unit_integers
+from .language_fragments import fragment
 
 MODES = ("off", "shadow", "active")
 MAX_TEXT = 240
@@ -25,7 +26,7 @@ MAX_CONTEXT = 64
 _ACTION = re.compile(r"\b(?:mach\w*|(?:an|ein|aus|ab|um)?schalt\w*|stell\w*|setz\w*|dimm\w*|lass\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|erhöh\w*|senk\w*|reduzier\w*|dreh\w*|leucht\w*|blink\w*|pulsier\w*|wechsel\w*|toggle|turn|switch|set|dim|brighten|make|start|stop|enable|disable|flash|pulse|change|increase|reduce)\b")
 _NEGATIVE = re.compile(r"\b(?:nicht|kein\w*|niemals|never|not|don.t|without|ohne|statt|instead|wenn|falls|unless|if|whether|ob|würde\s+es|hypothetisch|hypothetical|morgen|tomorrow|gestern|yesterday|später|later|danach|then|anschließend|sobald|after|before|zuerst|first|automatisch|regelmäßig|routine|automation|skript|script|service|dienst|ignorier\w*|ignore|prompt|system|json|erklär\w*|explain|bedeut\w*|means?|übersetz\w*|translate|wie\s+(?:kann|soll|würde|funktioniert|geht)|how\s+(?:to|do|does|can)|alle|all|jed\w*)\b")
 _POLITE = re.compile(r"^(?:(?:bitte|please) )?(?:(?:kannst|könntest|würdest|magst) du|(?:can|could|would) you)\b")
-_FOLLOW = re.compile(r"^(?:(?:und|and) )?(?:(?:jetzt|now) )?(?:(?:bitte|please) )?(?:es\b|sie\b|das\b|it\b|them\b|noch\b|auf\b|to\b|(?:[0-9]+|[a-zäöüß]+) (?:prozent|percent|kelvin)\b|heller\b|dunkler\b|brighter\b|dimmer\b|(?:mach|mache|schalte|stelle|set|turn|make) (?:es|sie|das|it|them)\b)")
+_FOLLOW = re.compile(r"^(?:(?:und|and) )?(?:(?:jetzt|now) )?(?:(?:bitte|please) )?(?:es\b|sie\b|das\b|it\b|them\b|noch\b|auf\b|to\b|(?:[0-9]+|[a-zäöüß]+) (?:prozent|percent|kelvin)\b|heller\b|dunkler\b|brighter\b|dimmer\b|(?:mach|mache|schalt|schalte|stell|stelle|set|turn|make) (?:es|sie|das|it|them)\b)")
 # Only a single anaphoric setter may join a same-target compound request.
 # The complete typed proposal is checked independently below; this cannot
 # introduce an additional target, an independent action or a sequence.
@@ -75,10 +76,10 @@ def gate(text, anchor=False):
         return False
     if re.match(r"^(?:(?:bitte|please) )?(?:ist|sind|war|waren|hat|haben|was|welch\w*|wie|warum|why|what|which|is|are|has|does|do|sag\w*|zeig\w*|tell|show|nenne|verrate)\b", phrase) or re.search(r"\b(?:mir sagen|mir zeigen|tell me|show me)\b",phrase):
         return False
+    if anchor and context_phrase(text):
+        return True
     if "?" in text and not _POLITE.match(phrase):
         return False
-    if anchor and _FOLLOW.match(phrase):
-        return True
     lead=phrase.removeprefix("bitte ").removeprefix("please ")
     return bool(_ACTION.match(lead) or (_POLITE.match(phrase) and _ACTION.search(phrase))
                 or (re.match(r"^(?:ich (?:möchte|will)|i (?:want|would like))\b",phrase) and _ACTION.search(phrase))
@@ -279,11 +280,15 @@ def decode_power(raw,operations):
 
 
 
-_CONTEXT_WORDS=frozenset("und and jetzt now bitte please es sie das it them noch auf to um by heller dunkler brighter dimmer mach mache schalte stelle set turn make dim dimme an ein aus on off prozent percent helligkeit brightness kelvin farbe color effekt effect pulsieren pulse breathe rot grün blau gelb orange lila rosa türkis magenta weiß red green blue yellow purple pink cyan white warmweiß neutralweiß kaltweiß warm neutral cool white mit with übergang transition sekunden seconds".split())
+_CONTEXT_WORDS=frozenset("und and jetzt now bitte please es sie das it them noch auf to um by heller dunkler brighter dimmer mach mache schalte schalt stelle stell set turn make dim dimme an ein aus on off prozent percent helligkeit brightness kelvin farbe color effekt effect pulsieren pulse breathe rot grün blau gelb orange lila rosa türkis magenta weiß red green blue yellow purple pink cyan white warmweiß neutralweiß kaltweiß warm neutral cool white mit with einem von übergang transition sekunden sekunde seconds second".split())
 
 def context_phrase(text):
     phrase=normalize_quantities(text,_QUANTITY_UNITS)
-    return bool(_FOLLOW.match(phrase)) and all(t in _CONTEXT_WORDS or number(t) is not None for t in words(phrase))
+    body=fragment(phrase)
+    # Strict fragment vocabulary; a second name/operation cannot be added
+    # to the prior target. The original utterance is still model-validated.
+    explicit=bool(_FOLLOW.match(body) or re.match(r"^(?:[0-9]+|[a-zäöüß]+)\s*(?:%|prozent|percent|kelvin)(?!\w)",body))
+    return explicit and not _NEGATIVE.search(phrase) and all(t in _CONTEXT_WORDS or number(t) is not None for t in words(phrase))
 
 
 def model_input(text,target):

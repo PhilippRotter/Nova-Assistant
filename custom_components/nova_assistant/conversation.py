@@ -21,7 +21,7 @@ from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolv
 from .dynamic_history import parse_dynamic_history
 from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
                         PeriodClarification, historical_followup, aggregation_reply, missing_room,
-                        room_reply, is_room_reply, is_aggregation_reply, known_room_reply)
+                        room_reply, is_room_reply, is_aggregation_reply, known_room_reply, is_topic_reply, is_period_reply)
 from .semantic_query import candidate as semantic_candidate
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
@@ -113,7 +113,9 @@ class NovaConversation(ConversationEntity):
             room_missing=missing_room(user_input.text) if strict_catalog and not legacy_exact and scoped_module is None else None
             continuation=strict_catalog and (is_followup(user_input.text)
                 or is_aggregation_reply(user_input.text)
-                or is_room_reply(user_input.text))
+                or is_room_reply(user_input.text)
+                or (isinstance(anchor,Anchor) and not legacy_exact and scoped_module is None
+                    and (is_topic_reply(user_input.text) or is_period_reply(user_input.text,dt_util.now()))))
             # Full questions beginning with "in" may be ordinary configured
             # queries. Only reserve explicit room replies or recognized fragments.
             if continuation and is_room_reply(user_input.text) and not isinstance(anchor,Clarification):

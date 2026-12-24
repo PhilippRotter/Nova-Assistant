@@ -533,6 +533,12 @@ template:
                                 assert "Beispiel Leuchte" not in json.dumps(CALLS[-1]),CALLS[-1]
                                 assert await light_state()=="off"
                             assert not (await command("nova_assistant/light_benchmark",case="arbitrary"))["success"]
+                            for case in ("read_polite","read_order","read_pressure","context_topic","context_room","context_history","light_percent","light_question","confirmation","negative_read","negative_history","negative_context","negative_target","negative_confirmation"):
+                                bench=await command("nova_assistant/language_benchmark",case=case)
+                                assert bench["success"] and bench["result"]["status"]==("correct_rejection" if case.startswith("negative_") else "correct"),bench
+                                assert await light_state()=="off"
+                            assert not (await command("nova_assistant/language_benchmark",case="arbitrary"))["success"]
+
                             pilot=await command("nova_assistant/light_pilot_status")
                             assert pilot["success"] and pilot["result"]=={"armed":False,"confirmation_pending":False,"running":False},pilot
                             preview=await command("nova_assistant/light_pilot_preview",entity_id=light,operation="on")

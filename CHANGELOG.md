@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.47 – Phase 5.4: Audiokette und allgemeine Sprachinteraktion
+
+- Gemeinsame, begrenzte Verarbeitung von Gesprächspartikeln, höflichen Formulierungen und Ellipsen. Messwert- und historische Folgefragen mit verifiziertem Kontext, Prozent-Kurzantworten und eindeutige wiederholte Bestätigungen. Unklare Änderungen, zusätzliche Ziele, Verneinungen und fehlende Berechtigungen bleiben gesperrt. Keine neuen Gerätefreigaben.
+- Gemeinsame einheitengebundene Ganzzahlverarbeitung auch für historische Zeiträume. Bruchwörter werden nicht als absolute Ganzzahl interpretiert; keine automatische Dezimalrundung.
+- Testlabor: 14 zusätzliche feste domänenübergreifende Sprachfälle (9 positive, 5 negative), davon fünf über das konfigurierte Modell; bestehende 36 Lichtfälle unverändert. Erweiterte Audioketten-Zeitmessung separates Sprechintervall und STT nach Sprechende, sofern Ereignisse vorhanden. A/B-Vergleich je sechs neue Sprachläufe mit manueller Bedeutungsbewertung, ohne gespeicherte Transkripte oder Audio und ohne Geräteaktionen durch das Testlabor. Kein automatischer Wechsel der Whisper-Einstellungen.
+- Vor-Ort-Abnahme, reale Modell- und vergleichbare STT-Messung stehen aus.
+
 ## 0.1.46 – Gebündeltes Sprachverständnis- und Diagnoseupdate
 
 - Domänenunabhängige Zahlennormalisierung für eindeutige Tausendertrennzeichen und getrennte Zahlwörter vor bekannten Einheiten. Keine Dezimalrundung oder automatische Einheitenumrechnung. Das Modell entscheidet weiterhin über die Operation; die lokale Prüfung verhindert geänderte oder verlorene Werte.

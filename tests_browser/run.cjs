@@ -21,9 +21,10 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
       if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;window.lightBenchCases=(window.lightBenchCases||[]).concat(msg.case);const neg=msg.case.startsWith('negative_');return {case:msg.case,simulation:true,status:neg?'correct_rejection':'correct',variant:'power',seconds:0.8,within_target:!neg,expected:neg?'reject':'on',observed:neg?null:'on',metrics:{eval_count:8}};}
+      if(msg.type==='nova_assistant/language_benchmark'){const neg=msg.case.startsWith('negative_');return {case:msg.case,status:neg?'correct_rejection':'correct',seconds:.3,model:msg.case.startsWith('read_'),within_target:!neg};}
       if(msg.type==='assist_pipeline/pipeline/list')return {pipelines:[{id:'p-example',name:'Example Nova',conversation_engine:'conversation.nova_assistant',stt_language:'de',stt_engine:'stt.example'},{id:'other',conversation_engine:'conversation.home_assistant'}]};
-      if(msg.type==='assist_pipeline/pipeline_debug/list'){assertPipeline(msg);return {pipeline_runs:[{pipeline_run_id:'example-run',timestamp:'2026-01-01T10:00:00Z'},{pipeline_run_id:'example-empty',timestamp:'2026-01-01T10:01:00Z'}]};}
-      if(msg.type==='assist_pipeline/pipeline_debug/get'){assertPipeline(msg);const timestamp='2026-01-01T10:00:';return {events:[{type:'stt-start',timestamp:timestamp+'00Z'},{type:msg.pipeline_run_id==='example-run'?'stt-end':'error',timestamp:timestamp+'02Z',data:msg.pipeline_run_id==='example-run'?{stt_output:{text:'DO NOT RENDER TRANSCRIPT'}}:{code:'stt-no-text-recognized'}}]};}
+      if(msg.type==='assist_pipeline/pipeline_debug/list'){assertPipeline(msg);return {pipeline_runs:[{pipeline_run_id:'example-run',timestamp:'2026-01-01T10:00:00Z'},{pipeline_run_id:'example-empty',timestamp:'2026-01-01T10:01:00Z'},...(window.abRuns||[])]};}
+      if(msg.type==='assist_pipeline/pipeline_debug/get'){assertPipeline(msg);const timestamp='2026-01-01T10:00:';return {events:[{type:'stt-start',timestamp:timestamp+'00Z'},{type:msg.pipeline_run_id!=='example-empty'?'stt-end':'error',timestamp:timestamp+'02Z',data:msg.pipeline_run_id!=='example-empty'?{stt_output:{text:'DO NOT RENDER TRANSCRIPT'}}:{code:'stt-no-text-recognized'}}]};}
       if(msg.type==='nova_assistant/semantic_light_mode'){window.lightMode=msg;return {mode:msg.mode,restart_required:false};}
       if(msg.type==='nova_assistant/models')return {models:['4b','2b']};
       if(msg.type==='nova_assistant/test'){window.testCalls.push(msg);return {plan:[['sensor_test',null]],seconds:0.1,simulation:true};}
@@ -69,10 +70,30 @@ const path=require('node:path');
   await page.getByText('36/36 · Abgeschlossen',{exact:false}).waitFor();
   await page.getByText('Negative Fälle sicher abgelehnt: 8/8',{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>new Set(window.lightBenchCases).size),36);
+  await page.getByRole('button',{name:'Allgemeine Sprachtests starten',exact:true}).click();
+  await page.getByText('14/14 · 14 korrekt · Abgeschlossen',{exact:false}).waitFor();
   await page.getByRole('button',{name:'Audiokette prüfen',exact:true}).click();
   await page.getByText('Sprachläufe: 2 · Text erkannt: 1 · Kein Text: 1 · STT-Zeitüberschreitung: 0',{exact:true}).waitFor();
   await page.getByText('STT · n=1 · p50 2.00 s · p95 2.00 s',{exact:true}).waitFor();
   assert.equal(await page.getByText('DO NOT RENDER TRANSCRIPT',{exact:false}).count(),0);
+  await page.getByRole('button',{name:'Messreihe starten',exact:true}).click();
+  await page.getByText('Jetzt sechs Leseabfragen sprechen, danach Messreihe abschließen.',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Messreihe abschließen',exact:true}).click();
+  await page.getByText('Genau sechs neue Assist-Läufe erforderlich; gefunden: 0',{exact:true}).waitFor();
+  await page.evaluate(()=>window.abRuns=Array.from({length:6},(_,i)=>({pipeline_run_id:'example-a-'+i,timestamp:new Date(Date.UTC(2026,0,1,11,0,i)).toISOString()})));
+  await page.getByLabel('Korrekt verstandene Sätze (0–6, optional)',{exact:true}).fill('6');
+  await page.getByRole('button',{name:'Messreihe abschließen',exact:true}).click();
+  await page.getByText('A · A · 6/6 Sprachläufe · 6 Text erkannt · 6/6 inhaltlich korrekt',{exact:false}).waitFor();
+  await page.getByLabel('Messreihe',{exact:true}).selectOption('B');
+  await page.getByRole('button',{name:'Messreihe starten',exact:true}).click();
+  await page.getByText('Jetzt sechs Leseabfragen sprechen, danach Messreihe abschließen.',{exact:true}).waitFor();
+  await page.evaluate(()=>window.abRuns.push(...Array.from({length:6},(_,i)=>({pipeline_run_id:'example-b-'+i,timestamp:new Date(Date.UTC(2026,0,1,12,0,i)).toISOString()}))));
+  await page.getByLabel('Korrekt verstandene Sätze (0–6, optional)',{exact:true}).fill('6');
+  await page.getByRole('button',{name:'Messreihe abschließen',exact:true}).click();
+  await page.getByText('Differenz STT-p50 B−A (nur erkannter Text): 0.00 s',{exact:false}).waitFor();
+  assert.equal(await page.getByText('DO NOT RENDER TRANSCRIPT',{exact:false}).count(),0);
+  await page.getByRole('button',{name:'Messreihen verwerfen',exact:true}).click();
+  await page.getByText('Noch keine Messreihe.',{exact:true}).waitFor();
   await page.getByLabel('KI-Lichtmodus',{exact:true}).selectOption('active');
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Sprachmodus speichern',exact:true}).click();

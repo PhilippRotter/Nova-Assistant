@@ -14,6 +14,7 @@ from .dynamic_history import HistoricalMeasurement
 from .history_query import period_window
 from .history_quality import Window
 from .data_quality import QualityError
+from .language_fragments import fragment, joined, measurement_fragment
 
 TTL = 90
 LIMIT = 100
@@ -32,7 +33,7 @@ def normalize(text):
 
 
 def is_followup(text):
-    return isinstance(text, str) and bool(re.match(r"^\s*(?:und|and)\b", text.casefold()))
+    return joined(text)
 
 
 def resolve_followup(text, previous):
@@ -42,11 +43,11 @@ def resolve_followup(text, previous):
             or not isinstance(text, str) or len(text) > 160
             or not all(c.isprintable() for c in text)):
         return None
-    phrase = normalize(text)
-    m = re.fullmatch(r"(?:und|and) (?:(?:die|der|the) )?(.+)", phrase)
-    if m and m[1] in _MEASUREMENTS:
-        return Request(_MEASUREMENTS[m[1]], previous.area, floor=previous.floor)
-    m = re.fullmatch(r"(?:und|and) (?:im|in der|in dem|in the|in|bei) (.+)", phrase)
+    phrase = fragment(text)
+    topic=measurement_fragment(text)
+    if topic in _MEASUREMENTS:
+        return Request(_MEASUREMENTS[topic], previous.area, floor=previous.floor)
+    m = re.fullmatch(r"(?:im|in der|in dem|in the|in|bei) (.+)", phrase)
     if m:
         return Request(previous.measurement, _selector(m[1]))
     return None
@@ -74,20 +75,24 @@ def _short(text):
 
 
 def missing_room(text):
-    return _ROOM_QUESTIONS.get(normalize(text)) if _short(text) else None
+    return _ROOM_QUESTIONS.get(fragment(text)) if _short(text) else None
 
 
 def room_reply(text, measurement):
     if not _short(text) or measurement not in ROOM_MEASUREMENTS:
         return None
-    match=re.fullmatch(r"(?:im|in der|in dem|in the|in|bei) (.+)",normalize(text))
+    match=re.fullmatch(r"(?:im|in der|in dem|in the|in|bei) (.+)",fragment(text))
     if match:
         return Request(measurement,_selector(match[1]))
     return None
 
 
+def is_topic_reply(text):
+    return _short(text) and measurement_fragment(text) in _MEASUREMENTS
+
+
 def is_room_reply(text):
-    return _short(text) and bool(re.match(r"^(?:im|in der|in dem|in the|in|bei) ",normalize(text)))
+    return _short(text) and bool(re.match(r"^(?:im|in der|in dem|in the|in|bei) ",fragment(text)))
 
 
 def known_room_reply(text,profiles):
@@ -114,10 +119,9 @@ def historical_followup(text, request, now, previous_history=None):
     if (request is None or request.device is not None
             or request.measurement not in ROOM_MEASUREMENTS or not _short(text)):
         return None
-    m=re.fullmatch(r"(?:und|and) (.+)",normalize(text))
-    if not m:
+    body=fragment(text)
+    if not body:
         return None
-    body=m[1]
     aggregation=None
     for term in sorted(_AGGREGATIONS,key=len,reverse=True):
         if body.startswith(term+" "):
@@ -138,14 +142,30 @@ def historical_followup(text, request, now, previous_history=None):
     return HistoricalMeasurement(request,aggregation,window)
 
 
+def is_period_reply(text,now):
+    if not _short(text):
+        return False
+    try:
+        body=fragment(text)
+        for term in sorted(_AGGREGATIONS,key=len,reverse=True):
+            if body.startswith(term+" "):
+                body=body[len(term)+1:];break
+            if body.endswith(" "+term):
+                body=body[:-len(term)-1];break
+        period_window(body,now)
+        return True
+    except (QualityError,ValueError,OverflowError):
+        return False
+
+
 def is_aggregation_reply(text):
-    return _short(text) and normalize(text) in _AGGREGATIONS
+    return _short(text) and fragment(text) in _AGGREGATIONS
 
 
 def aggregation_reply(text,request,window):
     if not _short(text) or request is None or request.measurement not in ROOM_MEASUREMENTS:
         return None
-    aggregation=_AGGREGATIONS.get(normalize(text))
+    aggregation=_AGGREGATIONS.get(fragment(text))
     return HistoricalMeasurement(request,aggregation,window) if aggregation else None
 
 

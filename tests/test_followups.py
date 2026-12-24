@@ -11,7 +11,7 @@ sys.modules[package.__name__]=package
 from nova_followup_test.approvals import ApprovalError
 from nova_followup_test.dynamic_query import Request
 from nova_followup_test.followups import (Followups, resolve_followup, is_followup, TTL, LIMIT,
-    historical_followup, PeriodClarification, aggregation_reply, missing_room, room_reply, Clarification)
+    historical_followup, PeriodClarification, aggregation_reply, missing_room, room_reply, Clarification, is_topic_reply, is_period_reply)
 
 
 class FollowupTests(unittest.TestCase):
@@ -43,6 +43,28 @@ class FollowupTests(unittest.TestCase):
         for q in ("Und im sensor.fake?", "Und im Bad und in der Küche?", "Und im Bad gestern?"):
             with self.subTest(q=q),self.assertRaises(ApprovalError):
                 resolve_followup(q,self.request)
+    def test_generalized_fragments_preserve_context_boundaries(self):
+        for phrase in ("Luftfeuchtigkeit?", "Wie sieht es mit der Luftfeuchtigkeit aus?", "Und jetzt bitte die Luftfeuchtigkeit?"):
+            with self.subTest(phrase=phrase):
+                self.assertTrue(is_topic_reply(phrase))
+                self.assertEqual(resolve_followup(phrase,self.request),Request("humidity","example room",floor="first"))
+                self.assertIsNone(resolve_followup(phrase,None))
+        self.assertEqual(resolve_followup("Und bitte im anderen Raum?",self.request),Request("temperature","anderen raum"))
+        self.assertEqual(room_reply("Bitte im Beispielraum","temperature"),Request("temperature","beispielraum"))
+        for phrase in ("Nicht Luftfeuchtigkeit?", "Luftfeuchtigkeit und Temperatur", "Schalte die Heizung ein", "Luftfeuchtigkeit gestern"):
+            self.assertFalse(is_topic_reply(phrase))
+            self.assertIsNone(resolve_followup(phrase,self.request))
+
+    def test_generalized_period_fragments(self):
+        now=datetime(2026,1,15,12,tzinfo=timezone.utc)
+        self.assertTrue(is_period_reply("Gestern bitte",now))
+        self.assertIsInstance(historical_followup("Gestern bitte",self.request,now),PeriodClarification)
+        result=historical_followup("Durchschnittlich in den letzten vier und zwanzig Stunden",self.request,now)
+        self.assertEqual(result.window.seconds,86400)
+        for phrase in ("In den letzten halb Stunden","In den letzten 3,5 Stunden","Gestern und morgen","Morgen"):
+            self.assertFalse(is_period_reply(phrase,now))
+            self.assertIsNone(historical_followup(phrase,self.request,now))
+
     def test_isolated_and_consumed(self):
         self.seed()
         for key in (("other","session","device"),("user","other","device"),("user","session","other"),(None,"session","device")):

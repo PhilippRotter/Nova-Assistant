@@ -12,6 +12,7 @@ from .prompt_profiles import catalog as profile_catalog, choices as profile_choi
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
 from .light_benchmark import ALL_CASES
+from .language_benchmark import CASES as LANGUAGE_CASES
 
 async def async_setup_panel(hass):
     integration = await async_get_integration(hass, DOMAIN)
@@ -30,6 +31,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_semantic_light_mode)
     websocket_api.async_register_command(hass,ws_semantic_light_preview)
     websocket_api.async_register_command(hass,ws_light_benchmark)
+    websocket_api.async_register_command(hass,ws_language_benchmark)
     websocket_api.async_register_command(hass,ws_light_regular_status)
     websocket_api.async_register_command(hass,ws_light_regular_save)
     websocket_api.async_register_command(hass,ws_light_inventory)
@@ -1144,3 +1146,19 @@ async def ws_light_benchmark(hass,connection,message):
         connection.send_result(message["id"],{"simulation":True,**result})
     except Exception:
         connection.send_error(message["id"],"benchmark_failed","Lighting benchmark unavailable")
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/language_benchmark",
+    vol.Required("case"):vol.In(tuple(LANGUAGE_CASES)),
+})
+@websocket_api.async_response
+async def ws_language_benchmark(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if not entry:
+        return
+    from .language_benchmark import run_case
+    try:
+        result=await run_case(entry.runtime_data,message["case"])
+        connection.send_result(message["id"],{"simulation":True,**result})
+    except Exception:
+        connection.send_error(message["id"],"benchmark_failed","Language benchmark unavailable")

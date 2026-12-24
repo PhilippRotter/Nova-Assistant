@@ -75,6 +75,10 @@ class CoreTest(unittest.TestCase):
         self.assertTrue(core.confirmation_answer("Ja bitte!"))
         self.assertFalse(core.confirmation_answer("Nein"))
         self.assertIsNone(core.confirmation_answer("ja, schalte auch die andere Lampe"))
+        self.assertTrue(core.confirmation_answer("Ja. Ja!"))
+        self.assertFalse(core.confirmation_answer("Nein, nein"))
+        for phrase in ("Ja?","Ja, nein","Ja. Schalte die andere Lampe ein"):
+            self.assertIsNone(core.confirmation_answer(phrase))
         self.assertTrue(core.knowledge_safe("Warum ist der Himmel blau?"))
         self.assertFalse(core.knowledge_safe("Wie hoch ist unser Stromverbrauch?"))
     def test_exact_read_and_guard(self):

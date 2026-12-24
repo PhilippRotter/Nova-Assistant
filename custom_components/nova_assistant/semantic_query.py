@@ -9,6 +9,7 @@ import unicodedata
 from .approvals import ApprovalError
 from .dynamic_query import Request
 from .core import looks_like_read_command
+from .language_fragments import fragment
 
 CUES = {
     "temperature": ("temperatur", "raumtemperatur", "warm", "kalt", "temperature", "warmth", "cold", "grad", "degrees"),
@@ -17,8 +18,8 @@ CUES = {
     "technical_pressure": ("technischer druck", "heizungsdruck", "wasserdruck", "technical pressure", "heating pressure"),
     "battery": ("batteriestand", "batterieladestand", "batterie", "battery level", "battery"),
 }
-FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel viele gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie wir how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like könntest würdest magst mal kurz einmal freundlicherweise eigentlich denn wohl zeigen verraten nennen sagen sagen könntest du you would could please kindly just briefly tell".split())
-QUESTION = re.compile(r"^(?:(?:bitte|please) )?(?:wie|was|welche[nr]?|ist|hat|sag(?:e)?|nenne|verrate|zeig(?:e)?|kannst du|könntest du|würdest du|magst du|how|what|which|is|does|tell|show|can you|could you|would you)\b")
+FILLERS = frozenset("wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des am an zu hat haben hoch niedrig viel viele gerade aktuell momentan jetzt bitte sag sage mir verrate nenne zeige kannst du mir sagen sieht aus mit steht um er sie wir how what which is are it the a of in on floor at does have now currently right please tell me show can you say look like könntest würdest magst mal kurz einmal freundlicherweise eigentlich denn wohl nochmal erneut kurz einmal gerne gern ich möchte würde wissen beträgt betragen mich i want would like know zeigen verraten nennen sagen sagen könntest du you would could please kindly just briefly tell".split())
+QUESTION = re.compile(r"^(?:(?:bitte|please) )?(?:ich (?:möchte|würde) (?:gerne? |gern )?wissen|i (?:want|would like) to know|wie|was|welche[nr]?|ist|hat|sag(?:e)?|nenne|verrate|zeig(?:e)?|kannst du|könntest du|würdest du|magst du|how|what|which|is|does|tell|show|can you|could you|would you)\b")
 
 
 def normalized(text):
@@ -38,7 +39,7 @@ def candidate(text, profiles):
     """Return one grounded request or None. Recognized ambiguous scopes fail."""
     if not isinstance(text,str) or not 1<=len(text)<=350 or not all(c.isprintable() for c in text):
         return None
-    t=normalized(text).removesuffix("?").removesuffix(".").strip()
+    t=fragment(text)
     if not QUESTION.match(t) or looks_like_read_command(t):
         return None
     t=re.sub(r",\s*", " ", t)
