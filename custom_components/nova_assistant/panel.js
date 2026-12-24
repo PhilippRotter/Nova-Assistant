@@ -142,6 +142,8 @@ class NovaAssistantPanel extends HTMLElement {
     const ab=this._audioAB??(this._audioAB={A:null,B:null,active:null});
     const pickGroup=this.pick(sec,t('Messreihe','Series'),[['A',t('A – Ausgangskonfiguration','A – baseline')],['B',t('B – Alternative','B – alternative')]],'A',()=>{});
     const pipe=this.pick(sec,t('Nova-Pipeline','Nova pipeline'),[['',t('Pipelines laden','Load pipelines')]],'',()=>{});
+    pickGroup.setAttribute('aria-label',t('Messreihe','Series'));
+    pipe.setAttribute('aria-label',t('Nova-Pipeline','Nova pipeline'));
     const abOutput=this.node('pre');abOutput.setAttribute('aria-live','polite');
     const config=this.field(sec,t('STT-Einstellung (lokale Notiz, optional)','STT setting (local note, optional)'),' ',()=>{});config.value='';config.maxLength=80;
     const correct=this.field(sec,t('Korrekt verstandene Sätze (0–6, optional)','Correctly understood sentences (0–6, optional)'),' ',()=>{});correct.value='';correct.maxLength=1;
