@@ -44,3 +44,5 @@ Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappe
 - Phase 5.5: Paket 0.1.48 – historische Folgefragen nach festen Messrouten, Modell-Timeout-Diagnose, absolute Lichthelligkeit aus ausgeschaltetem Zustand sowie einzeln bestätigte Steckdosen-, Sonos- und Timerbefehle. [Konfiguration und Abnahme](PHASE5_LANGUAGE_DE.md#55-gesprächskontext-und-gerätebefehle-0148). Freie Medienauswahl, Gruppenmedien und clientseitige Erinnerungen bleiben als nächste Ausbaustufen.
 
 - Phase 5.6: Paket 0.1.49 – zusammenhängende Geräteabläufe, höfliche absolute Lichtwünsche, Timer-Pause und -Fortsetzung, Restzeit und Gerätestatus sowie Simulationen für Titelwechsel und Solltemperatur. Ein separat freizugebender Haushaltstimer mit hörbarem Ablauf ist vorbereitet. [Abnahme](PHASE5_LANGUAGE_DE.md#56-geräteabläufe-und-haushaltstimer-0149).
+
+- Phase 5.6: Paket 0.1.50 – geordnete Lichtnamen mit ausdrücklich genanntem Registry-Raum und sicherer Gruppenabgrenzung.

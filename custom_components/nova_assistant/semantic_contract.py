@@ -85,7 +85,7 @@ def _token_alignment(parts,window,ignored):
     return ordered(0,0)
 
 
-def identify_target(text, names, *, ignored=frozenset(), exact_only=False):
+def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=()):
     """Find one exact span or one conservative spelling/word-order candidate.
 
     No fuzzy target can cause confirmation-free execution. Contained exact
@@ -126,13 +126,14 @@ def identify_target(text, names, *, ignored=frozenset(), exact_only=False):
                                  and all(x==y or inflected(x,y) for x,y in zip(parts,window)))
                     if grammatical or ((same_parts or close) and _token_alignment(parts,window,ignored)):
                         near.append((eid,alias,i,i+width))
-    if exact:
+    strong=exact+list(qualified)
+    if strong:
         # Distinct uncontained spans are multiple mentions, including denied targets.
-        best = [x for x in exact if not any(y[2]<=x[2] and y[3]>=x[3] and
-                    (y[2]<x[2] or y[3]>x[3]) for y in exact)]
+        best = [x for x in strong if not any(y[2]<=x[2] and y[3]>=x[3] and
+                    (y[2]<x[2] or y[3]>x[3]) for y in strong)]
         if len({x[0] for x in best}) != 1:
             raise ApprovalError("Ambiguous light target")
-        hit=max(best,key=lambda x:x[3]-x[2])
+        hit=max(best,key=lambda x:(x[3]-x[2],x in exact))
         # Do not let a second independently mentioned fuzzy target go unnoticed.
         # A longer fuzzy window may merely include a neighboring politeness
         # particle or article. That is not evidence for a second light.
@@ -150,7 +151,7 @@ def identify_target(text, names, *, ignored=frozenset(), exact_only=False):
             return False
         if any(conflicts(x) for x in near):
             raise ApprovalError("Multiple light targets")
-        return Target(hit[0],hit[1],"exact",(hit[2],hit[3]))
+        return Target(hit[0],hit[1],"exact" if hit in exact else "spelling",(hit[2],hit[3]))
     if near:
         if len({x[0] for x in near}) != 1:
             raise ApprovalError("Ambiguous light target")

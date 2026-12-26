@@ -148,3 +148,10 @@ Sonos führt Transportbefehle über den Koordinator aus. Home Assistant kann wä
 Die Sollwertprüfung öffnet ebenfalls keine Bestätigung und ruft keinen Thermostatdienst auf. Der einzelne Zielwert wird gegen Grenzen und Schrittweite geprüft. Modi, Bereichssollwerte und gekoppelte Automatisierungen sind außerhalb dieses Pakets. Der Timer läuft natürlich in HA ab. Ein manuelles Erzwingen des Fertig-Ereignisses ist wegen möglicher Ablaufautomationen ausgeschlossen. [HA Klima](https://www.home-assistant.io/integrations/climate/), [HA Timer](https://www.home-assistant.io/integrations/timer/)
 
 Für die spätere Abnahme genügen ein Lichtwunsch, eine gültige und eine gruppierte Sonos-Testlaboranfrage, eine Thermostat-Isttemperatur sowie ein gültiger und ein schrittwidriger Sollwert in der Simulation. Pause, Restzeit, Fortsetzung und Hörprobe gehören ausschließlich zu einem separat freigegebenen Haushaltstimer.
+
+
+### Raumqualifizierte Lichtnamen (0.1.50)
+
+Beispiel: Ein registrierter Alias „Seitliches Licht Beispielraum“ kann als „das seitliche Licht im Beispielraum“ gesprochen werden. Nova prüft dazu den geordneten Namen, die grammatische Endung und den eindeutig benannten, im Registry-Eintrag zugeordneten Raum, bevor es ähnlich klingende oder umgestellte Varianten bewertet. Ein zweites gleich gut benanntes Einzel- oder Gruppenziel bleibt mehrdeutig. Zur Ausführung gilt weiterhin die reguläre Bestätigung mit anschließender Prüfung der Gruppenmitglieder und Registry-Bindungen.
+
+Falls die Vorschau mit dem vollständigen, unverwechselbaren Gruppennamen weiterhin ablehnt, zuerst das aktive Lichtprofil für den tatsächlichen Assist-Benutzer und seine Katalogbindung prüfen. Anschließend die aktuelle Registry-Bindung und effektive Raumzuordnung der Gruppe und der Mitglieder mit den freigegebenen Einträgen vergleichen. Ein bloß abweichender Fingerabdruck wird ausdrücklich abgelehnt. Eine überholte Freigabe darf erst nach Sichtprüfung der Entitäten und Gruppenmitglieder neu bestätigt werden.

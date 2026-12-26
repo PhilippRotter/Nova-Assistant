@@ -59,7 +59,9 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         helpers=NS(
             entity_registry=NS(async_get=lambda hass:NS(entities=rows,async_get=rows.get)),
             device_registry=NS(async_get=lambda hass:NS(async_get=lambda _:NS(area_id="fixture"))),
-            area_registry=NS(async_get=lambda hass:NS(async_get_area=lambda eid:NS(name="Beispielraum"))),
+            area_registry=NS(async_get=lambda hass:NS(
+                async_get_area=lambda eid:NS(id="fixture",name="Beispielraum") if eid=="fixture" else None,
+                async_list_areas=lambda:[NS(id="fixture",name="Beispielraum",aliases=())])),
             floor_registry=NS(async_get=lambda hass:NS()),
         )
         self.denied=set()
@@ -137,6 +139,13 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
 
     async def service(self,domain,action,data,*,blocking,context):
         eid=data["entity_id"]
+        if domain=="light":
+            for target in eid if isinstance(eid,list) else [eid]:
+                state=self.states[target]
+                state.state="on" if action=="turn_on" else "off"
+                if "brightness_pct" in data:
+                    state.attributes["brightness"]=round(data["brightness_pct"]*255/100)
+            return
         state=self.states[eid]
         outcomes={"turn_on":"on","turn_off":"off","media_play":"playing","media_pause":"paused",
                   "start":"active","pause":"paused","cancel":"idle"}
@@ -384,4 +393,138 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"rejected")
         grants.pop(self.player)
         self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"rejected")
+        self.native.assert_not_called()
+
+    def setup_light_group(self, *, allow_on=True):
+        from copy import copy
+        regular=import_module(package.__name__+".light_regular")
+        binding=import_module(package.__name__+".approval_activation").binding
+        group="light.fixture_group"
+        individual="light.fixture_individual"
+        members=tuple(f"light.fixture_leaf_{i}" for i in range(3))
+        for eid,name in ((group,"Beispielensemble"),(individual,"Beispielraum Seitlich"),
+                         *zip(members,("Seitliches Licht Nord","Seitliches Licht Süd","Seitliches Licht West"))):
+            row=copy(self.rows["light.fixture"])
+            row.entity_id=row.id=row.unique_id=eid
+            row.name=row.original_name=name
+            self.rows[eid]=row
+            self.states[eid]=NS(entity_id=eid,name=name,state="off",last_changed=self.now,
+                                attributes={"supported_color_modes":["brightness"]})
+        self.rows[group].platform="group"
+        self.rows[group].aliases=("Seitliches Licht Beispielraum",)
+        self.states[group].attributes["entity_id"]=list(members)
+        catalog=self.options["approval_catalog"]["entity_permissions"]
+        catalog[group]={"permission":"control","area":"fixture","group_members_expected":list(members),
+                        "group_members_do_not_inherit_permission":True}
+        catalog[individual]={"permission":"control","area":"fixture"}
+        self.options["approval_registry_bindings"].update({eid:binding(self.hass,eid)
+                                                            for eid in (group,individual,*members)})
+        self.options["semantic_lighting"]="active"
+        ops=["brightness","on"] if allow_on else ["brightness"]
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,
+                                               {group:ops,individual:["on","brightness"]})
+        self.provider.classify_light=AsyncMock(return_value='{"operation":"brightness","value":50,"transition":null}')
+        return group,individual,members
+
+    async def test_room_qualified_polite_brightness_confirms_only_group_leaves(self):
+        group,individual,members=self.setup_light_group()
+        for phrase in ("Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent.",
+                       "Ich hätte gern das seitliche Licht in dem Beispielraum auf 50% Helligkeit."):
+            answer=await self.say(phrase)
+            self.assertIn("3 Leuchten",answer)
+            self.assertTrue(answer.endswith("?"),answer)
+            self.native.assert_not_called()
+            self.assertIn("abgebrochen",await self.say("Nein"))
+        self.assertTrue((await self.say("Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent.")).endswith("?"))
+        self.assertIn("keine offene",await self.say("Ja","other"))
+        self.assertTrue((await self.say("Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent.")).endswith("?"))
+        self.assertIn("keine offene",await self.say("Ja",device="other-device"))
+        self.native.assert_not_called()
+        self.assertTrue((await self.say("Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent.")).endswith("?"))
+        self.assertIn("aller 3 Leuchten",await self.say("Ja"))
+        self.native.assert_awaited_once()
+        domain,service,data=self.native.await_args.args
+        self.assertEqual((domain,service),("light","turn_on"))
+        self.assertCountEqual(data["entity_id"],members)
+        self.assertEqual(self.states[individual].state,"off")
+        self.assertIn("keine offene",await self.say("Ja"))
+
+    async def test_explicit_individual_is_not_rerouted_to_group(self):
+        group,individual,members=self.setup_light_group()
+        self.assertIn("beispielraum seitlich",(await self.say(
+            "Ich hätte gerne Beispielraum Seitlich auf 50 Prozent.")).casefold())
+        self.native.assert_not_called()
+        await self.say("Ja")
+        self.assertEqual(self.native.await_args.args[2]["entity_id"],individual)
+        self.assertTrue(all(self.states[eid].state=="off" for eid in members))
+
+    async def test_room_qualified_collision_with_unapproved_individual_stays_ambiguous(self):
+        group,individual,_=self.setup_light_group()
+        self.rows[individual].aliases=("Seitliches Licht",)
+        regular=import_module(package.__name__+".light_regular")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,
+                                               {group:["on","brightness"]})
+        text="Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."
+        self.assertIn("nicht eindeutig",await self.say(text))
+        self.provider.classify_light.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_unapproved_group_does_not_fall_back_to_similar_individual(self):
+        _,individual,members=self.setup_light_group()
+        regular=import_module(package.__name__+".light_regular")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,
+                                               {individual:["on","brightness"]})
+        self.assertIn("nicht freigegeben",await self.say(
+            "Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."))
+        self.assertIn("nicht freigegeben",await self.say(
+            "Ich hätte gerne Seitliches Licht Nord auf 50 Prozent."))
+        self.provider.classify_light.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_group_membership_and_registry_change_are_rejected_before_confirmation(self):
+        group,_,members=self.setup_light_group()
+        text="Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."
+        self.states[group].attributes["entity_id"]=list(members[:-1])
+        self.assertIn("nicht eindeutig und sicher",await self.say(text))
+        self.states[group].attributes["entity_id"]=list(members)
+        self.rows[group].unique_id="synthetic-replacement"
+        self.assertIn("nicht eindeutig und sicher",await self.say(text))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_group_confirmation_rechecks_leaf_binding(self):
+        _,_,members=self.setup_light_group()
+        text="Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."
+        self.assertTrue((await self.say(text)).endswith("?"))
+        self.rows[members[0]].unique_id="synthetic-replacement"
+        self.assertIn("nicht mehr freigegeben",await self.say("Ja"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_group_brightness_cannot_wake_off_leaves_without_on_permission(self):
+        _,_,members=self.setup_light_group(allow_on=False)
+        text="Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."
+        self.assertIn("nicht eindeutig und sicher",await self.say(text))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+        for eid in members:
+            self.states[eid].state="on"
+            self.states[eid].attributes["brightness"]=80
+        self.assertTrue((await self.say(text)).endswith("?"))
+        self.assertIn("aller 3 Leuchten",await self.say("Ja"))
+        self.native.assert_awaited_once()
+
+    async def test_two_room_qualified_groups_stay_ambiguous(self):
+        from copy import copy
+        group,_,_=self.setup_light_group()
+        other="light.fixture_second_group"
+        self.rows[other]=copy(self.rows[group])
+        self.rows[other].entity_id=other
+        self.rows[other].name="Zweites Beispielensemble"
+        self.rows[other].original_name="Zweites Beispielensemble"
+        # Even a disabled, unapproved second group is a collision.
+        self.rows[other].disabled_by="user"
+        self.assertIn("nicht eindeutig",await self.say(
+            "Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."))
+        self.provider.classify_light.assert_not_called()
         self.native.assert_not_called()

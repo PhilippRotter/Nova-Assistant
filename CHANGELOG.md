@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.50 – Raumqualifizierte Lichtnamen
+
+- Nova erkennt geordnete Lichtnamen mit ausdrücklich genanntem, eindeutigem Registry-Raum auch mit üblichen Raumpräpositionen und gebeugten Adjektiven. Der Raum muss der tatsächlichen Entitäts- oder Gerätezuordnung entsprechen.
+- Gleichwertige Ziele bleiben mehrdeutig, einschließlich deaktivierter und nicht freigegebener Entitäten. Der Raum erzeugt keine Gruppenfreigabe. Grammatische Treffer verlangen weiterhin Bestätigung. Gruppenmitglieder, Registry-Bindungen und Einschaltfreigabe werden vor der Ausführung geprüft.
+
 ## 0.1.49 – Phase 5.6: Geräteabläufe und Helligkeitswünsche
 
 - Höfliche Helligkeitswünsche mit eindeutigem Prozentwert durchlaufen die bestehende Lichtprüfung einschließlich Zielbindung, Freigabe und Bestätigung.

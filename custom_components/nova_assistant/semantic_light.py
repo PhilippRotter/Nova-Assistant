@@ -14,7 +14,7 @@ from .followups import normalize
 from .light_regular import active_policy, capabilities, options_for, permitted, resolve_label, requires_confirmation
 from .light_pilot import command, request_key, review
 from . import light_settings as settings
-from .semantic_contract import Target, WORDS, words, identify_target, unique_pairs as _unique_pairs, Choice
+from .semantic_contract import Target, WORDS, words, inflected, identify_target, unique_pairs as _unique_pairs, Choice
 from .semantic_numbers import number, normalize_quantities, unit_integers
 from .language_fragments import fragment
 
@@ -116,14 +116,73 @@ def registry_names(hass):
     return result
 
 
-def identify(text, names):
-    return identify_target(text,names,ignored=_GENERIC)
+_ROOM_LINKS = (("im",),("in","der"),("in","dem"),("in","the"),("in",))
+
+
+def room_qualified_matches(hass, text, names):
+    """Recognize an ordered registered alias with an explicit room link.
+
+    The room suffix must match a unique registry area and the target must
+    actually be assigned there. No name or entitlement is inferred from a room.
+    """
+    tokens=tuple(words(text))
+    links=[(i,link) for i in range(1,len(tokens)) for link in _ROOM_LINKS
+           if tokens[i:i+len(link)]==link]
+    if not links:
+        return ()
+    from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
+
+    rooms={}
+    for area in ar.async_get(hass).async_list_areas():
+        for label in (area.name,*(getattr(area,"aliases",()) or ())):
+            if isinstance(label,str) and (room:=tuple(words(label))):
+                rooms.setdefault(room,set()).add(area.id)
+
+    registry=er.async_get(hass)
+    devices=dr.async_get(hass)
+    hits=[]
+    for i,link in links:
+        room_start=i+len(link)
+        spoken_rooms=[room for room in rooms if tokens[room_start:room_start+len(room)]==room]
+        if not spoken_rooms:
+            continue
+        room=max(spoken_rooms,key=len)
+        areas=rooms[room]
+        end=room_start+len(room)
+        if len(areas)!=1:
+            continue
+        for eid,aliases in names.items():
+            row=registry.async_get(eid)
+            if row is None:
+                continue
+            device=devices.async_get(row.device_id) if row.device_id and not row.area_id else None
+            if (row.area_id or (device.area_id if device else None)) not in areas:
+                continue
+            for alias in aliases:
+                parts=tuple(words(alias))
+                base=parts
+                if parts[-len(room):]==room:
+                    base=parts[:-len(room)]
+                    for existing_link in _ROOM_LINKS:
+                        if base[-len(existing_link):]==existing_link:
+                            base=base[:-len(existing_link)]
+                            break
+                start=i-len(base)
+                if (start>=0 and set(base)-_GENERIC
+                        and all(inflected(a,b) for a,b in zip(base,tokens[start:i]))):
+                    hits.append((eid,alias,start,end))
+    return hits
+
+
+def identify(text, names, *, qualified=()):
+    return identify_target(text,names,ignored=_GENERIC,qualified=qualified)
 
 
 def candidate(hass, options, user_id, text, anchor=None):
     if not gate(text, bool(anchor)):
         return None
-    target = identify(text,registry_names(hass))
+    names=registry_names(hass)
+    target=identify(text,names,qualified=room_qualified_matches(hass,text,names))
     if target is None and anchor and context_phrase(text):
         target = Target(anchor.entity, anchor.label, "context", (0,0))
     if target is None:
