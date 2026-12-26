@@ -126,9 +126,13 @@ async def execute_native_device(hass, context, rule, value, language, *, already
     elif op=="volume":
         service="volume_set"
         data["volume_level"]=value/100
-        def verify(state):
+        # Preserve device tolerance for feedback. A request for silence must
+        # actually reach zero, and a merely close value needs dispatch first.
+        tolerance=0.02 if value else 0
+        def verify(state, *, exact=False):
             volume=state.attributes.get("volume_level")
-            return type(volume) in (int,float) and abs(volume-data["volume_level"])<=0.02
+            return (type(volume) in (int,float)
+                    and abs(volume-data["volume_level"])<=(0 if exact else tolerance))
     elif op=="timer_start":
         seconds=int(Decimal(str(value))*int(rule.factor))
         if not 1<=seconds<=86400:
@@ -144,7 +148,7 @@ async def execute_native_device(hass, context, rule, value, language, *, already
     else:
         raise Invalid("Unsupported device action")
     state=hass.states.get(eid)
-    if already_satisfied and state is not None and verify(state):
+    if already_satisfied and state is not None and (verify(state,exact=True) if op=="volume" else verify(state)):
         return rule.label+": "+msg(language,"Zielzustand bereits erreicht.","Target state already reached.")
     await hass.services.async_call(domain,service,data,blocking=True,context=context)
     for _ in range(10):

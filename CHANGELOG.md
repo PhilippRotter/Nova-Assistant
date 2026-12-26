@@ -1,5 +1,12 @@
 # Änderungsprotokoll
 
+## 0.1.49 – Phase 5.6: Geräteabläufe und Helligkeitswünsche
+
+- Höfliche Helligkeitswünsche mit eindeutigem Prozentwert durchlaufen die bestehende Lichtprüfung einschließlich Zielbindung, Freigabe und Bestätigung.
+- Das Testlabor und der Konversationseinstieg sind mit synthetischen Steckdosen, Sonos-Playern und Timer-Helfern geprüft. Die Szenarien decken die sieben Geräteoperationen sowie mehrdeutige oder verneinte Befehle, Bestätigungsbindung und Änderungen an Berechtigungen, Gruppen oder Timer-Läufen ab.
+- Absolute Sonos-Lautstärke wird erst bei exakt erreichtem Wert als bereits eingestellt behandelt. Für 0 Prozent muss die Rückmeldung tatsächlich 0 Prozent melden.
+- Vorbereitung eines separaten Haushaltstimers mit lokaler Ansage beim Ablauf dokumentiert. Die Einrichtung erfordert eine eigene Freigabe.
+
 ## 0.1.48 – Phase 5.5: Gesprächskontext und Gerätebefehle
 
 - Erfolgreiche feste Raum-Messabfragen behalten den Kontext für historische Rückfragen wie „Und gestern im Durchschnitt?“. Raum, Messgröße und freigegebene Quelle werden erneut geprüft. Bei Luftdruckfragen ohne Raum fragt Nova nach.

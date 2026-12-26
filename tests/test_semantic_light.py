@@ -246,6 +246,22 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.hass.services.async_call.assert_not_called()
         self.assertFalse(self.pilot.status()["armed"])
 
+    async def test_spoken_brightness_wish_uses_normal_light_review(self):
+        self.setup_profile()
+        self.state.state="off"
+        self.provider.classify_light.return_value='{"operation":"brightness","value":50,"transition":null}'
+        for text in ("Ich hätte gerne das Example Light auf 50 Prozent.",
+                     "Ich hätte gern das Example Light auf 50% Helligkeit.",
+                     "Ich möchte das Example Light auf fünfzig Prozent."):
+            with self.subTest(text=text):
+                result=await m.preview(self.hass,self.entry,self.provider,"admin",text)
+                self.assertEqual((result.get("operation"),result.get("value")),("brightness",50))
+        for text in ("Ich hätte gerne das Example Light nicht auf 50 Prozent.",
+                     "Ich hätte gerne das Example Light auf 50 Prozent oder aus.",
+                     "Ich hätte gerne das Example Light auf 50 Prozent morgen."):
+            self.assertFalse(m.gate(text))
+        self.hass.services.async_call.assert_not_called()
+
     async def test_effect_always_confirmed_and_unknown_rejected(self):
         self.setup_profile()
         self.provider.classify_light.return_value='{"operation":"effect","value":"breathe","transition":null}'

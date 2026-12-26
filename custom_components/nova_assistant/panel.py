@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS, exact_read, confirmation_answer
+from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS
 from .approvals import DEVICE_COMMAND_GUARD, device_command_granted
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
@@ -730,26 +730,11 @@ async def ws_device_command_preview(hass,connection,message):
         return
     from homeassistant.core import Context
     from . import device_commands
-    from .approvals import ApprovalError
 
     options=profile_options(entry)
     rules=parse_rules(options["rules"])
-    text=message["text"]
-    matches=device_commands.candidates(text,rules)
-    result={"simulation":True,"status":"unresolved"}
-    if confirmation_answer(text) is not None:
-        result["status"]="no_confirmation"
-    elif len(matches)>1 or (matches and exact_read(text,{r.id:r for r in rules if r.enabled})):
-        result["status"]="ambiguous"
-    elif matches:
-        match=matches[0]
-        try:
-            reviewed=await device_commands.review(hass,entry,Context(user_id=connection.user.id),options,match)
-        except ApprovalError:
-            result["status"]="rejected"
-        else:
-            result.update(status="confirmation_required",route=match.rule.id,operation=match.rule.operation,
-                          label=reviewed.label,value=match.value)
+    result=await device_commands.preview(
+        hass,entry,Context(user_id=connection.user.id),options,rules,message["text"])
     connection.send_result(message["id"],result)
 
 

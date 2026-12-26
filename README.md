@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.48 – Phase 5.5** ergänzt historische Gesprächsfortsetzung, Modell-Timeout-Diagnose und bestätigte Steckdosen-, Sonos- und Timer-Befehle. Die praktische Abnahme steht aus. [Konfiguration und Testplan](docs/PHASE5_LANGUAGE_DE.md#55-gesprächskontext-und-gerätebefehle-0148).
+**0.1.49 – Phase 5.6** ergänzt höfliche Helligkeitswünsche und prüft bestätigte Steckdosen-, Sonos- und Timer-Befehle mit synthetischen Geräten. [Abnahme und Haushaltstimer-Vorschlag](docs/PHASE5_LANGUAGE_DE.md#56-geräteabläufe-und-haushaltstimer-0149).
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 

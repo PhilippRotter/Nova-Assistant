@@ -115,3 +115,17 @@ Unter **Diagnose** zeigt Nova Modellwartezeit und HTTP-Dauer getrennt an. Bei ei
 Zielnamen müssen unterscheidbar sein, etwa „Beispieltimer“ statt nur „Timer“. Implizite Aktionen wie „Mach sie wieder an“, beliebige Medienauswahl, neue Timer-Helfer und Sprachclient-Erinnerungen gehören zu späteren Ausbaustufen. Keine Katalog-, Regel- oder Rechteänderung wird aus einem gesprochenen Kommando abgeleitet.
 
 Vor der praktischen Freigabe genügen drei gezielte Serien: Temperatur mit gestrigem Durchschnitt und Luftdruck im selben Testlauf, absolute Helligkeit bei ausgeschaltetem Licht gefolgt von einem relativen Negativtest sowie die neuen Befehlsvorlagen mit einem bestätigten Timer im isolierten Testaufbau. Lokale Assist-Intents für die Nova-Testpipeline separat berücksichtigen.
+
+## 5.6 Geräteabläufe und Haushaltstimer (0.1.49)
+
+Für die Geräteabnahme im Testlabor dieselben vollständigen Vorlagen verwenden wie im Assist-Dialog. Die Vorschau liest die aktuelle Rechte- und Zielkonfiguration und öffnet keine Bestätigung. Im synthetischen Konversationstest werden zunächst Vorschau und ein verwaistes „Ja“, dann Anfrage, Bestätigung, genau ein Dienstaufruf und der gemeldete Zielzustand geprüft. Das gilt für Steckdose an/aus, Sonos Wiedergabe/Pause/Lautstärke und Timer Start/Abbruch. Implizite Ziele, freie Umformulierungen außerhalb der Vorlagen, ungefähr angegebene Dauer oder Lautstärke, Negation, Mehrfachziele und Namenskollisionen führen zu keiner Geräteaktion. Vor der Bestätigung prüft Nova insbesondere erneut, ob Rechte fortbestehen, der Sonos-Player einzeln ansprechbar ist und ein Timer-Abbruch noch denselben Lauf betrifft.
+
+Höfliche Wünsche der Form „Ich hätte gern … auf … Prozent“ gelangen mit eindeutigem Ziel in die bestehende semantische Lichtprüfung. Zur praktischen Abnahme reicht zunächst ein repräsentativer Satz mit ausgeschaltetem Licht und genehmigtem Lichtprofil. Die Gerätevorlagen können anschließend im Testlabor geprüft werden. Die Hörprobe braucht eine separate Freigabe und einen eigenen Haushaltstimer.
+
+### Vorschlag zur Entscheidung: Haushaltstimer mit hörbarem Ablauf
+
+1. Einen separaten HA-Timer-Helfer mit eindeutigem Namen „Haushaltstimer“ anlegen. Die Freigabe auf genau diesen Helfer und zwei Vorlagen beschränken, etwa „Starte Haushaltstimer für {value} Minuten“ und „Stoppe Haushaltstimer“. Beide Aktionen laufen über die reguläre Bestätigung.
+2. Eine HA-Automation ausschließlich für das Fertig-Ereignis dieses Helfers erstellen. Als einzige Aktion eine kurze Ansage über einen konkret gewählten Lautsprecher mit lokaler TTS ausgeben, etwa „Der Haushaltstimer ist abgelaufen.“ Lautsprecher und Ansage vor der Einrichtung festlegen. [HA Timer](https://www.home-assistant.io/integrations/timer/), [HA TTS](https://www.home-assistant.io/integrations/tts/)
+3. Nach eigener Freigabe zweimal prüfen: Kurzen Timer ablaufen lassen und die einmalige Ansage hören, anschließend einen zweiten Timer bestätigen und abbrechen. Beim Abbruch bleibt die Ansage aus. Wenn der Timer während eines HA-Ausfalls abläuft, holt das Fertig-Ereignis die Ansage beim Start nicht nach. [HA Timer](https://www.home-assistant.io/integrations/timer/)
+
+Diese Vorbereitung umfasst ausschließlich synthetische Helfer. Bestehende Ladezeitlimit-Timer und zugehörige Automatisierungen sind aus der Einrichtung und Abnahme ausgeschlossen.

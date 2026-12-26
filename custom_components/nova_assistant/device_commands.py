@@ -6,7 +6,7 @@ import re
 
 from .approvals import ApprovalError, parse_catalog
 from .const import DEFAULTS
-from .core import CONTROL_OPS, DEVICE_COMMAND_OPS, SWITCH_OPS, Rule, command_matches, explicit_control
+from .core import CONTROL_OPS, DEVICE_COMMAND_OPS, SWITCH_OPS, Rule, command_matches, confirmation_answer, exact_read, explicit_control
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -183,3 +183,22 @@ async def review(hass, entry, context, options, match):
 
     policy=hashlib.sha256(repr(options).encode()).digest()
     return Review(value,policy,state.name,timer_state,match.template)
+
+async def preview(hass, entry, context, options, rules, text):
+    """Run the Test Lab review without arming confirmation or dispatching."""
+    matches=candidates(text,rules)
+    result={"simulation":True,"status":"unresolved"}
+    if confirmation_answer(text) is not None:
+        result["status"]="no_confirmation"
+    elif len(matches)>1 or (matches and exact_read(text,{r.id:r for r in rules if r.enabled})):
+        result["status"]="ambiguous"
+    elif matches:
+        match=matches[0]
+        try:
+            reviewed=await review(hass,entry,context,options,match)
+        except ApprovalError:
+            result["status"]="rejected"
+        else:
+            result.update(status="confirmation_required",route=match.rule.id,operation=match.rule.operation,
+                          label=reviewed.label,value=match.value)
+    return result

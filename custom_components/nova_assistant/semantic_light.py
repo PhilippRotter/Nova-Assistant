@@ -26,6 +26,10 @@ MAX_CONTEXT = 64
 _ACTION = re.compile(r"\b(?:mach\w*|(?:an|ein|aus|ab|um)?schalt\w*|stell\w*|setz\w*|dimm\w*|lass\w*|start\w*|stopp\w*|beend\w*|aktivier\w*|deaktivier\w*|erhöh\w*|senk\w*|reduzier\w*|dreh\w*|leucht\w*|blink\w*|pulsier\w*|wechsel\w*|toggle|turn|switch|set|dim|brighten|make|start|stop|enable|disable|flash|pulse|change|increase|reduce)\b")
 _NEGATIVE = re.compile(r"\b(?:nicht|kein\w*|niemals|never|not|don.t|without|ohne|statt|instead|wenn|falls|unless|if|whether|ob|würde\s+es|hypothetisch|hypothetical|morgen|tomorrow|gestern|yesterday|später|later|danach|then|anschließend|sobald|after|before|zuerst|first|automatisch|regelmäßig|routine|automation|skript|script|service|dienst|ignorier\w*|ignore|prompt|system|json|erklär\w*|explain|bedeut\w*|means?|übersetz\w*|translate|wie\s+(?:kann|soll|würde|funktioniert|geht)|how\s+(?:to|do|does|can)|alle|all|jed\w*)\b")
 _POLITE = re.compile(r"^(?:(?:bitte|please) )?(?:(?:kannst|könntest|würdest|magst) du|(?:can|could|would) you)\b")
+_WISH = re.compile(r"^(?:ich (?:hätte gern(?:e)?|möchte(?: gern(?:e)?)?)|i would like)\b")
+_ABSOLUTE_PERCENT = re.compile(
+    r"\b(?:auf|to) ([0-9]+|[a-zäöüß]+)\s*(?:%|prozent|percent)(?: (?:helligkeit|brightness))?$"
+)
 _FOLLOW = re.compile(r"^(?:(?:und|and) )?(?:(?:jetzt|now) )?(?:(?:bitte|please) )?(?:es\b|sie\b|das\b|it\b|them\b|noch\b|auf\b|to\b|(?:[0-9]+|[a-zäöüß]+) (?:prozent|percent|kelvin)\b|heller\b|dunkler\b|brighter\b|dimmer\b|(?:mach|mache|schalt|schalte|stell|stelle|set|turn|make) (?:es|sie|das|it|them)\b)")
 # Only a single anaphoric setter may join a same-target compound request.
 # The complete typed proposal is checked independently below; this cannot
@@ -82,6 +86,11 @@ def gate(text, anchor=False):
     if "?" in text and not _POLITE.match(phrase):
         return False
     lead=phrase.removeprefix("bitte ").removeprefix("please ")
+    if _WISH.match(lead):
+        # A wish without an action verb needs a complete absolute setting.
+        match=_ABSOLUTE_PERCENT.search(normalize_quantities(lead,_PERCENT_UNITS))
+        if match and number(match[1]) is not None:
+            return True
     return bool(_ACTION.match(lead) or (_POLITE.match(phrase) and _ACTION.search(phrase))
                 or (re.match(r"^(?:ich (?:möchte|will)|i (?:want|would like))\b",phrase) and _ACTION.search(phrase))
                 or (re.search(r"\b(?:bitte|please)\b",phrase) and (_ACTION.search(phrase) or _ON.search(phrase) or _OFF.search(phrase))))
