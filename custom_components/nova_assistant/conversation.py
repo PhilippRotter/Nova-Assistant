@@ -298,7 +298,7 @@ class NovaConversation(ConversationEntity):
                         plan=[(previous.id,value.value)]
                         stage="execution"
                         try:
-                            match=device_commands.Match(previous,value.value,value.template)
+                            match=device_commands.Match(previous,value.value,value.template,value.spoken)
                             if previous.operation in device_commands.DEVICE_PREVIEW_OPS or configured_enabled.get(previous.id)!=previous:
                                 raise ApprovalError("Command changed")
                             current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)

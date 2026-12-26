@@ -102,8 +102,7 @@ def parse_catalog(raw: object) -> Catalog:
             if not entity.startswith("camera.") or permission!="read" or members or parse_frigate_guard(guard) is None:
                 raise ApprovalError("Invalid explicit Frigate metadata scope")
         if guard==DEVICE_COMMAND_GUARD and (
-                entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or members
-                or (entity.startswith("switch.") and permission!="control")):
+                entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or members):
             raise ApprovalError("Invalid native device command scope")
         primary = item.get("primary_measurement", "")
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):

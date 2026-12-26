@@ -1,5 +1,5 @@
 """Registry-bound native commands matched against explicit local templates."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 import hashlib
 from math import ceil, isfinite
@@ -45,6 +45,7 @@ class Match:
     rule: Rule
     value: int | float | None
     template: str = ""
+    spoken: str = field(default="",compare=False)
 
 
 @dataclass(frozen=True)
@@ -55,10 +56,19 @@ class Review:
     timer_state: tuple | None
     template: str
     reading: tuple[str, str] | None = None
+    spoken: str = ""
+
+
+def _polite_phrase(phrase):
+    """Normalize courtesy at the edges or right after a known imperative."""
+    plain=re.sub(r"^bitte(?:,? )", "", phrase, count=1)
+    plain=re.sub(r"(?:,? )bitte$", "", plain, count=1)
+    return re.sub(r"^(schalte|mach|mache|stelle|starte|pausiere|stoppe|setze|wechsle) bitte ",
+                  lambda match: match[1]+" ",plain,count=1)
 
 
 def _matches_template(text, rule, template):
-    template=frame(template)
+    template=_polite_phrase(frame(template))
     if rule.operation not in _NUMERIC:
         return (None,) if text==template else ()
     units={"volume":_PERCENT_UNITS,"climate_setpoint_preview":_CELSIUS_UNITS}.get(rule.operation)
@@ -71,7 +81,12 @@ def _matches_template(text, rule, template):
     phrase=normalize_quantities(text,units)
     if _MULTI_OR_IMPLICIT.search(phrase):
         return ()
-    pattern=re.escape(template).replace(re.escape("{value}"),r"([0-9]{1,5}(?:[.,][0-9]{1,2})?|[a-zäöüß]+)")
+    slot=r"([0-9]{1,5}(?:[.,][0-9]{1,2})?|[a-zäöüß]+)"
+    percent=re.search(r"\{value\}\s*(?:prozent|%)(?!\w)",template) if rule.operation=="volume" else None
+    if percent:
+        pattern=re.escape(template[:percent.start()])+slot+r"(?: prozent| ?%)"+re.escape(template[percent.end():])
+    else:
+        pattern=re.escape(template).replace(re.escape("{value}"),slot)
     match=re.fullmatch(pattern,phrase)
     if not match:
         return ()
@@ -84,26 +99,29 @@ def candidates(text, rules):
     """Include disabled and denied matches in the ambiguity check."""
     if not frame(text) or re.search(r"[;\n]",text):
         return ()
-    phrase=frame(text)
-    matches=set()
+    spoken=frame(text)
+    phrase=_polite_phrase(spoken)
+    matches={}
     for rule in rules:
         if rule.operation not in DEVICE_COMMAND_OPS:
             continue
         if rule.operation in DEVICE_READ_DOMAINS:
-            if looks_like_read_command(text):
+            if looks_like_read_command(text) or looks_like_read_command(phrase):
                 continue
-        elif not explicit_control(text):
+        elif "?" in text or not explicit_control(phrase):
             continue
         if rule.operation not in _NUMERIC and _MULTI_OR_IMPLICIT.search(phrase):
             continue
         for template in rule.commands:
             for value in _matches_template(phrase,rule,template):
-                matches.add(Match(rule,float(value) if value is not None else None,template))
+                value=float(value) if value is not None else None
+                # Equivalent wording within one rule does not name another action.
+                matches.setdefault((rule,value),Match(rule,value,template,spoken))
     # Other control rules participate in collisions, but stay on their existing path.
-    for value in {item.value for item in matches}:
-        matches.update(Match(rule,value) for rule in rules if rule.operation in CONTROL_OPS-DEVICE_COMMAND_OPS
-                       and command_matches(text,rule,value))
-    return tuple(matches)
+    legacy_matches=(Match(rule,value) for value in {item.value for item in matches.values()} for rule in rules
+                    if rule.operation in CONTROL_OPS-DEVICE_COMMAND_OPS
+                    and (command_matches(text,rule,value) or ("?" not in text and command_matches(phrase,rule,value))))
+    return (*matches.values(),*legacy_matches)
 
 
 def _valid_value(rule, value):
@@ -189,6 +207,8 @@ async def review(hass, entry, context, options, match):
     attrs=state.attributes
     if any(key in attrs for key in ("entity_id","members")):
         raise ApprovalError("Device groups require separate review")
+    if rule.operation in DEVICE_READ_DOMAINS and attrs.get("assumed_state") is True:
+        raise ApprovalError("Device state is assumed")
     timer_state=None
     reading=None
     if domain=="timer":
@@ -218,10 +238,12 @@ async def review(hass, entry, context, options, match):
         if not device or (row.area_id or device.area_id)!=grant.area:
             raise ApprovalError("Device area changed")
         if domain=="switch":
-            if (rule.operation not in SWITCH_OPS or row.platform not in _SWITCH_PLATFORMS
+            if (row.platform not in _SWITCH_PLATFORMS
                     or attrs.get("device_class")!="outlet" or state.state not in {"on","off"}
                     or "group_members" in attrs):
                 raise ApprovalError("Direct outlet required")
+            if rule.operation=="switch_status":
+                reading=("Eingeschaltet.","On.") if state.state=="on" else ("Ausgeschaltet.","Off.")
         elif domain=="media_player":
             if row.platform!="sonos" or attrs.get("group_members") not in ([eid],(eid,)):
                 raise ApprovalError("Standalone Sonos required")
@@ -231,6 +253,17 @@ async def review(hass, entry, context, options, match):
                 reading=statuses.get(state.state)
                 if reading is None:
                     raise ApprovalError("Playback status unavailable")
+            elif rule.operation=="media_volume_status":
+                level=attrs.get("volume_level")
+                if type(level) not in (int,float) or not 0<=level<=1:
+                    raise ApprovalError("Volume status unavailable")
+                percent=format((Decimal(str(level))*100).normalize(),"f")
+                de=f"Eingestellte Lautstärke {percent.replace('.',',')} Prozent."
+                en=f"Volume setting {percent} percent."
+                if attrs.get("is_volume_muted") is True:
+                    de+=" Stummgeschaltet."
+                    en+=" Muted."
+                reading=(de,en)
             else:
                 feature_names={"media_play":"PLAY","media_resume":"PLAY","media_pause":"PAUSE","volume":"VOLUME_SET",
                                "media_next_track":"NEXT_TRACK","media_previous_track":"PREVIOUS_TRACK"}
@@ -271,9 +304,10 @@ async def review(hass, entry, context, options, match):
     try:
         target=identify_target(match.template.replace("{value}",""),names,
                                ignored=_GENERIC_NAMES,exact_only=True)
+        spoken_target=identify_target(match.spoken,names,ignored=_GENERIC_NAMES,exact_only=True) if match.spoken else target
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
-    if target is None or target.entity!=eid:
+    if target is None or spoken_target is None or target.entity!=eid or spoken_target.entity!=eid:
         raise ApprovalError("Explicit unique device name required")
     if rule.operation in SWITCH_OPS:
         start,end=target.span
@@ -285,7 +319,7 @@ async def review(hass, entry, context, options, match):
             raise ApprovalError("Explicit outlet direction required")
 
     policy=hashlib.sha256(repr(options).encode()).digest()
-    return Review(value,policy,state.name,timer_state,match.template,reading)
+    return Review(value,policy,state.name,timer_state,match.template,reading,match.spoken)
 
 async def preview(hass, entry, context, options, rules, text):
     """Run the Test Lab review without arming confirmation or dispatching."""

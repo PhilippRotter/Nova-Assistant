@@ -76,8 +76,8 @@ class DeviceCommandsTest(unittest.TestCase):
         row["implementation_guard"]=""
         self.assertFalse(device_command_granted(options,self.rules[0]))
         row.update(implementation_guard=DEVICE_COMMAND_GUARD,permission="read")
-        with self.assertRaises(ApprovalError):
-            parse_catalog(catalog)
+        self.assertEqual(parse_catalog(catalog).entries[eid].permission,"read")
+        self.assertFalse(device_command_granted(options,self.rules[0]))
         pending=Pending()
         key=("synthetic-user","synthetic-session","synthetic-device")
         pending.set(key,self.rules[2],5,device_command=True)

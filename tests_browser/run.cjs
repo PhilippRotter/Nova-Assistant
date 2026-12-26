@@ -21,6 +21,8 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
       if(msg.type==='nova_assistant/device_command_preview'){window.devicePreview=msg;
         if(msg.text==='Wie lange läuft Beispieltimer?')return {simulation:true,status:'read_only',label:'Beispieltimer',operation:'timer_remaining',reading:{de:'Läuft, noch 4 Min. 0 Sek.',en:'Running, 4 min 0 sec remaining.'}};
+        if(msg.text==='Ist Beispielsteckdose eingeschaltet?')return {simulation:true,status:'read_only',label:'Beispielsteckdose',operation:'switch_status',reading:{de:'Ausgeschaltet.',en:'Off.'}};
+        if(msg.text==='Wie laut ist Beispielradio?')return {simulation:true,status:'read_only',label:'Beispielradio',operation:'media_volume_status',reading:{de:'Eingestellte Lautstärke 35 Prozent.',en:'Volume setting 35 percent.'}};
         if(msg.text==='Stelle Beispielthermostat auf 20 Grad')return {simulation:true,status:'simulation_only',label:'Beispielthermostat',operation:'climate_setpoint_preview',reading:{de:'20 °C ist zulässig.',en:'20 °C is valid.'}};
         return {simulation:true,status:'confirmation_required',label:'Beispieltimer',operation:'timer_start',value:5};}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
@@ -73,6 +75,12 @@ const path=require('node:path');
   await page.getByLabel('Gerätebefehl',{exact:true}).fill('Stelle Beispielthermostat auf 20 Grad');
   await page.getByRole('button',{name:'Befehl prüfen',exact:true}).click();
   await page.getByText('Simulation · Beispielthermostat · 20 °C ist zulässig.',{exact:true}).waitFor();
+  for(const [text,result] of [['Ist Beispielsteckdose eingeschaltet?','Beispielsteckdose · Ausgeschaltet.'],
+                              ['Wie laut ist Beispielradio?','Beispielradio · Eingestellte Lautstärke 35 Prozent.']]){
+    await page.getByLabel('Gerätebefehl',{exact:true}).fill(text);
+    await page.getByRole('button',{name:'Befehl prüfen',exact:true}).click();
+    await page.getByText(result,{exact:true}).waitFor();
+  }
   await page.getByLabel('Erkannter Satz oder Texteingabe',{exact:true}).fill('Make Example Light 40 percent');
   await page.getByRole('button',{name:'Lichtbefehl simulieren',exact:true}).click();
   await page.getByText('Example Light · brightness · 40',{exact:false}).waitFor();

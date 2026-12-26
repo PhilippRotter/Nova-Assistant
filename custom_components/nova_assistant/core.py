@@ -24,7 +24,10 @@ DEVICE_CHANGE_DOMAINS = {
     "media_resume":"media_player","media_next_track":"media_player","media_previous_track":"media_player",
     "timer_pause":"timer","timer_resume":"timer",
 }
-DEVICE_READ_DOMAINS = {"media_status":"media_player","timer_remaining":"timer","climate_temperature":"climate"}
+DEVICE_READ_DOMAINS = {
+    "switch_status":"switch","media_status":"media_player","media_volume_status":"media_player",
+    "timer_remaining":"timer","climate_temperature":"climate",
+}
 DEVICE_PREVIEW_OPS = frozenset({"climate_setpoint_preview","media_resume","media_next_track","media_previous_track"})
 SCOPED_ONLY_OPS = SWITCH_OPS | DEVICE_CHANGE_DOMAINS.keys() | DEVICE_READ_DOMAINS.keys() | DEVICE_PREVIEW_OPS
 DEVICE_COMMAND_OPS = SCOPED_ONLY_OPS | {"volume","media_play","media_pause","timer_start","timer_cancel"}
@@ -147,8 +150,8 @@ def parse_rules(raw):
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
             raise Invalid("Choose one to five entities")
         domains=READ_DOMAINS | MODULE_EXTRA_DOMAINS if module else READ_DOMAINS
-        if op in SWITCH_OPS:
-            domains=CONTROL_DOMAINS[op]
+        if op in SWITCH_OPS or op=="switch_status":
+            domains={"switch"}
         if any(not isinstance(e,str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in domains for e in entities):
             raise Invalid("Unsupported entity")
         if len(set(entities)) != len(entities):

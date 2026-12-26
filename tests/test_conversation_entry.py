@@ -112,6 +112,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         for route,eid,op,phrase in (
                 ("outlet_on",self.outlet,"switch_on","Schalte Beispielsteckdose ein"),
                 ("outlet_off",self.outlet,"switch_off","Schalte Beispielsteckdose aus"),
+                ("outlet_status",self.outlet,"switch_status","Ist Beispielsteckdose eingeschaltet?"),
                 ("media_play",self.player,"media_play","Starte Beispielradio"),
                 ("media_pause",self.player,"media_pause","Pausiere Beispielradio"),
                 ("volume",self.player,"volume","Stelle Beispielradio auf {value} Prozent"),
@@ -123,6 +124,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                 ("media_next",self.player,"media_next_track","Wechsle beim Beispielradio zum nächsten Titel"),
                 ("media_previous",self.player,"media_previous_track","Wechsle beim Beispielradio zum vorherigen Titel"),
                 ("media_status",self.player,"media_status","Spielt Beispielradio?"),
+                ("media_volume_status",self.player,"media_volume_status","Wie laut ist Beispielradio?"),
                 ("climate_temperature",self.climate,"climate_temperature","Wie warm meldet Beispielthermostat?"),
                 ("climate_setpoint_preview",self.climate,"climate_setpoint_preview","Stelle Beispielthermostat auf {value} Grad")):
             self.options["rules"].append({"id":route,"label":self.states[eid].name,"operation":op,
@@ -528,3 +530,69 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             "Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."))
         self.provider.classify_light.assert_not_called()
         self.native.assert_not_called()
+
+    async def test_outlet_status_uses_read_grant_and_checks_live_state(self):
+        grant=self.options["approval_catalog"]["entity_permissions"][self.outlet]
+        text="Ist Beispielsteckdose eingeschaltet?"
+        self.assertEqual((await self.preview(text))["status"],"read_only")
+        self.assertIn("Ausgeschaltet",await self.say(text))
+        grant["permission"]="read"
+        self.states[self.outlet].state="on"
+        self.assertIn("Eingeschaltet",await self.say("Bitte, "+text))
+        self.assertEqual((await self.preview("Schalte Beispielsteckdose aus"))["status"],"rejected")
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.states[self.outlet].attributes["group_members"]=[self.outlet,"switch.other"]
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        del self.states[self.outlet].attributes["group_members"]
+        self.states[self.outlet].attributes["assumed_state"]=True
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        del self.states[self.outlet].attributes["assumed_state"]
+        rule=next(rule for rule in self.options["rules"] if rule["id"]=="outlet_status")
+        rule["max_age"]=60
+        self.now+=timedelta(minutes=2)
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
+    async def test_polite_command_matches_only_the_explicit_target_and_operation(self):
+        off="Schalte Beispielsteckdose aus"
+        on="Schalte Beispielsteckdose ein"
+        text="Bitte, "+on+"!"
+        await self.confirm_action(text,"switch","turn_on",self.outlet)
+        await self.confirm_action("Schalte bitte Beispielsteckdose aus","switch","turn_off",self.outlet)
+        self.native.reset_mock()
+        for invalid in ("Bitte, schalte sie ein", "Bitte, "+on+" oder "+off, "Bitte, "+on+"?",
+                        "Bitte, schalte Beispielsteckdose nicht ein"):
+            self.assertEqual((await self.preview(invalid))["status"],"unresolved")
+        # The shorter normalized sentence cannot hide a different spoken target.
+        self.rows[self.player].aliases=("Beispielsteckdose ein bitte",)
+        text=on+" bitte"
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.assertIn("nicht eindeutig, freigegeben oder verfügbar",await self.say(text))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_sonos_spoken_percentage_and_volume_status(self):
+        await self.confirm_action("Bitte, stelle Beispielradio auf 35%","media_player","volume_set",self.player,
+                                  volume_level=0.35)
+        self.native.reset_mock()
+        text="Wie laut ist Beispielradio?"
+        self.assertEqual((await self.preview(text))["status"],"read_only")
+        self.assertIn("35 Prozent",await self.say(text))
+        self.states[self.player].attributes["is_volume_muted"]=True
+        self.assertIn("Stummgeschaltet",await self.say(text))
+        self.states[self.player].attributes["volume_level"]=1.2
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.states[self.player].attributes["volume_level"]=0.35
+        self.states[self.player].attributes["group_members"].append("media_player.other")
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.native.assert_not_called()
+
+    async def test_household_timer_with_polite_variants_and_named_status(self):
+        await self.confirm_action("Bitte, starte Beispieltimer für fünf Minuten","timer","start",
+                                  self.timer,duration="0:05:00")
+        self.assertIn("5 Min.",await self.say("Wie lange läuft Beispieltimer, bitte?"))
+        await self.confirm_action("Pausiere Beispieltimer bitte","timer","pause",self.timer)
+        await self.confirm_action("Bitte setze Beispieltimer fort","timer","start",self.timer)
+        await self.confirm_action("Stoppe Beispieltimer, bitte","timer","cancel",self.timer)
+        self.assertIn("inaktiv",await self.say("Wie lange läuft Beispieltimer?"))

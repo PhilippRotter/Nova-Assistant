@@ -155,3 +155,31 @@ Für die spätere Abnahme genügen ein Lichtwunsch, eine gültige und eine grupp
 Beispiel: Ein registrierter Alias „Seitliches Licht Beispielraum“ kann als „das seitliche Licht im Beispielraum“ gesprochen werden. Nova prüft dazu den geordneten Namen, die grammatische Endung und den eindeutig benannten, im Registry-Eintrag zugeordneten Raum, bevor es ähnlich klingende oder umgestellte Varianten bewertet. Ein zweites gleich gut benanntes Einzel- oder Gruppenziel bleibt mehrdeutig. Zur Ausführung gilt weiterhin die reguläre Bestätigung mit anschließender Prüfung der Gruppenmitglieder und Registry-Bindungen.
 
 Falls die Vorschau mit dem vollständigen, unverwechselbaren Gruppennamen weiterhin ablehnt, zuerst das aktive Lichtprofil für den tatsächlichen Assist-Benutzer und seine Katalogbindung prüfen. Anschließend die aktuelle Registry-Bindung und effektive Raumzuordnung der Gruppe und der Mitglieder mit den freigegebenen Einträgen vergleichen. Ein bloß abweichender Fingerabdruck wird ausdrücklich abgelehnt. Eine überholte Freigabe darf erst nach Sichtprüfung der Entitäten und Gruppenmitglieder neu bestätigt werden.
+
+### Gerätepaket für die Alltagserprobung (0.1.50)
+
+- **Steckdose**. Das Testlabor prüft „Schalte Beispielsteckdose ein“, „Schalte Beispielsteckdose aus“ oder die separat freizugebende Frage „Ist Beispielsteckdose eingeschaltet?“ (**switch_status**). Reine Statusfreigaben benötigen nur eine native Lesefreigabe. Für Ein und Aus sind die jeweilige Regel, die Steuerfreigabe und eine Bestätigung nötig.
+- **Einzelner Sonos-Player**. Vorhandene Start-, Pause- und Lautstärkevorlagen bleiben verfügbar. Zusätzlich kann neben „Spielt Beispielradio?“ auch „Wie laut ist Beispielradio?“ (**media_volume_status**) separat als Leseregel freigegeben werden. Die Antwort nennt den gemeldeten Lautstärkewert und bei bekanntem Zustand die Stummschaltung. Fortsetzen unter einer eigenen Vorlage sowie Titel vor/zurück bleiben Simulationen. Der Sonos-Transport läuft über den Koordinator und der bekannte Gruppenstand kann sich verzögert aktualisieren. [HA-Sonos-Gruppenauflösung](https://github.com/home-assistant/core/blob/dev/homeassistant/components/sonos/speaker.py)
+- **Spracheingabe**. „Bitte, schalte Beispielsteckdose ein“, „Schalte bitte Beispielsteckdose ein“ und „Schalte Beispielsteckdose ein, bitte“ können dieselbe freigegebene Vorlage nutzen. Zahlen wie „35 Prozent“, „35 %“ und „35%“ sind für eine deutsche Sonos-Prozentvorlage gleichwertig. Weitere Formulierungen wie „Mach Beispielsteckdose an“ sind eigene vollständige Vorlagen je Operation. Nova prüft das tatsächlich gesprochene Ziel zusätzlich zur Vorlage. Unklare Ziele, Gruppen, Negationen und mehrteilige Befehle bekommen keine Steuerbestätigung.
+- **Haushaltstimer**. Den aus Abschnitt 5.6 vorgesehenen neuen Helfer einzeln auswählen. Für Start, Pause, Fortsetzen und Abbruch separate Befehlsregeln anlegen. Für Status und Restzeit kann dieselbe Leseregel mehrere vollständige Fragevorlagen nutzen, etwa „Wie lange läuft Haushaltstimer?“ und „Wie ist der Status von Haushaltstimer?“. Die bestehende Timer-Laufbindung gilt auch mit höflichen Satzrändern.
+
+Sobald Helfer und Lautsprecherauswahl separat genehmigt sind, kann die Ablaufautomation in Home Assistant folgende Form haben. Die Namen sind ausschließlich Beispiele. Die Ereignisfilterung muss auf den neu angelegten Helfer zeigen. Die Ansage verwendet eine zuvor ausgewählte lokale TTS-Entität und genau einen zuvor ausgewählten Lautsprecher. [HA Timer](https://www.home-assistant.io/integrations/timer/), [HA TTS](https://www.home-assistant.io/integrations/tts/)
+
+```yaml
+alias: Hörbarer Ablauf des Beispiel-Haushaltstimers
+triggers:
+  - trigger: event
+    event_type: timer.finished
+    event_data:
+      entity_id: timer.beispiel_haushalt
+actions:
+  - action: tts.speak
+    target:
+      entity_id: tts.beispiel_lokale_stimme
+    data:
+      media_player_entity_id: media_player.beispiel_ansage
+      message: Der Haushaltstimer ist abgelaufen.
+mode: single
+```
+
+Bei der späteren Abnahme zuerst je eine Statuslesung und einen Steuerbefehl pro freigegebenem Einzelgerät im Testlabor prüfen. Für den neuen Haushaltstimer danach getrennt einen Ablauf mit Ansage und einen Abbruch ohne Ansage prüfen. Ladezeitlimit-Timer sind von dieser Einrichtung ausgeschlossen. Thermostat-Zielwerte bleiben Simulation.

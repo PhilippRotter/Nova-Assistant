@@ -1,9 +1,12 @@
 # Änderungsprotokoll
 
-## 0.1.50 – Raumqualifizierte Lichtnamen
+## 0.1.50 – Gerätebefehle und raumqualifizierte Lichtnamen
 
 - Nova erkennt geordnete Lichtnamen mit ausdrücklich genanntem, eindeutigem Registry-Raum auch mit üblichen Raumpräpositionen und gebeugten Adjektiven. Der Raum muss der tatsächlichen Entitäts- oder Gerätezuordnung entsprechen.
 - Gleichwertige Ziele bleiben mehrdeutig, einschließlich deaktivierter und nicht freigegebener Entitäten. Der Raum erzeugt keine Gruppenfreigabe. Grammatische Treffer verlangen weiterhin Bestätigung. Gruppenmitglieder, Registry-Bindungen und Einschaltfreigabe werden vor der Ausführung geprüft.
+- Neue Leseregeln für den gemeldeten Steckdosenstatus und die eingestellte Sonos-Lautstärke. Die Lesefreigabe erlaubt keine Steuerung. Gruppen, nicht verfügbare oder als angenommen markierte Lesewerte werden abgelehnt.
+- Exakte Gerätevorlagen erlauben „Bitte“ am Satzrand oder direkt nach einem unterstützten Befehlsverb. Sonos-Prozentvorlagen verstehen auch Prozentzeichen. Das tatsächlich gesprochene Ziel wird zusätzlich zur Vorlage geprüft, Mehrdeutigkeiten bleiben gesperrt.
+- Der Haushaltstimer-Ablauf ist durchgehend mit synthetischen Geräten geprüft. Die Vorbereitung einer lokalen Ablaufansage ist dokumentiert.
 
 ## 0.1.49 – Phase 5.6: Geräteabläufe und Helligkeitswünsche
 
