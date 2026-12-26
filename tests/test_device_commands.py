@@ -8,7 +8,7 @@ package=types.ModuleType("nova_device_commands_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
 from nova_device_commands_test import device_commands as commands
-from nova_device_commands_test.approvals import ApprovalError, DEVICE_COMMAND_GUARD, SCHEMA, device_command_granted, parse_catalog
+from nova_device_commands_test.approvals import ApprovalError, DEVICE_COMMAND_GUARD, RELAY_COMMAND_GUARD, SCHEMA, device_command_granted, parse_catalog
 from nova_device_commands_test.confirmation import Pending
 from nova_device_commands_test.const import DEFAULTS
 from nova_device_commands_test.core import Invalid, parse_rules
@@ -84,6 +84,38 @@ class DeviceCommandsTest(unittest.TestCase):
         self.assertIsNone(pending.pop((key[0],"other",key[2])))
         self.assertEqual(pending.pop(key),(self.rules[2],5))
         self.assertIsNone(pending.pop(key))
+
+
+    def test_scoped_operations_cannot_cross_device_types(self):
+        for operation,entity in (("relay_on","cover.fixture"),("vacuum_start","switch.fixture"),
+                                 ("shopping_complete","calendar.fixture"),("tv_status","climate.fixture"),
+                                 ("cover_open_preview","switch.fixture"),("switch_status","light.fixture")):
+            with self.subTest(operation=operation),self.assertRaises(Invalid):
+                parse_rules([rule("wrong_type",operation,entity,"Schalte Beispiel ein")])
+
+    def test_relay_guard_never_reinterprets_existing_grants(self):
+        raw=rule("relay","relay_on","switch.fixture","Schalte Beispielrelais ein")
+        relay=parse_rules([raw])[0]
+        row={"area":"fixture","permission":"control"}
+        catalog={"schema":SCHEMA,"status":"active","default_permission":"none",
+                 "entity_permissions":{"switch.fixture":row}}
+        options={**DEFAULTS,"approval_catalog":catalog,"device_commands_enabled":True}
+        for guard in ("",DEVICE_COMMAND_GUARD,"protected_fixture"):
+            row["implementation_guard"]=guard
+            self.assertFalse(device_command_granted(options,relay))
+        row["implementation_guard"]=RELAY_COMMAND_GUARD
+        self.assertTrue(device_command_granted(options,relay))
+        self.assertFalse(device_command_granted(options,self.rules[0]))
+        row["permission"]="read"
+        self.assertFalse(device_command_granted(options,relay))
+
+    def test_preview_only_operations_cannot_open_confirmation(self):
+        key=("fixture-user","fixture-session","fixture-device")
+        for op,eid in (("button_preview","button.fixture"),("cover_close_preview","cover.fixture"),
+                      ("number_preview","number.fixture"),("media_resume","media_player.fixture")):
+            parsed=parse_rules([rule("preview",op,eid,"Schalte Beispiel ein")])[0]
+            with self.subTest(operation=op),self.assertRaises(Invalid):
+                Pending().set(key,parsed,None,device_command=True)
 
 
 class DeviceRegistryTest(unittest.IsolatedAsyncioTestCase):

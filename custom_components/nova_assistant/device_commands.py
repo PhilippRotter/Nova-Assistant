@@ -8,10 +8,12 @@ import re
 from .approvals import ApprovalError, parse_catalog
 from .const import DEFAULTS
 from .core import (
-    CONTROL_OPS, DEVICE_COMMAND_OPS, DEVICE_PREVIEW_OPS, DEVICE_READ_DOMAINS, SWITCH_OPS,
+    CONTROL_OPS, DEVICE_COMMAND_OPS, DEVICE_PREVIEW_OPS, DEVICE_READ_DOMAINS, DEVICE_TYPE_PREVIEWS,
+    SWITCH_OPS, RELAY_OPS, SHOPPING_OPS, VACUUM_OPS,
     Rule, command_matches, confirmation_answer, exact_read, explicit_control, looks_like_read_command,
 )
 from .data_quality import age_seconds, timestamp
+from .device_types import has_feature, shopping_matches, type_preview, vacuum_review
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -26,13 +28,15 @@ _PERCENT_UNITS = frozenset({"prozent","percent","%"})
 _MULTI_OR_IMPLICIT = re.compile(
     r"\b(?:und|and|dann|then|oder|or|alle|all|beide|both|kein\w*|nicht|not|ohne|without|weder)\b|[;?!\n]"
 )
-_NUMERIC = frozenset({"volume","timer_start","climate_setpoint_preview"})
+_NUMERIC = frozenset({"volume","timer_start","climate_setpoint_preview","number_preview"})
+_TEXT_SLOTS = {**dict.fromkeys(SHOPPING_OPS|{"select_preview"},"{text}"),"time_preview":"{time}"}
 _CELSIUS_UNITS = frozenset({"grad","grad celsius","°c","celsius"})
 _TRACK_OPS = frozenset({"media_next_track","media_previous_track"})
-_TARGET_DOMAINS = frozenset({"switch","light","media_player","timer","climate"})
+_TARGET_DOMAINS = frozenset({"switch","light","media_player","timer","climate","todo","vacuum",
+                             "select","number","time","button","cover"})
 _GENERIC_NAMES = frozenset((
     "ein aus an on off sie es it them der die das den dem the bitte please "
-    "timer licht light steckdose outlet switch radio sonos lautsprecher speaker player musik music medien media thermostat thermometers"
+    "timer licht light steckdose outlet switch radio sonos lautsprecher speaker player musik music medien media thermostat thermometers sauger staubsauger vacuum liste list taste button relais"
 ).split())
 
 
@@ -43,20 +47,21 @@ class AmbiguousCommand(ApprovalError):
 @dataclass(frozen=True)
 class Match:
     rule: Rule
-    value: int | float | None
+    value: int | float | str | None
     template: str = ""
     spoken: str = field(default="",compare=False)
 
 
 @dataclass(frozen=True)
 class Review:
-    value: int | float | None
+    value: int | float | str | None
     policy: bytes
     label: str
-    timer_state: tuple | None
+    state_stamp: tuple | None
     template: str
     reading: tuple[str, str] | None = None
     spoken: str = ""
+    item_uid: str | None = None
 
 
 def _polite_phrase(phrase):
@@ -69,6 +74,23 @@ def _polite_phrase(phrase):
 
 def _matches_template(text, rule, template):
     template=_polite_phrase(frame(template))
+    if rule.operation in _TEXT_SLOTS:
+        placeholder=_TEXT_SLOTS[rule.operation]
+        if template.count(placeholder)!=1:
+            return ()
+        value_pattern=(r"([0-9]{2}:[0-9]{2}(?::[0-9]{2})?)" if placeholder=="{time}"
+                       else r"([\w][\w -]{0,79})")
+        match=re.fullmatch(re.escape(template).replace(re.escape(placeholder),value_pattern),text)
+        return (match[1].strip(),) if match else ()
+    if rule.operation=="number_preview":
+        slot=r"([0-9]{1,5}(?:[.,][0-9]{1,2})?)"
+        if template.count("{value}")!=1:
+            return ()
+        if rule.unit and not re.match(r" "+re.escape(frame(rule.unit))+r"(?!\w)",
+                                      template.partition("{value}")[2]):
+            return ()
+        match=re.fullmatch(re.escape(template).replace(re.escape("{value}"),slot),text)
+        return (Decimal(match[1].replace(",",".")),) if match else ()
     if rule.operation not in _NUMERIC:
         return (None,) if text==template else ()
     units={"volume":_PERCENT_UNITS,"climate_setpoint_preview":_CELSIUS_UNITS}.get(rule.operation)
@@ -106,15 +128,16 @@ def candidates(text, rules):
         if rule.operation not in DEVICE_COMMAND_OPS:
             continue
         if rule.operation in DEVICE_READ_DOMAINS:
-            if looks_like_read_command(text) or looks_like_read_command(phrase):
+            if (looks_like_read_command(text) or looks_like_read_command(phrase)
+                    or explicit_control(phrase,scoped=True)):
                 continue
-        elif "?" in text or not explicit_control(phrase):
+        elif "?" in text or not explicit_control(phrase,scoped=True):
             continue
         if rule.operation not in _NUMERIC and _MULTI_OR_IMPLICIT.search(phrase):
             continue
         for template in rule.commands:
             for value in _matches_template(phrase,rule,template):
-                value=float(value) if value is not None else None
+                value=float(value) if isinstance(value,(Decimal,int)) else value
                 # Equivalent wording within one rule does not name another action.
                 matches.setdefault((rule,value),Match(rule,value,template,spoken))
     # Other control rules participate in collisions, but stay on their existing path.
@@ -125,7 +148,9 @@ def candidates(text, rules):
 
 
 def _valid_value(rule, value):
-    if rule.operation=="climate_setpoint_preview":
+    if rule.operation in _TEXT_SLOTS:
+        return isinstance(value,str) and 1<=len(value)<=80 and value.isprintable()
+    if rule.operation in {"climate_setpoint_preview","number_preview"}:
         return type(value) in (int,float) and isfinite(value)
     if rule.operation=="volume":
         return type(value) in (int,float) and 0<=value<=100
@@ -155,6 +180,12 @@ def _climate_reading(hass, state, operation, value):
     unit=getattr(getattr(getattr(hass,"config",None),"units",None),"temperature_unit",None)
     if unit not in {"°C","°F"}:
         raise ApprovalError("Thermostat temperature unit unavailable")
+    if operation=="climate_status":
+        statuses={"off":("Aus","Off"),"heat":("Heizen","Heating mode"),"cool":("Kühlen","Cooling mode"),
+                  "heat_cool":("Heizen oder kühlen","Heating or cooling"),"auto":("Automatik","Automatic")}
+        if state.state not in statuses:
+            raise ApprovalError("Thermostat mode unavailable")
+        return tuple(label+"." for label in statuses[state.state])
     if operation=="climate_temperature":
         current=attrs.get("current_temperature")
         if type(current) not in (int,float) or not isfinite(current):
@@ -205,11 +236,13 @@ async def review(hass, entry, context, options, match):
     domain=eid.split(".",1)[0]
     grant=parse_catalog(options["approval_catalog"]).entries[eid]
     attrs=state.attributes
-    if any(key in attrs for key in ("entity_id","members")):
+    if any(key in attrs for key in ("entity_id","members")) or ("group_members" in attrs and domain!="media_player"):
         raise ApprovalError("Device groups require separate review")
-    if rule.operation in DEVICE_READ_DOMAINS and attrs.get("assumed_state") is True:
+    if attrs.get("assumed_state") is True and rule.operation in (
+            DEVICE_READ_DOMAINS.keys() | RELAY_OPS | VACUUM_OPS.keys()):
         raise ApprovalError("Device state is assumed")
-    timer_state=None
+    state_stamp=None
+    item_uid=None
     reading=None
     if domain=="timer":
         if row.platform!="timer" or state.state not in {"idle","active","paused"}:
@@ -230,24 +263,46 @@ async def review(hass, entry, context, options, match):
                 de,en=("Pausiert","Paused") if state.state=="paused" else ("Läuft","Running")
                 minutes,seconds=divmod(remaining,60)
                 reading=(f"{de}, noch {minutes} Min. {seconds} Sek.",f"{en}, {minutes} min {seconds} sec remaining.")
-        if "group_members" in attrs:
-            raise ApprovalError("Individual timer required")
-        timer_state=(state.state,state.last_changed,attrs.get("finishes_at"),attrs.get("remaining"))
+        state_stamp=(state.state,state.last_changed,attrs.get("finishes_at"),attrs.get("remaining"))
+    elif domain=="todo":
+        if row.platform!="shopping_list":
+            raise ApprovalError("Local shopping list required")
+        if rule.operation=="shopping_status":
+            text=state.state
+            if not isinstance(text,str) or not re.fullmatch(r"[0-9]{1,5}",text):
+                raise ApprovalError("Shopping count unavailable")
+            reading=(f"Offene Einkäufe: {text}.",f"Open shopping items: {text}.")
     else:
         device=dr.async_get(hass).async_get(row.device_id) if row.device_id else None
         if not device or (row.area_id or device.area_id)!=grant.area:
             raise ApprovalError("Device area changed")
         if domain=="switch":
-            if (row.platform not in _SWITCH_PLATFORMS
-                    or attrs.get("device_class")!="outlet" or state.state not in {"on","off"}
-                    or "group_members" in attrs):
-                raise ApprovalError("Direct outlet required")
-            if rule.operation=="switch_status":
+            relay=rule.operation in RELAY_OPS | {"relay_status"}
+            supported=({"shelly","mqtt"} if relay else _SWITCH_PLATFORMS)
+            expected_class={"switch","outlet",None} if relay else {"outlet"}
+            if (row.platform not in supported or attrs.get("device_class") not in expected_class
+                    or state.state not in {"on","off"}):
+                raise ApprovalError("Reviewed direct switch required")
+            if relay and rule.operation in RELAY_OPS:
+                if any(({**item.data,**item.options}).get("entity_id")==eid
+                       for item in hass.config_entries.async_entries("switch_as_x")):
+                    raise ApprovalError("Relay also belongs to a switch-as-x wrapper")
+                state_stamp=(state.state,state.last_changed)
+            if rule.operation in {"switch_status","relay_status"}:
                 reading=("Eingeschaltet.","On.") if state.state=="on" else ("Ausgeschaltet.","Off.")
         elif domain=="media_player":
-            if row.platform!="sonos" or attrs.get("group_members") not in ([eid],(eid,)):
+            members=attrs.get("group_members")
+            if rule.operation=="tv_status":
+                if (row.platform not in {"cast","sony_bravia"} or attrs.get("device_class")!="tv"
+                        or members not in (None,[eid],(eid,)) or state.state not in
+                        {"on","off","idle","playing","paused","buffering","standby"}):
+                    raise ApprovalError("Known TV state required")
+                de={"on":"Ein","off":"Aus","idle":"Bereit","playing":"Spielt","paused":"Pausiert",
+                    "buffering":"Puffert","standby":"Bereitschaft"}
+                reading=(de[state.state]+".",state.state.capitalize()+".")
+            elif row.platform!="sonos" or members not in ([eid],(eid,)):
                 raise ApprovalError("Standalone Sonos required")
-            if rule.operation=="media_status":
+            elif rule.operation=="media_status":
                 statuses={"playing":("Spielt.","Playing."),"paused":("Pausiert.","Paused."),
                           "idle":("Keine Wiedergabe.","Idle."),"buffering":("Puffert.","Buffering.")}
                 reading=statuses.get(state.state)
@@ -282,8 +337,15 @@ async def review(hass, entry, context, options, match):
                         "media_next_track":("Nächster Titel.","Next track."),
                         "media_previous_track":("Vorheriger Titel.","Previous track."),
                     }[rule.operation]
+        elif domain=="vacuum":
+            reading=vacuum_review(row,state,rule.operation)
+            state_stamp=(state.state,state.last_changed)
+        elif rule.operation in DEVICE_TYPE_PREVIEWS:
+            if row.platform in {"group","template"}:
+                raise ApprovalError("Individual device required for simulation")
+            reading=type_preview(state,rule.operation,value,rule.unit)
         else:
-            if ("group_members" in attrs or row.platform=="group"
+            if (row.platform=="group"
                     or (row.platform in {"template","generic_thermostat"} and rule.operation in DEVICE_PREVIEW_OPS)):
                 raise ApprovalError("Individual thermostat required")
             reading=_climate_reading(hass,state,rule.operation,value)
@@ -302,24 +364,44 @@ async def review(hass, entry, context, options, match):
         if live.entity_id not in names and live.entity_id.split(".",1)[0] in _TARGET_DOMAINS and 1<=len(live.name)<=120:
             names[live.entity_id]=(live.name,)
     try:
-        target=identify_target(match.template.replace("{value}",""),names,
+        label_template=re.sub(r"\{(?:value|text|time)\}","",match.template)
+        target=identify_target(label_template,names,
                                ignored=_GENERIC_NAMES,exact_only=True)
         spoken_target=identify_target(match.spoken,names,ignored=_GENERIC_NAMES,exact_only=True) if match.spoken else target
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
     if target is None or spoken_target is None or target.entity!=eid or spoken_target.entity!=eid:
         raise ApprovalError("Explicit unique device name required")
-    if rule.operation in SWITCH_OPS:
+    if rule.operation in SWITCH_OPS | RELAY_OPS:
         start,end=target.span
         tokens=words(match.template)
         action=set(tokens[:start]+tokens[end:])
         on=bool(action & {"an","ein","on","einschalten"})
         off=bool(action & {"aus","off","ausschalten"})
-        if on==off or on!=(rule.operation=="switch_on"):
+        if on==off or on!=rule.operation.endswith("_on"):
             raise ApprovalError("Explicit outlet direction required")
 
+    if rule.operation in SHOPPING_OPS:
+        from homeassistant.components.todo import TodoListEntityFeature
+
+        feature=TodoListEntityFeature.CREATE_TODO_ITEM if rule.operation=="shopping_add" else TodoListEntityFeature.UPDATE_TODO_ITEM
+        if not has_feature(state,feature):
+            raise ApprovalError("Shopping list capability unavailable")
+        matches=await shopping_matches(hass,context,eid,value)
+        if (rule.operation=="shopping_add" and matches) or (rule.operation=="shopping_complete" and len(matches)!=1):
+            raise ApprovalError("Shopping item already open or not unique")
+        if (not await allowed(hass,context,rule,options,device_command=True)
+                or {**DEFAULTS,**entry.data,**entry.options}!=options
+                or getattr(entry.state,"value",None)!="loaded"):
+            raise ApprovalError("Shopping list permission changed")
+        current=hass.states.get(eid)
+        if (current is not state or current.state in {"unknown","unavailable"}
+                or not has_feature(current,feature)):
+            raise ApprovalError("Shopping list state changed")
+        item_uid=matches[0] if matches else None
+
     policy=hashlib.sha256(repr(options).encode()).digest()
-    return Review(value,policy,state.name,timer_state,match.template,reading,match.spoken)
+    return Review(value,policy,state.name,state_stamp,match.template,reading,match.spoken,item_uid)
 
 async def preview(hass, entry, context, options, rules, text):
     """Run the Test Lab review without arming confirmation or dispatching."""

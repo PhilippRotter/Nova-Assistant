@@ -6,7 +6,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.util import dt as dt_util
 from datetime import date, timedelta, timezone
 from decimal import Decimal
-from .core import CONTROL_OPS, CONFIRMABLE_OPS, SWITCH_OPS, SCOPED_ONLY_OPS, DEVICE_COMMAND_OPS, Invalid, calculate, command_matches
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, SWITCH_OPS, RELAY_OPS, VACUUM_OPS, SCOPED_ONLY_OPS, DEVICE_COMMAND_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 from .frigate_auth import auth_ready
 from .approvals import legacy_read_allowed, device_command_granted
@@ -115,8 +115,8 @@ async def execute_native_device(hass, context, rule, value, language, *, already
     eid=rule.entities[0]
     domain=eid.split(".",1)[0]
     data={"entity_id":eid}
-    if op in SWITCH_OPS:
-        target=op.removeprefix("switch_")
+    if op in SWITCH_OPS | RELAY_OPS:
+        target=op.rsplit("_",1)[1]
         service="turn_"+target
         verify=lambda s: s.state==target
     elif op in {"media_play","media_pause"}:
@@ -127,6 +127,10 @@ async def execute_native_device(hass, context, rule, value, language, *, already
         service="pause" if op=="timer_pause" else "start"
         target="paused" if op=="timer_pause" else "active"
         verify=lambda s: s.state==target
+    elif op in VACUUM_OPS:
+        service=VACUUM_OPS[op]
+        states={"vacuum_start":{"cleaning"},"vacuum_pause":{"paused"},"vacuum_dock":{"returning","docked"}}
+        verify=lambda s: s.state in states[op]
     elif op=="volume":
         service="volume_set"
         data["volume_level"]=value/100

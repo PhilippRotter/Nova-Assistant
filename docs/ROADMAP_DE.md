@@ -46,3 +46,6 @@ Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappe
 - Phase 5.6: Paket 0.1.49 – zusammenhängende Geräteabläufe, höfliche absolute Lichtwünsche, Timer-Pause und -Fortsetzung, Restzeit und Gerätestatus sowie Simulationen für Titelwechsel und Solltemperatur. Ein separat freizugebender Haushaltstimer mit hörbarem Ablauf ist vorbereitet. [Abnahme](PHASE5_LANGUAGE_DE.md#56-geräteabläufe-und-haushaltstimer-0149).
 
 - Phase 5.6: Paket 0.1.50 – geordnete Lichtnamen mit ausdrücklich genanntem Registry-Raum und sicherer Gruppenabgrenzung.
+
+
+- Phase 5.7: Paket 0.1.51 – kataloggebundene Einzelrelais, Saugroboter, lokale Einkaufsliste, weitere Gerätezustände, geprüfte Typsimulationen und gezielte Raumbindung für bestehende Leserechte. [Gerätematrix und Abnahmekatalog](PHASE5_DEVICE_ACCEPTANCE_DE.md).

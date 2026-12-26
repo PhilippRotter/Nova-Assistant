@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
 from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS, DEVICE_READ_DOMAINS
-from .approvals import DEVICE_COMMAND_GUARD, device_command_granted
+from .approvals import NATIVE_GUARDS, device_command_granted
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
@@ -59,6 +59,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_approval_draft_clear)
     websocket_api.async_register_command(hass,ws_dynamic_preview)
     websocket_api.async_register_command(hass,ws_approval_active_get)
+    websocket_api.async_register_command(hass,ws_read_area_rebind)
     websocket_api.async_register_command(hass,ws_approval_activate)
     websocket_api.async_register_command(hass,ws_approval_suspend)
     websocket_api.async_register_command(hass,ws_approval_revoke)
@@ -582,7 +583,7 @@ async def ws_approval_preview(hass, connection, message):
         "catalog_status": catalog.status,
         "read": sum(a.permission == "read" for a in catalog.entries.values()),
         "control": sum(a.permission == "control" for a in catalog.entries.values()),
-        "native_device_commands": sum(a.guard == DEVICE_COMMAND_GUARD for a in catalog.entries.values()),
+        "native_device_commands": sum(a.guard in NATIVE_GUARDS for a in catalog.entries.values()),
         "native_device_routes": [{"route":r.id,"operation":r.operation,"target":r.entities[0]} for r in rules
                                  if device_command_granted({**profile_options(entry),"approval_catalog":active,
                                                             "device_commands_enabled":True},r)],
@@ -742,6 +743,38 @@ async def ws_device_command_preview(hass,connection,message):
     connection.send_result(message["id"],result)
 
 
+@websocket_api.websocket_command({
+    "type":"nova_assistant/read_area_rebind",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=3,max=255)),
+    vol.Optional("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Optional("confirm"):vol.In(["REBIND_EXISTING_READ_AREA"]),
+})
+@websocket_api.async_response
+async def ws_read_area_rebind(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry is None:
+        return
+    from .approval_activation import commit_read_area_rebind, read_rebind_review
+    from .approvals import ApprovalError
+
+    eid=message["entity_id"]
+    expected=message.get("expected_review")
+    confirm=message.get("confirm")
+    try:
+        if expected and confirm:
+            active=commit_read_area_rebind(hass,entry,eid,connection.user,expected)
+            result={"status":"rebound","active_sha256":active}
+        elif not expected and not confirm:
+            review,_=read_rebind_review(hass,entry,eid,connection.user)
+            result={"status":"reviewed","review_sha256":review}
+        else:
+            raise ApprovalError("Exact reviewed confirmation required")
+    except ApprovalError:
+        connection.send_error(message["id"],"rebind_rejected","Read identity, approved room or lighting proof unavailable")
+        return
+    connection.send_result(message["id"],result)
+
+
 def catalog_status(options):
     raw=options.get("approval_catalog")
     if raw is None:
@@ -750,7 +783,7 @@ def catalog_status(options):
     if not rows:
         return "suspended"
     if options.get("device_commands_enabled") is True and any(
-            row.get("implementation_guard")==DEVICE_COMMAND_GUARD for row in rows.values()):
+            row.get("implementation_guard") in NATIVE_GUARDS for row in rows.values()):
         return "active_device_commands"
     return "active_read_only"
 

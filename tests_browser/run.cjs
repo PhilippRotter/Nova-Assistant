@@ -41,6 +41,11 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/approval_active_get')return {status:'legacy',sha256:null,allow_control:false};
       if(msg.type==='nova_assistant/approval_activate'){window.activeCall=msg;return {status:'active_read_only',sha256:'c'.repeat(64)};}
       if(msg.type==='nova_assistant/approval_suspend'){window.suspendCall=msg;return {status:'suspended',sha256:'d'.repeat(64)};}
+      if(msg.type==='nova_assistant/read_area_rebind'){
+        (window.roomCalls??=[]).push(msg);
+        return msg.confirm?{status:'rebound',active_sha256:'e'.repeat(64)}
+                          :{status:'reviewed',review_sha256:'f'.repeat(64)};
+      }
       if(msg.type==='nova_assistant/approval_suggestions')return {total:1,rows:[{entity_id:'sensor.new_example',label:'Example new',area:'room',area_name:'Example room',platform:'template',permission:'none'}]};
       if(msg.type==='nova_assistant/approval_draft_clear'){window.approvalClear=msg;return {revision:'2'.repeat(32),catalog:null};}
       if(msg.type==='nova_assistant/clear_diagnostics')return {};
@@ -64,7 +69,13 @@ const path=require('node:path');
   await expert.fill(JSON.stringify([{id:'sensor_test',label:'Leistung',operation:'read',entities:['sensor.test']}]));
   await page.getByRole('button',{name:'Einfacher Modus'}).click();
   await page.getByRole('tab',{name:'Testlabor',exact:true}).click();
-  await page.getByText('Gerätebefehl simulieren',{exact:true}).click();
+  await page.getByText('Abnahmekatalog für Einzelgeräte',{exact:true}).click();
+  await page.getByText('Saugroboter und Einkauf',{exact:true}).click();
+  await page.getByRole('button',{name:'Starte Beispielsauger',exact:true}).click();
+  assert.equal(await page.getByLabel('Gerätebefehl',{exact:true}).inputValue(),'Starte Beispielsauger');
+  assert.equal(await page.evaluate(()=>window.devicePreview),undefined);
+
+  await page.getByText('Gerätebefehl simulieren',{exact:true}).waitFor();
   await page.getByLabel('Gerätebefehl',{exact:true}).fill('Starte Beispieltimer für fünf Minuten');
   await page.getByRole('button',{name:'Befehl prüfen',exact:true}).click();
   await page.getByText('Bestätigung erforderlich. Simuliert · Beispieltimer · timer_start · 5',{exact:true}).waitFor();
@@ -194,6 +205,26 @@ const path=require('node:path');
   await page.getByRole('button',{name:'Alle Katalogrechte sofort sperren',exact:true}).click();
   await page.getByText('Alle Katalogrechte gesperrt',{exact:true}).waitFor();
   assert.equal(await page.evaluate(()=>window.suspendCall.expected_active),'c'.repeat(64));
+  await page.getByText('Raum einer bestehenden Lesefreigabe nachtragen',{exact:true}).click();
+  const roomEntity=page.getByLabel('Genau eine Lese-Entitäts-ID',{exact:true});
+  const applyRoom=page.getByRole('button',{name:'Geprüfte Lesebindung übernehmen',exact:true});
+  const reviewRoom=page.getByRole('button',{name:'Raumbindung prüfen',exact:true});
+  await roomEntity.fill('sensor.example');
+  assert.equal(await applyRoom.isEnabled(),false);
+  await reviewRoom.click();
+  await page.getByText('Identität und vorhandene Freigaben geprüft',{exact:true}).waitFor();
+  await roomEntity.fill('sensor.other_example');
+  assert.equal(await applyRoom.isEnabled(),false);
+  await roomEntity.fill('sensor.example');
+  await reviewRoom.click();
+  await applyRoom.waitFor();
+  page.once('dialog',d=>d.accept());
+  await applyRoom.click();
+  await page.getByText('Lesebindung übernommen',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.roomCalls.at(-1)),{
+    type:'nova_assistant/read_area_rebind',entity_id:'sensor.example',
+    expected_review:'f'.repeat(64),confirm:'REBIND_EXISTING_READ_AREA'
+  });
   await page.getByText('Neue Entitäten aus der Registry',{exact:true}).click();
   await page.getByLabel('Registry-Suche',{exact:true}).fill('Example');
   await page.getByRole('button',{name:'Vorschläge suchen',exact:true}).click();

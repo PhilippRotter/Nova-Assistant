@@ -1,0 +1,44 @@
+# Gerätepaket und Abnahmekatalog 0.1.51
+
+Der aktive Katalog ist die einzige Quelle für Nova-Gerätefreigaben. Eine neue Vorlage braucht einen bereits direkt freigegebenen Eintrag und passende HA-Benutzerrechte. „Steuerung“ in der Matrix bezeichnet den technisch verfügbaren Pfad nach separater Prüfung und Freigabe.
+
+## Funktionsmatrix
+
+| Gerätetyp | Lesen | Steuerung nach Einzelreview | Simulation und Grenzen |
+|---|---|---|---|
+| Leuchte und geprüfte Lichtgruppe | Vorhandene Abfragen und Vorschauen | Bestehende Lichtprofile und Mitgliedsprüfung | Änderungen an Raum, Gruppenmitglied oder Registry-Bindung können die Ausführung sperren. |
+| Steckdose | Gemeldetes Ein/Aus | Bestätigtes Ein/Aus einer geprüften Steckdose | Benötigt die bereits vorgeschriebene Geräteklasse. Kein Gruppenzugriff. |
+| Einzelnes Lichtrelais | Gemeldetes Ein/Aus über **relay_status** | **relay_on**, **relay_off** für einzeln geprüften Shelly- oder MQTT-Registry-Eintrag | Nur mit eigener Grenze **nova_reviewed_light_relay_v1** auf diesem bestehenden Eintrag, gebundenem Bereich und eindeutiger Vorlage. Die Grenze dokumentiert die Prüfung der tatsächlich angeschlossenen Leuchte. Kein generischer MQTT-Pfad und keine Umetikettierung als Steckdose. Die Steuerung sperrt Relais, deren Quelle zugleich in Switch-as-X konfiguriert ist. |
+| Thermostat | Isttemperatur und **climate_status** für den gemeldeten Modus | Keine neue Heizungssteuerung | Einzelner Celsius-Sollwert mit Gerätefeature, Bereich und Schrittweite. Keine Modusänderung, kein Heizstab. |
+| Sonos | Wiedergabestatus, eingestellte Lautstärke | Bestehende Einzelplayer-Vorlagen für Wiedergabe, Pause und Lautstärke | Eigene Fortsetzen-Vorlage und Titelwechsel bleiben Simulation. Eine verlässlich frische Gruppenzuordnung ist über den vorhandenen HA-Zustand nicht garantiert. |
+| Cast/TV, Sony-TV | **tv_status** für registriertes Einzelgerät mit TV-Geräteklasse und bekannter Cast- oder Bravia-Integration. Sonstige freigegebene Zustände über bestehende Leseregeln. | Keine neue TV-, Quellen- oder Mediensteuerung | Keine Streams, Gruppenausführung oder Inhaltsauswahl. |
+| Saugroboter | **vacuum_status** | **vacuum_start**, **vacuum_pause**, **vacuum_dock** bei geprüfter Einzelentität | Start nur aus bereit/angedockt, Pause nur während Reinigung, Rückkehr nur aus bereit, pausiert oder reinigend. HA-Feature, Zustand und Identität werden nach Einmalbestätigung erneut geprüft. Keine Raumkarten, Zeitpläne oder Geräteparameter. |
+| Einkaufsliste | Bestehendes **list**, zusätzlich **shopping_status** für die offene Anzahl | **shopping_add**, **shopping_complete** für eine ausdrücklich freigegebene lokale HA-Einkaufsliste | Genau ein Eintrag und eine Bestätigung. Abhaken nur bei eindeutigem offenem Titel. Die bestätigte UID darf sich bis zur Bestätigung nicht ändern. Keine Löschung, Sammelaktion oder Ausführung auf anderen Listen. |
+| Sonstige To-do-Listen, Kalender und Wetter | Bestehende Listen-, Kalender- und Wetterabfragen | Keine neue Bearbeitung | Lesepfade können keine Mutation auslösen. |
+| Sensoren, Binärsensoren, Helper, Wasserheizer | Bestehende skalare Leseregeln, freigegebene Attribute, Zeit- und Qualitätsgrenzen | Keine neue Steuerung | Keine Schätzung bei unbekanntem Wert. |
+| Select | Bestehende freigegebene Zustandsregeln | Keine neue Ausführung | **select_preview** prüft genau eine von HA gemeldete Option. |
+| Number | Bestehende freigegebene Zustandsregeln | Keine neue Ausführung | **number_preview** prüft Zahlenwert, Einheit, Minimum, Maximum und Schritt. Kein Ladeplan-Sollwert. |
+| Time | Bestehende freigegebene Zustandsregeln | Keine neue Ausführung | **time_preview** akzeptiert eine gültige Uhrzeit im Format HH:MM oder HH:MM:SS. Keine Ladeplan-Zeit. |
+| Button | Kein allgemeiner Lesezugriff auf Tasteneffekte | Keine Druckausführung | **button_preview** setzt einen bekannten Einzelzustand voraus. Tasten mit Sondergrenze bleiben gesperrt. |
+| Cover und Tor | Bestehende freigegebene Zustandsregeln | Keine neue Ausführung | **cover_open_preview** und **cover_close_preview** prüfen Einzelabdeckung und HA-Feature. Sondergeschütztes Tor bleibt gesperrt. |
+| Lüftung, Geschirrspüler, Ladeplanung, kritische Verbraucher | Nur die bereits dafür genehmigten Leseregeln | Keine neuen Schreibpfade | Sondergrenzen bleiben auch für neue Vorlagen verbindlich. |
+| Kamera und Frigate | Bestehender begrenzter Ereignis-Lesepfad und dessen Objekt-/Kameragrenzen | Keine Kamera-, PTZ- oder Alarmsteuerung | Kein Bild-, Stream- oder Identitätszugriff. |
+| Timer | Bestehende Restzeitvorlage nur bei explizit freigegebenem Haushaltstimer | Bestehendes Starten, Pausieren, Fortsetzen und Abbrechen nur mit eigener Freigabe | In dieser Runde wird kein Haushaltstimer eingerichtet oder freigegeben. Tests verwenden ausschließlich synthetische Timer. Andere Timer werden nicht einbezogen. |
+
+Neue Aktionen nutzen vollständige Vorlagen, etwa „Schalte Beispielrelais ein“, „Starte Beispielsauger“, „Füge {text} zu Beispielliste hinzu“, „Stelle Beispielauswahl auf {text}“ und „Stelle Beispielzeit auf {time}“. Angaben und Namen werden lokal geprüft. Ein gekürzter Befehl ohne eindeutiges Ziel, eine Negation oder ein nicht zur Freigabe passender Eintrag löst keine Aktion aus. [HA Vacuum](https://www.home-assistant.io/integrations/vacuum/), [HA To-do](https://www.home-assistant.io/integrations/todo/), [HA Number](https://www.home-assistant.io/integrations/number/)
+
+## Raum einer bestehenden Lese-Identität nachtragen
+
+1. Die aktuell genehmigte Zuordnung der konkreten Lese-Entität prüfen. Nur wenn sie in HA zuvor effektiv keinem Raum zugeordnet war, den bereits im aktiven Katalog genehmigten Raum in HA zuweisen. Wenn das Gerät den effektiven Raum vererbt, eine Entitätszuordnung verwenden, damit andere Entitäten desselben Geräts unverändert bleiben. Die Änderung separat genehmigen und jeweils nur eine Entität bearbeiten.
+2. In **Freigaben → Aktiven Lesekatalog verwalten → Raum einer bestehenden Lesefreigabe nachtragen** die Entitäts-ID eingeben und prüfen. Nova verlangt die bisherige Bindung, wie sie sich mit unveränderter Registry-ID, Plattform, Unique-ID, Config-Entry-ID und Geräte-ID für den fehlenden effektiven Raum reproduzieren lässt. Akzeptiert wird nur der tatsächliche bereits genehmigte neue Raum. Steuerrechte, Gruppenmitglieder und Abhängigkeiten von Steuerregeln sind ausgeschlossen.
+3. Die geprüfte Bindung ausdrücklich übernehmen. Nova ändert genau diesen Binding-Eintrag. Es übernimmt nur nachgewiesen unveränderte Lichtprofile und Wrapper in die neue Katalog-Prüfsumme, prüft deren Ziel- und Quellenbindungen sowie Mitgliedschaften und verwirft alte Bestätigungen. Bei laufender Aktion wird die Übernahme abgelehnt.
+4. Bei fehlendem Nachweis oder abweichender Identität den alten HA-Raum wiederherstellen und die aktive Leseregel prüfen. Ist eine erneute Katalogaktivierung nötig, vorher die erlaubten Lichtoperationen pro Profil und die Wrapper im lokalen Admin-Panel dokumentieren. Danach die unveränderten Entitäten im Katalog prüfen und die betreffenden Profile und Wrapper gezielt manuell wieder freigeben.
+
+## Abnahme in einer Sitzung
+
+Im **Testlabor → Abnahmekatalog für Einzelgeräte** lassen sich synthetische Beispielsätze ins Vorschaufeld einsetzen. Erst **Befehl prüfen** führt die Vorschau aus. Eigene Gerätebezeichnungen bleiben lokal. Für übrige Lesemodule die vorhandene Textvorschau verwenden.
+
+1. **Lesen zuerst.** Je eine freigegebene Messung, Lampenstatus, Steckdosen- oder Relaisstatus, TV- oder Sonosstatus, Thermostat, Einkaufsliste und einen vorhandenen Kalender-/Wetterfall prüfen. Vier typische Modulzustände aus Helper, Wasserheizer, Select und Kamera/Frigate anhand bestehender Leseprofile ergänzen. Eine unverfügbare Entität darf keinen geschätzten Wert liefern.
+2. **Simulation.** Einen Einzelthermostat mit passendem und schrittwidrigem Wert, einen gruppierten Sonos-Player, eine bekannte und unbekannte Select-Option, einen grenzwidrigen Number-Wert, eine falsche Uhrzeit sowie eine Taste und eine Abdeckung prüfen. Sondergeschützte Kategorien ausschließlich auf Ablehnung prüfen. Nach der Simulation gibt es keine offene Bestätigung.
+3. **Bestätigungsgrenze.** Ein eindeutiges und ein mehrdeutiges Lichtziel, eine Steckdose oder ein einzeln freigegebenes Lichtrelais, Saugroboter und lokalen Einkauf mit „Nein“ abschließen. Negation, fremden Dialog, doppelte Antwort und veränderte Gruppe oder Rechte abdecken. Erst nach späterer eigener Freigabe reale sichere Aktionen auswählen.
+4. **Regression.** Gruppenlicht mit Raumbezug, ausgeschaltete Gruppe ohne Einschaltrecht, Temperatur und gestriger Durchschnitt, Timerablauf ausschließlich mit synthetischem Helfer sowie alter versus neuer Fingerabdruck bei einer synthetischen Raumkorrektur. Danach nur Fehlerfälle in die Nacharbeitsliste übernehmen.

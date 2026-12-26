@@ -20,15 +20,25 @@ from .frigate_profiles import compile_profiles, profile_request_safe
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 SWITCH_OPS = frozenset({"switch_on","switch_off"})
+RELAY_OPS = frozenset({"relay_on","relay_off"})
+VACUUM_OPS = {"vacuum_start":"start","vacuum_pause":"pause","vacuum_dock":"return_to_base"}
+SHOPPING_OPS = frozenset({"shopping_add","shopping_complete"})
+DEVICE_TYPE_PREVIEWS = {
+    "select_preview":"select","number_preview":"number","time_preview":"time",
+    "button_preview":"button","cover_open_preview":"cover","cover_close_preview":"cover",
+}
 DEVICE_CHANGE_DOMAINS = {
     "media_resume":"media_player","media_next_track":"media_player","media_previous_track":"media_player",
     "timer_pause":"timer","timer_resume":"timer",
+    **dict.fromkeys(RELAY_OPS,"switch"), **dict.fromkeys(VACUUM_OPS,"vacuum"),
+    **dict.fromkeys(SHOPPING_OPS,"todo"), **DEVICE_TYPE_PREVIEWS,
 }
 DEVICE_READ_DOMAINS = {
     "switch_status":"switch","media_status":"media_player","media_volume_status":"media_player",
-    "timer_remaining":"timer","climate_temperature":"climate",
+    "timer_remaining":"timer","climate_temperature":"climate","climate_status":"climate",
+    "relay_status":"switch","vacuum_status":"vacuum","shopping_status":"todo","tv_status":"media_player",
 }
-DEVICE_PREVIEW_OPS = frozenset({"climate_setpoint_preview","media_resume","media_next_track","media_previous_track"})
+DEVICE_PREVIEW_OPS = frozenset({"climate_setpoint_preview","media_resume","media_next_track","media_previous_track"}) | DEVICE_TYPE_PREVIEWS.keys()
 SCOPED_ONLY_OPS = SWITCH_OPS | DEVICE_CHANGE_DOMAINS.keys() | DEVICE_READ_DOMAINS.keys() | DEVICE_PREVIEW_OPS
 DEVICE_COMMAND_OPS = SCOPED_ONLY_OPS | {"volume","media_play","media_pause","timer_start","timer_cancel"}
 OPS = DEVICE_COMMAND_OPS | {"read","sum","balance","forecast","list","events","on","off","brightness",
@@ -150,8 +160,10 @@ def parse_rules(raw):
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
             raise Invalid("Choose one to five entities")
         domains=READ_DOMAINS | MODULE_EXTRA_DOMAINS if module else READ_DOMAINS
-        if op in SWITCH_OPS or op=="switch_status":
-            domains={"switch"}
+        if op in DEVICE_READ_DOMAINS:
+            domains={DEVICE_READ_DOMAINS[op]}
+        elif op in CONTROL_DOMAINS and op in SCOPED_ONLY_OPS:
+            domains=CONTROL_DOMAINS[op]
         if any(not isinstance(e,str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in domains for e in entities):
             raise Invalid("Unsupported entity")
         if len(set(entities)) != len(entities):
@@ -373,12 +385,13 @@ def looks_like_read_command(text):
         return bool(re.search(r"\b(?:"+verbs+r"|stellen|schalten|setzen|dimmen|ändern|hinzufügen|starten|stoppen|pausieren|beenden|erhöhen|senken|öffnen|schließen|löschen|aktivieren|deaktivieren|einschalten|ausschalten|entfernen|turn|set|switch|add|play)\b",t))
     return False
 
-def explicit_control(text):
+def explicit_control(text, *, scoped=False):
     """Conservative guard, not a proof of semantic correctness."""
     t = text.casefold().strip()
     if "?" in t or re.search(r"\b(nicht|don't|do not|never|ob|whether|if|wenn|würde|könnte)\b",t):
         return False
-    return looks_like_control(t)
+    return looks_like_control(t) or (scoped and bool(
+        re.match(r"(?:fahre|schicke|erledige|markiere|drücke|öffne|schließe)\b",t)))
 
 def command_matches(text, rule, value):
     """Match an explicitly approved whole command, with one optional numeric slot.

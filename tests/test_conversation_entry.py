@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 package=ModuleType("nova_conversation_entry_test")
 package.__path__=[str(Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
-from nova_conversation_entry_test.approvals import DEVICE_COMMAND_GUARD, SCHEMA
+from nova_conversation_entry_test.approvals import ApprovalError, DEVICE_COMMAND_GUARD, RELAY_COMMAND_GUARD, SCHEMA
 from nova_conversation_entry_test.const import DEFAULTS
 from nova_conversation_entry_test.provider import Ollama
 
@@ -94,6 +94,10 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                "homeassistant.components.conversation.chat_log":NS(AssistantContent=NS),
                "homeassistant.components.media_player":NS(MediaPlayerEntityFeature=NS(PLAY=1,PAUSE=2,VOLUME_SET=4,NEXT_TRACK=8,PREVIOUS_TRACK=16)),
                "homeassistant.components.climate":NS(ClimateEntityFeature=NS(TARGET_TEMPERATURE=1)),
+               "homeassistant.components.vacuum":NS(VacuumEntityFeature=NS(START=1,PAUSE=2,RETURN_TO_BASE=4)),
+               "homeassistant.components.todo":NS(TodoListEntityFeature=NS(CREATE_TODO_ITEM=1,UPDATE_TODO_ITEM=2)),
+               "homeassistant.components.cover":NS(CoverEntityFeature=NS(OPEN=1,CLOSE=2)),
+               "homeassistant.exceptions":NS(HomeAssistantError=type("HomeAssistantError",(Exception,),{})),
                "homeassistant.helpers":helpers,
                "homeassistant.util":NS(dt=NS(now=lambda:self.now,utcnow=lambda:self.now,as_local=lambda value:value)),
                "homeassistant.auth.permissions.const":NS(POLICY_READ="read",POLICY_CONTROL="control"),
@@ -139,8 +143,22 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.recorder=recorder.start()
         self.addCleanup(recorder.stop)
 
-    async def service(self,domain,action,data,*,blocking,context):
+    async def service(self,domain,action,data,*,blocking,context,return_response=False):
         eid=data["entity_id"]
+        if domain=="todo":
+            if action=="get_items":
+                return {eid:{"items":[dict(item) for item in self.items if item["status"]==data["status"]]}}
+            if action=="add_item":
+                self.items.append({"summary":data["item"],"uid":"fixture-added","status":"needs_action"})
+            elif action=="update_item":
+                next(item for item in self.items if item["uid"]==data["item"])["status"]=data["status"]
+            else:
+                raise AssertionError(action)
+            self.states[eid].state=str(sum(item["status"]=="needs_action" for item in self.items))
+            return
+        if domain=="vacuum":
+            self.states[eid].state={"start":"cleaning","pause":"paused","return_to_base":"returning"}[action]
+            return
         if domain=="light":
             for target in eid if isinstance(eid,list) else [eid]:
                 state=self.states[target]
@@ -596,3 +614,286 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         await self.confirm_action("Bitte setze Beispieltimer fort","timer","start",self.timer)
         await self.confirm_action("Stoppe Beispieltimer, bitte","timer","cancel",self.timer)
         self.assertIn("inaktiv",await self.say("Wie lange läuft Beispieltimer?"))
+
+    def add_scoped_fixture(self,eid,name,platform,state,attributes,*,permission="control",guard=DEVICE_COMMAND_GUARD):
+        binding=import_module(package.__name__+".approval_activation").binding
+        self.rows[eid]=NS(entity_id=eid,id=eid,unique_id=eid,name=name,original_name=name,device_id="fixture-device",
+                          area_id="fixture",platform=platform,disabled_by=None,aliases=(),config_entry_id=None)
+        self.states[eid]=NS(entity_id=eid,name=name,state=state,attributes=attributes,
+                            last_changed=self.now,last_updated=self.now)
+        self.options["approval_catalog"]["entity_permissions"][eid]={"area":"fixture","permission":permission,
+                                                                      "implementation_guard":guard}
+        self.options["approval_registry_bindings"][eid]=binding(self.hass,eid)
+
+    def add_rule(self,eid,operation,phrase,**params):
+        self.options["rules"].append(dict(id=operation,label=self.states[eid].name,entities=[eid],
+                                          operation=operation,commands=[phrase],**params))
+
+    async def test_relay_is_separate_from_outlet_and_requires_its_own_scope(self):
+        for platform in ("shelly","mqtt"):
+            with self.subTest(platform=platform):
+                eid=f"switch.fixture_{platform}"
+                label="Beispielrelais"
+                self.add_scoped_fixture(eid,label,platform,"off",{},guard=RELAY_COMMAND_GUARD)
+                self.add_rule(eid,"relay_on",f"Schalte {label} ein")
+                self.add_rule(eid,"relay_off",f"Schalte {label} aus")
+                self.add_rule(eid,"relay_status",f"Ist {label} eingeschaltet?")
+                self.native.reset_mock()
+                self.assertIn("Ausgeschaltet",await self.say(f"Ist {label} eingeschaltet?"))
+                self.native.assert_not_called()
+                await self.confirm_action(f"Schalte {label} ein","switch","turn_on",eid)
+                await self.confirm_action(f"Schalte {label} aus","switch","turn_off",eid)
+                self.native.reset_mock()
+                self.assertTrue((await self.say(f"Schalte {label} ein")).endswith("?"))
+                self.options["approval_catalog"]["entity_permissions"][eid]["implementation_guard"]="protected_fixture"
+                self.assertIn("nicht sicher",await self.say("Ja"))
+                self.assertEqual((await self.preview(f"Schalte {label} aus"))["status"],"rejected")
+                self.native.assert_not_called()
+                self.options["rules"]=[r for r in self.options["rules"] if eid not in r["entities"]]
+                self.rows.pop(eid)
+                self.states.pop(eid)
+
+    async def test_relay_confirmation_rejects_new_wrapper_for_same_source(self):
+        eid="switch.fixture_relay"
+        self.add_scoped_fixture(eid,"Beispielrelais","shelly","off",{},guard=RELAY_COMMAND_GUARD)
+        text="Schalte Beispielrelais ein"
+        self.add_rule(eid,"relay_on",text)
+        self.assertTrue((await self.say(text)).endswith("?"))
+        wrapper=NS(data={"entity_id":eid},options={})
+        self.hass.config_entries.async_entries=lambda domain: (
+            [wrapper] if domain=="switch_as_x" else [self.entry])
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.native.assert_not_called()
+
+    async def test_native_vacuum_sequence_and_feature_change(self):
+        eid="vacuum.fixture_robot"
+        self.add_scoped_fixture(eid,"Beispielsauger","roborock","docked",{"supported_features":7})
+        for op,text in (("vacuum_status","Was meldet Beispielsauger?"),("vacuum_start","Starte Beispielsauger"),
+                        ("vacuum_pause","Pausiere Beispielsauger"),("vacuum_dock","Schicke Beispielsauger zur Station")):
+            self.add_rule(eid,op,text)
+        self.assertIn("Ladestation",await self.say("Was meldet Beispielsauger?"))
+        self.native.assert_not_called()
+        await self.confirm_action("Starte Beispielsauger","vacuum","start",eid)
+        await self.confirm_action("Pausiere Beispielsauger","vacuum","pause",eid)
+        self.native.reset_mock()
+        self.assertTrue((await self.say("Schicke Beispielsauger zur Station")).endswith("?"))
+        self.states[eid].attributes["supported_features"]=3
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.native.assert_not_called()
+        self.states[eid].attributes["supported_features"]=7
+        await self.confirm_action("Schicke Beispielsauger zur Station","vacuum","return_to_base",eid)
+        self.native.reset_mock()
+        self.assertEqual((await self.preview("Starte Beispielsauger"))["status"],"rejected")
+        self.assertEqual((await self.preview("Starte alle Sauger"))["status"],"unresolved")
+        self.native.assert_not_called()
+
+    def shopping_fixture(self):
+        eid="todo.fixture_shop"
+        self.add_scoped_fixture(eid,"Beispielliste","shopping_list","0",{"supported_features":3})
+        self.items=[]
+        self.add_rule(eid,"shopping_status","Wie viele Einkäufe sind auf Beispielliste offen?")
+        self.add_rule(eid,"shopping_add","Füge {text} zu Beispielliste hinzu")
+        self.add_rule(eid,"shopping_complete","Erledige {text} auf Beispielliste")
+        return eid
+
+    async def test_shopping_add_read_and_complete_use_one_confirmed_uid(self):
+        eid=self.shopping_fixture()
+        self.assertIn("Offene Einkäufe: 0",await self.say("Wie viele Einkäufe sind auf Beispielliste offen?"))
+        self.native.assert_not_called()
+        self.assertEqual((await self.preview("Füge Äpfel zu Beispielliste hinzu"))["status"],"confirmation_required")
+        self.assertTrue((await self.say("Füge Äpfel zu Beispielliste hinzu")).endswith("?"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+        self.assertIn("bestätigt",await self.say("Ja"))
+        self.assertEqual((await self.preview("Füge Äpfel zu Beispielliste hinzu"))["status"],"rejected")
+        self.assertTrue((await self.say("Erledige Äpfel auf Beispielliste")).endswith("?"))
+        self.assertIn("bestätigt",await self.say("Ja"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        writes=[call.args for call in self.native.await_args_list if call.args[1]!="get_items"]
+        self.assertEqual(writes,[("todo","add_item",{"entity_id":eid,"item":"äpfel"}),
+                                 ("todo","update_item",{"entity_id":eid,"item":"fixture-added","status":"completed"})])
+        self.assertEqual(self.items[0]["status"],"completed")
+
+    async def test_shopping_rejects_duplicate_replaced_or_revoked_item(self):
+        eid=self.shopping_fixture()
+        self.items=[{"summary":"Äpfel","uid":"fixture-one","status":"needs_action"},
+                    {"summary":"ÄPFEL","uid":"fixture-two","status":"needs_action"}]
+        text="Erledige Äpfel auf Beispielliste"
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.items.pop()
+        self.assertTrue((await self.say(text)).endswith("?"))
+        self.items[0]["uid"]="fixture-replaced"
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.assertTrue((await self.say(text)).endswith("?"))
+        self.denied.add((eid,"control"))
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.assertEqual((await self.preview("Erledige alle Einkäufe auf Beispielliste"))["status"],"unresolved")
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+
+    async def test_shopping_rechecks_capability_after_list_read(self):
+        eid=self.shopping_fixture()
+        self.assertTrue((await self.say("Füge Äpfel zu Beispielliste hinzu")).endswith("?"))
+
+        async def read_with_capability_change(*args,**kwargs):
+            result=await self.service(*args,**kwargs)
+            self.states[eid].attributes["supported_features"]=2
+            return result
+
+        self.native.side_effect=read_with_capability_change
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+
+    async def test_device_preview_types_validate_values_without_opening_confirmation(self):
+        cases=(
+            ("select.fixture","Beispielauswahl","warm",{"options":["warm","kalt"]},"select_preview",
+             "Stelle Beispielauswahl auf {text}","Stelle Beispielauswahl auf warm","Stelle Beispielauswahl auf grün",{}),
+            ("number.fixture","Beispielregler","10",{"min":0,"max":100,"step":5,"unit_of_measurement":"Prozent"},
+             "number_preview","Stelle Beispielregler auf {value} Prozent","Stelle Beispielregler auf 20 Prozent",
+             "Stelle Beispielregler auf 22 Prozent",{"unit":"Prozent"}),
+            ("time.fixture","Beispielzeit","19:00:00",{},"time_preview","Stelle Beispielzeit auf {time}",
+             "Stelle Beispielzeit auf 18:30","Stelle Beispielzeit auf 24:00",{}),
+            ("button.fixture","Beispieltaste",self.now.isoformat(),{},"button_preview","Drücke Beispieltaste",
+             "Drücke Beispieltaste","Drücke alle Beispieltasten",{}),
+            ("cover.fixture","Beispielrollo","closed",{"supported_features":1},"cover_open_preview","Öffne Beispielrollo",
+             "Öffne Beispielrollo","Öffne alle Beispielrollos",{}),
+        )
+        for eid,label,state,attrs,op,template,ok,bad,params in cases:
+            with self.subTest(operation=op):
+                self.add_scoped_fixture(eid,label,"demo",state,attrs)
+                self.add_rule(eid,op,template,**params)
+                self.assertEqual((await self.preview(ok))["status"],"simulation_only")
+                self.assertIn("Simulation",await self.say(ok))
+                self.assertIn("keine offene",await self.say("Ja"))
+                self.assertIn((await self.preview(bad))["status"],{"rejected","unresolved"})
+                self.options["approval_catalog"]["entity_permissions"][eid]["implementation_guard"]="protected_fixture"
+                self.assertEqual((await self.preview(ok))["status"],"rejected")
+        self.native.assert_not_called()
+
+    async def test_tv_and_thermostat_status_are_read_only(self):
+        eid="media_player.fixture_tv"
+        self.add_scoped_fixture(eid,"Beispiel-TV","cast","off",{"device_class":"tv"},permission="read")
+        self.add_rule(eid,"tv_status","Ist Beispiel-TV eingeschaltet?")
+        self.add_rule(self.climate,"climate_status","Welchen Modus hat Beispielthermostat?")
+        self.assertIn("Aus",await self.say("Ist Beispiel-TV eingeschaltet?"))
+        self.assertIn("Heizen",await self.say("Welchen Modus hat Beispielthermostat?"))
+        self.states[eid].attributes["group_members"]=[eid,"media_player.other"]
+        self.assertEqual((await self.preview("Ist Beispiel-TV eingeschaltet?"))["status"],"rejected")
+        self.native.assert_not_called()
+
+    def prepare_moved_read_fixture(self):
+        activation=import_module(package.__name__+".approval_activation")
+        self.rows[self.temp].area_id=None
+        self.options["approval_registry_bindings"][self.temp]=activation.binding(self.hass,self.temp)
+        self.rows[self.temp].area_id="fixture"
+        self.hass.config_entries.async_update_entry=lambda entry,options:setattr(entry,"options",options)
+        return activation
+
+    async def test_read_area_rebind_keeps_lighting_entitlements_and_invalidates_pending(self):
+        activation=self.prepare_moved_read_fixture()
+        group,_,members=self.setup_light_group()
+        regular=import_module(package.__name__+".light_regular")
+        raw=self.options["approval_catalog"]
+        old_bindings=self.options["approval_registry_bindings"].copy()
+        old_profile=self.options[regular.KEY]
+        self.options[regular.PROFILES]={self.user.id:old_profile.copy()}
+        self.assertTrue((await self.say("Schalte Beispielsteckdose ein","outlet")).endswith("?"))
+        phrase="Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent."
+        self.assertTrue((await self.say(phrase)).endswith("?"))
+        review,preview=activation.read_rebind_review(self.hass,self.entry,self.temp,self.user)
+        self.assertIs(self.entry.options,self.options)
+        activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,review)
+        updated=self.entry.options
+        self.assertEqual(updated,preview)
+        self.assertEqual(updated["approval_catalog"],raw)
+        self.assertEqual({eid:fp for eid,fp in updated["approval_registry_bindings"].items() if eid!=self.temp},
+                         {eid:fp for eid,fp in old_bindings.items() if eid!=self.temp})
+        self.assertEqual(updated[regular.KEY]["targets"],old_profile["targets"])
+        self.assertEqual(updated[regular.KEY]["confirmation_required"],old_profile["confirmation_required"])
+        self.assertEqual(updated[regular.PROFILES][self.user.id],updated[regular.KEY])
+        self.assertIn("keine offene",await self.say("Ja","outlet"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertIn("21,4 °C",await self.say("Wie warm ist es im Beispielraum?"))
+        self.assertTrue((await self.say(phrase)).endswith("?"))
+        self.native.assert_not_called()
+
+    async def test_read_area_rebind_rejects_wrong_area_new_identity_control_and_stale_review(self):
+        activation=self.prepare_moved_read_fixture()
+        row=self.rows[self.temp]
+        raw=self.options["approval_catalog"]["entity_permissions"]
+        row.area_id="other-fixture"
+        with self.assertRaises(ApprovalError):
+            activation.read_rebind_review(self.hass,self.entry,self.temp,self.user)
+        row.area_id="fixture"
+        original=row.unique_id
+        row.unique_id="replacement-fixture"
+        with self.assertRaises(ApprovalError):
+            activation.read_rebind_review(self.hass,self.entry,self.temp,self.user)
+        row.unique_id=original
+        with self.assertRaises(ApprovalError):
+            activation.read_rebind_review(self.hass,self.entry,self.outlet,self.user)
+        review,_=activation.read_rebind_review(self.hass,self.entry,self.temp,self.user)
+        other=NS(**{**vars(self.user),"id":"other-fixture-admin"})
+        with self.assertRaises(ApprovalError):
+            activation.commit_read_area_rebind(self.hass,self.entry,self.temp,other,review)
+        other.is_admin=False
+        with self.assertRaises(ApprovalError):
+            activation.read_rebind_review(self.hass,self.entry,self.temp,other)
+        grant=raw.pop(self.temp)
+        with self.assertRaises(ApprovalError):
+            activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,review)
+        raw[self.temp]=grant
+        self.options["rules"][0]["label"]="Changed fixture"
+        with self.assertRaises(ApprovalError):
+            activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,review)
+        self.native.assert_not_called()
+
+    async def test_concurrent_shopping_confirmations_do_not_write_twice(self):
+        import asyncio
+        self.shopping_fixture()
+        command="Füge Äpfel zu Beispielliste hinzu"
+        self.assertTrue((await self.say(command,"first")).endswith("?"))
+        self.assertTrue((await self.say(command,"second")).endswith("?"))
+        entered,release=asyncio.Event(),asyncio.Event()
+        original=self.service
+
+        async def delayed(domain,action,data,**kwargs):
+            if action=="add_item":
+                entered.set()
+                await release.wait()
+            return await original(domain,action,data,**kwargs)
+
+        self.native.side_effect=delayed
+        first=asyncio.create_task(self.say("Ja","first"))
+        try:
+            await asyncio.wait_for(entered.wait(),1)
+            self.assertIn("nicht sicher",await self.say("Ja","second"))
+        finally:
+            release.set()
+            result=await first
+        self.assertIn("bestätigt",result)
+        self.assertEqual(len(self.items),1)
+
+    async def test_read_area_rebind_validates_and_reseals_wrapper_without_expanding_it(self):
+        activation=self.prepare_moved_read_fixture()
+        wrappers=import_module(package.__name__+".light_wrappers")
+        wrapper,source="light.fixture_wrapper","switch.fixture_wrapper_source"
+        self.add_scoped_fixture(wrapper,"Beispielwrapper","switch_as_x","off",{"supported_color_modes":["onoff"]},guard="")
+        self.add_scoped_fixture(source,"Beispielquellrelais","shelly","off",{},guard="")
+        self.rows[wrapper].config_entry_id="fixture-wrapper-config"
+        self.options["approval_registry_bindings"][wrapper]=activation.binding(self.hass,wrapper)
+        config=NS(domain="switch_as_x",state=NS(value="loaded"),data={"entity_id":source,"invert":False,
+                                                                     "target_domain":"light"},options={})
+        self.hass.config_entries.async_get_entry=lambda _:config
+        saved=wrappers.review(self.hass,self.options,self.user,wrapper)
+        self.options[wrappers.KEY]={wrapper:saved}
+        token,changed=activation.read_rebind_review(self.hass,self.entry,self.temp,self.user)
+        self.assertEqual({k:v for k,v in changed[wrappers.KEY][wrapper].items() if k!="catalog_sha256"},
+                         {k:v for k,v in saved.items() if k!="catalog_sha256"})
+        config.data["invert"]=True
+        with self.assertRaises(ApprovalError):
+            activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,token)
+        config.data["invert"]=False
+        activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,token)
+        self.assertEqual(wrappers.approved(self.hass,self.entry.options,self.user,wrapper),
+                         self.entry.options[wrappers.KEY][wrapper])
+        self.native.assert_not_called()

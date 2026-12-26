@@ -1,5 +1,13 @@
 # Änderungsprotokoll
 
+## 0.1.51 – Gerätepaket, Abnahmekatalog und lesende Raumkorrektur
+
+- Einzelne bereits freigegebene Lichtrelais erhalten einen eigenen Registry- und Raum-gebundenen Vorlagenpfad. Roboterreinigung, Pause und Rückkehr sowie gezieltes Hinzufügen und Abhaken auf der lokalen Einkaufsliste brauchen jeweils eine eigene Regel und eine Einmalbestätigung.
+- TV-, Thermostat- und Saugroboterstatus sowie offene Einkäufe sind separat lesbar. Select, Number, Time, Button und Cover haben typgeprüfte Simulationen. Sonos-Titelwechsel, Thermostat-Sollwerte und vorhandene Sondergrenzen bleiben abgesichert.
+- Der Abnahmekatalog enthält synthetische positive und negative Eingaben. Die gezielte Raumbindung erlaubt nach Admin-Vorschau genau eine bestehende, zuvor unzugeordnete Lese-Identität im bereits genehmigten Raum. Bestehende Licht- und Wrappernachweise werden vor einer Bindungsübernahme geprüft.
+
+[Gerätematrix und Abnahme](docs/PHASE5_DEVICE_ACCEPTANCE_DE.md)
+
 ## 0.1.50 – Gerätebefehle und raumqualifizierte Lichtnamen
 
 - Nova erkennt geordnete Lichtnamen mit ausdrücklich genanntem, eindeutigem Registry-Raum auch mit üblichen Raumpräpositionen und gebeugten Adjektiven. Der Raum muss der tatsächlichen Entitäts- oder Gerätezuordnung entsprechen.

@@ -315,7 +315,7 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
         select.disabled=busy;
-        if(/^(switch|media_player|timer|climate)\./.test(id)&&!item.group_members_expected?.length
+        if(/^(switch|media_player|timer|climate|vacuum|todo|select|number|time|button|cover)\./.test(id)&&!item.group_members_expected?.length
             &&(!item.implementation_guard||item.implementation_guard==='nova_device_commands_v1')){
           const scoped=item.implementation_guard==='nova_device_commands_v1';
           const stage=this.button(scoped?t('Native Befehlsfreigabe aus Entwurf entfernen','Remove native command scope from draft')
@@ -327,6 +327,19 @@ class NovaAssistantPanel extends HTMLElement {
             status.textContent=t('Geändert – erneut prüfen','Changed – review again');refreshRows();
           });
           stage.disabled=busy;row.append(stage);
+        }
+        if(id.startsWith('switch.')&&!item.group_members_expected?.length
+            &&(!item.implementation_guard||item.implementation_guard==='nova_reviewed_light_relay_v1')){
+          const staged=item.implementation_guard==='nova_reviewed_light_relay_v1';
+          const relay=this.button(staged?t('Lichtrelais-Grenze entfernen','Remove lighting relay scope')
+            :t('Geprüftes einzelnes Lichtrelais vormerken','Stage reviewed individual lighting relay'),()=>{
+            const raw=readEditor(),entry=raw.entity_permissions[id];
+            if(staged)delete entry.implementation_guard;
+            else entry.implementation_guard='nova_reviewed_light_relay_v1';
+            delete raw.areas;delete raw.counts;editor.value=JSON.stringify(raw,null,2);invalidate();
+            status.textContent=t('Geändert – erneut prüfen','Changed – review again');refreshRows();
+          });
+          relay.disabled=busy;row.append(relay);
         }
         if(id.startsWith('camera.')){
           const scope=this.node('details');scope.append(this.node('summary',t('Frigate-Ereignismetadaten (Entwurf)','Frigate event metadata (draft)')));
@@ -499,6 +512,34 @@ class NovaAssistantPanel extends HTMLElement {
         activationReview=null;revokeEntity.value='';activeStatus.textContent=t('Direktes Recht entzogen','Direct permission revoked');});
     });revoke.className='danger';
     activationBox.append(loadActive,reviewActivation,activate,suspend,revoke,activeStatus,activationOutput);
+    const rebindBox=this.node('details');
+    rebindBox.append(this.node('summary',t('Raum einer bestehenden Lesefreigabe nachtragen','Rebind room for an existing read grant')));
+    const roomEntity=this.field(rebindBox,t('Genau eine Lese-Entitäts-ID','One read entity ID'),'',()=>{});
+    const roomStatus=this.node('p');roomStatus.setAttribute('role','status');
+    let roomReview=null;
+    const reviewRoom=this.button(t('Raumbindung prüfen','Review room binding'),async()=>{
+      roomReview=null;applyRoom.disabled=true;
+      const entity=roomEntity.value.trim();
+      if(!entity)return;
+      try{
+        const r=await this._hass.callWS({type:'nova_assistant/read_area_rebind',entity_id:entity});
+        if(roomEntity.value.trim()!==entity||r.status!=='reviewed')return;
+        roomReview={entity_id:entity,expected_review:r.review_sha256};applyRoom.disabled=false;
+        roomStatus.textContent=t('Identität und vorhandene Freigaben geprüft','Identity and existing grants reviewed');
+      }catch{roomStatus.textContent=t('Raumbindung abgelehnt','Room binding rejected');}
+    });
+    const applyRoom=this.button(t('Geprüfte Lesebindung übernehmen','Apply reviewed read binding'),async()=>{
+      if(!roomReview||!confirm(t('Nur diese bestehende Lesebindung erneuern?','Update only this existing read binding?')))return;
+      const reviewed=roomReview;roomReview=null;applyRoom.disabled=true;
+      try{
+        await this._hass.callWS({type:'nova_assistant/read_area_rebind',...reviewed,confirm:'REBIND_EXISTING_READ_AREA'});
+        activeState=null;activationReview=null;sync();
+        roomStatus.textContent=t('Lesebindung übernommen','Read binding updated');
+      }catch{roomStatus.textContent=t('Raumbindung abgelehnt; erneut prüfen','Room binding rejected; review again');}
+    });
+    roomEntity.oninput=()=>{roomReview=null;applyRoom.disabled=true;};
+    applyRoom.disabled=true;rebindBox.append(reviewRoom,applyRoom,roomStatus);activationBox.append(rebindBox);
+
     function readEditor(){
       if(editor.value.length>4000000)throw Error('File too large');
       const raw=JSON.parse(editor.value);
@@ -578,17 +619,17 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       if(r.module&&r.operation==='read'&&!r.attribute&&!r.quality)this.field(card,t('Optionale deutsche Zustandsbezeichnungen (Rohwert | Text)','Optional German state labels (raw value | text)'),Object.entries(r.state_labels||{}).map(([k,v])=>k+' | '+v).join('\n'),v=>r.state_labels=Object.fromEntries(v.split('\n').map(l=>l.split('|').map(s=>s.trim())).filter(row=>row.length===2&&row[0]&&row[1])),'textarea');
       this.field(card,t('Modell-Aliasse (je Zeile)','Model aliases (one per line)'),(r.aliases||[]).join('\n'),v=>r.aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       this.field(card,t('Nur Schnellpfad – exakte Lesephrasen (je Zeile)','Fast path only – exact read phrases (one per line)'),(r.fast_aliases||[]).join('\n'),v=>r.fast_aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
-      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['switch_on',t('Steckdose ein','Outlet on')],['switch_off',t('Steckdose aus','Outlet off')],['switch_status',t('Steckdosenstatus','Outlet status')],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['media_resume',t('Sonos-Fortsetzen simulieren','Simulate Sonos resume')],['media_next_track',t('Nächster Titel simulieren','Simulate next track')],['media_previous_track',t('Vorheriger Titel simulieren','Simulate previous track')],['media_status',t('Sonos-Status','Sonos status')],['media_volume_status',t('Sonos-Lautstärke abfragen','Read Sonos volume')],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['timer_pause',t('Timer pausieren','Pause timer')],['timer_resume',t('Timer fortsetzen','Resume timer')],['timer_remaining',t('Timer-Restzeit','Timer time remaining')],['climate_temperature',t('Thermostat-Isttemperatur','Thermostat temperature')],['climate_setpoint_preview',t('Solltemperatur simulieren','Simulate setpoint')],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
+      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['switch_on',t('Steckdose ein','Outlet on')],['switch_off',t('Steckdose aus','Outlet off')],['switch_status',t('Steckdosenstatus','Outlet status')],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['media_resume',t('Sonos-Fortsetzen simulieren','Simulate Sonos resume')],['media_next_track',t('Nächster Titel simulieren','Simulate next track')],['media_previous_track',t('Vorheriger Titel simulieren','Simulate previous track')],['media_status',t('Sonos-Status','Sonos status')],['media_volume_status',t('Sonos-Lautstärke abfragen','Read Sonos volume')],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['timer_pause',t('Timer pausieren','Pause timer')],['timer_resume',t('Timer fortsetzen','Resume timer')],['timer_remaining',t('Timer-Restzeit','Timer time remaining')],['climate_temperature',t('Thermostat-Isttemperatur','Thermostat temperature')],['climate_setpoint_preview',t('Solltemperatur simulieren','Simulate setpoint')],['relay_on',t('Lichtrelais ein','Lighting relay on')],['relay_off',t('Lichtrelais aus','Lighting relay off')],['relay_status',t('Lichtrelaisstatus','Lighting relay status')],['tv_status',t('TV-Status','TV status')],['climate_status',t('Thermostatmodus lesen','Read thermostat mode')],['vacuum_status',t('Saugroboterstatus','Vacuum status')],['vacuum_start',t('Saugroboter starten','Start vacuum')],['vacuum_pause',t('Saugroboter pausieren','Pause vacuum')],['vacuum_dock',t('Zur Ladestation schicken','Dock vacuum')],['shopping_status',t('Offene Einkäufe zählen','Count open shopping items')],['shopping_add',t('Einkauf hinzufügen','Add shopping item')],['shopping_complete',t('Einkauf abhaken','Complete shopping item')],['select_preview',t('Option simulieren','Simulate option')],['number_preview',t('Zahl simulieren','Simulate number')],['time_preview',t('Uhrzeit simulieren','Simulate time')],['button_preview',t('Taste simulieren','Simulate button')],['cover_open_preview',t('Abdeckung öffnen simulieren','Simulate opening cover')],['cover_close_preview',t('Abdeckung schließen simulieren','Simulate closing cover')],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
       const sources=this.node('div');for(const [j,id] of (r.entities||[]).entries()){const list=choices.some(x=>x[0]===id)?choices:[[id,id],...choices];this.pick(sources,t('Datenquelle','Source')+' '+(j+1),list,id,v=>r.entities[j]=v);if(r.entities.length>1)sources.append(this.button('−',()=>{r.entities.splice(j,1);this.render();}));}
       if((r.entities||[]).length<5)sources.append(this.button(t('Quelle hinzufügen','Add source'),()=>{r.entities.push(catalog[0]?.id||'');this.render();}));card.append(sources);
       if(r.operation==='forecast')this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['tomorrow',t('Morgen','Tomorrow')]],r.period||'tomorrow',v=>r.period=v);
       if(r.operation==='events')this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['tomorrow',t('Morgen','Tomorrow')],['next24h','24 h'],['next7d',t('7 Tage','7 days')]],r.period||'next24h',v=>r.period=v);
       if(r.operation==='frigate_events'){this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['yesterday',t('Gestern','Yesterday')],['last24h','24 h']],r.period||'last24h',v=>r.period=v);this.field(card,t('Frigate-Kameraname (genau)','Frigate camera name (exact)'),r.camera_name||'',v=>r.camera_name=v);this.field(card,t('Objektklasse (optional)','Object label (optional)'),r.event_label||'',v=>r.event_label=v);}
       if(r.operation==='routine'){card.append(this.node('p',t('Nur explizit geprüfte Routinen. Erste Quelle = Szene/Skript, folgende Quellen = Prüfentitäten. Keine erneute Ausführung, wenn das Ziel bereits erreicht ist.','Only explicitly reviewed routines. First source = scene/script; following sources = verification entities. No repeat if target state is already met.')));this.field(card,t('Erwartete Zustände der Prüfentitäten (je Zeile)','Expected verification states (one per line)'),(r.verify_states||[]).join('\n'),v=>r.verify_states=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');}
-      if(['read','sum','balance','dim_relative','timer_start'].includes(r.operation)){this.field(card,t('Einheit (optional)','Unit (optional)'),r.unit||'',v=>r.unit=v);this.field(card,t('Faktor','Factor'),r.factor??1,v=>r.factor=v,'number');this.field(card,t('Nachkommastellen','Decimals'),r.decimals??1,v=>r.decimals=v,'number');}
+      if(['read','sum','balance','dim_relative','timer_start','number_preview'].includes(r.operation)){this.field(card,t('Einheit (optional)','Unit (optional)'),r.unit||'',v=>r.unit=v);this.field(card,t('Faktor','Factor'),r.factor??1,v=>r.factor=v,'number');this.field(card,t('Nachkommastellen','Decimals'),r.decimals??1,v=>r.decimals=v,'number');}
       if(['read','sum','balance'].includes(r.operation))this.field(card,t('Antwortvorlage (optional: {label}, {value}, {unit}, {timestamp})','Reply template (optional: {label}, {value}, {unit}, {timestamp})'),r.response_template||'',v=>r.response_template=v,'textarea');
       if(r.operation==='read')this.pick(card,t('Attribut','Attribute'),[['','State'],...['temperature','current_temperature','brightness','volume_level','humidity','battery_level','hvac_action','event_type'].map(x=>[x,x])],r.attribute||'',v=>r.attribute=v);
-      if(['on','off','switch_on','switch_off','switch_status','brightness','volume','temperature','dim_relative','media_play','media_pause','media_resume','media_next_track','media_previous_track','media_status','media_volume_status','timer_start','timer_cancel','timer_pause','timer_resume','timer_remaining','climate_temperature','climate_setpoint_preview','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge)','Approved commands (one per line; {value} for numbers, {text} for items)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
+      if(['on','off','switch_on','switch_off','switch_status','brightness','volume','temperature','dim_relative','media_play','media_pause','media_resume','media_next_track','media_previous_track','media_status','media_volume_status','timer_start','timer_cancel','timer_pause','timer_resume','timer_remaining','climate_temperature','climate_setpoint_preview','relay_on','relay_off','relay_status','tv_status','climate_status','vacuum_status','vacuum_start','vacuum_pause','vacuum_dock','shopping_status','shopping_add','shopping_complete','select_preview','number_preview','time_preview','button_preview','cover_open_preview','cover_close_preview','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge, {time} für Uhrzeiten)','Approved commands (one per line; {value} for numbers, {text} for items, {time} for times)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       const advanced=this.node('details');advanced.className='advanced';advanced.append(this.node('summary',t('Erweiterte Einstellungen','Advanced settings')));card.append(advanced);
       this.field(advanced,t('Maximales Zustandsalter in Sekunden (0 = aus)','Maximum state age in seconds (0 = off)'),r.max_age??0,v=>r.max_age=v,'number');
       this.field(advanced,t('Erlaubte HA-Benutzer-IDs (optional, je Zeile)','Allowed HA user IDs (optional, one per line)'),(r.users||[]).join('\n'),v=>r.users=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
@@ -619,6 +660,26 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       finally{devicePreview.disabled=false;}
     });
     deviceBox.append(devicePreview,deviceOutput);test.append(deviceBox);
+    const acceptance=this.node('details');
+    acceptance.append(this.node('summary',t('Abnahmekatalog für Einzelgeräte','Device acceptance catalogue')),
+      this.node('p',t('Beispiele einsetzen und auf einen bestätigten lokalen Namen anpassen. Die Auswahl sendet keinen Befehl.',
+        'Insert an example and adapt it to an approved local name. Selection sends no command.')));
+    const cases=[
+      [t('Steckdose und Lichtrelais','Outlet and lighting relay'),['Ist Beispielsteckdose eingeschaltet?','Schalte Beispielrelais ein','Schalte Beispielrelais nicht aus','Schalte alle Steckdosen aus']],
+      [t('Medien und Klima','Media and climate'),['Spielt Beispielradio?','Wie laut ist Beispielradio?','Wechsle beim Beispielradio zum nächsten Titel','Ist Beispiel-TV eingeschaltet?','Wie warm meldet Beispielthermostat?','Stelle Beispielthermostat auf 20,5 Grad']],
+      [t('Saugroboter und Einkauf','Vacuum and shopping'),['Was meldet Beispielsauger?','Starte Beispielsauger','Pausiere Beispielsauger','Schicke Beispielsauger zur Station','Wie viele Einkäufe sind auf Beispielliste offen?','Füge Äpfel zu Beispielliste hinzu','Erledige Äpfel auf Beispielliste']],
+      [t('Haushaltstimer','Household timer'),['Starte Beispieltimer für fünf Minuten','Wie lange läuft Beispieltimer?','Pausiere Beispieltimer','Setze Beispieltimer fort','Stoppe Beispieltimer','Ja']],
+      [t('Typsimulationen','Typed simulations'),['Stelle Beispielauswahl auf warm','Stelle Beispielregler auf 20 Prozent','Stelle Beispielzeit auf 18:30','Drücke Beispieltaste','Öffne Beispielrollo']],
+    ];
+    for(const [label,examples] of cases){
+      const group=this.node('details');group.append(this.node('summary',label));
+      for(const example of examples)group.append(this.button(example,()=>{
+        deviceBox.open=true;deviceInput.value=example;deviceInput.focus();
+      }));
+      acceptance.append(group);
+    }
+    test.append(acceptance);
+
     const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');const model=this.node('input');model.placeholder=t('Optional: Modellname','Optional: model name');const output=this.node('pre');
     const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,100)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,prompt_profile:profileA.value,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
     const discover=this.button(t('Installierte Modelle laden','Discover installed models'),async()=>{try{const result=await this._hass.callWS({type:'nova_assistant/models'});const list=this.node('datalist');list.id='nova-model-list';for(const name of result.models){const opt=this.node('option');opt.value=name;list.append(opt);}test.querySelector('#nova-model-list')?.remove();test.append(list);model.setAttribute('list',list.id);modelB.setAttribute('list',list.id);output.textContent=result.models.join(', ');}catch(e){output.textContent=e.message||'Error';}});

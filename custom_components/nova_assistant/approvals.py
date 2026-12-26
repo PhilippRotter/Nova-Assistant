@@ -12,7 +12,10 @@ import unicodedata
 from .frigate_scope import parse_frigate_guard
 
 DEVICE_COMMAND_GUARD = "nova_device_commands_v1"
-DEVICE_COMMAND_DOMAINS = frozenset({"switch","media_player","timer","climate"})
+RELAY_COMMAND_GUARD = "nova_reviewed_light_relay_v1"
+DEVICE_COMMAND_DOMAINS = frozenset({"switch","media_player","timer","climate","vacuum","todo",
+                                    "select","number","time","button","cover"})
+NATIVE_GUARDS = frozenset({DEVICE_COMMAND_GUARD,RELAY_COMMAND_GUARD})
 
 SCHEMA = "nova.phase3.approval_draft.v1"
 MAX_ENTITIES = 4096
@@ -104,6 +107,8 @@ def parse_catalog(raw: object) -> Catalog:
         if guard==DEVICE_COMMAND_GUARD and (
                 entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or members):
             raise ApprovalError("Invalid native device command scope")
+        if guard==RELAY_COMMAND_GUARD and (not entity.startswith("switch.") or members):
+            raise ApprovalError("Invalid individually reviewed lighting relay scope")
         primary = item.get("primary_measurement", "")
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
             raise ApprovalError("Invalid primary measurement")
@@ -158,7 +163,7 @@ def legacy_read_allowed(raw: object, rule) -> bool:
             if entry.guard.startswith("validate_freshness_and_validity"):
                 if not (rule.quality or rule.operand_quality):
                     return False
-            elif entry.guard and entry.guard!=DEVICE_COMMAND_GUARD and rule.operation not in ("events", "list"):
+            elif entry.guard and entry.guard not in NATIVE_GUARDS and rule.operation not in ("events", "list"):
                 return False
         return True
     except (ApprovalError, TypeError, AttributeError):
@@ -166,7 +171,7 @@ def legacy_read_allowed(raw: object, rule) -> bool:
 
 
 def device_command_granted(options, rule):
-    from .core import DEVICE_COMMAND_OPS, DEVICE_READ_DOMAINS
+    from .core import DEVICE_COMMAND_OPS, DEVICE_READ_DOMAINS, RELAY_OPS
     if (options["allow_control"] or options["allow_routines"] or options.get("device_commands_enabled") is not True
             or not rule.enabled or rule.operation not in DEVICE_COMMAND_OPS or rule.required_entities!=rule.entities
             or len(rule.entities)!=1):
@@ -176,8 +181,9 @@ def device_command_granted(options, rule):
     except ApprovalError:
         return False
     grant=catalog.entries.get(rule.entities[0])
+    guard=RELAY_COMMAND_GUARD if rule.operation in RELAY_OPS | {"relay_status"} else DEVICE_COMMAND_GUARD
     return bool(catalog.status=="active" and grant and (grant.permission=="control" or rule.operation in DEVICE_READ_DOMAINS)
-                and not grant.members and grant.guard==DEVICE_COMMAND_GUARD)
+                and not grant.members and grant.guard==guard)
 
 
 @dataclass(frozen=True)

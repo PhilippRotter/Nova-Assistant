@@ -297,18 +297,31 @@ class NovaConversation(ConversationEntity):
                         timings["source"]="device_command"
                         plan=[(previous.id,value.value)]
                         stage="execution"
+                        eid=previous.entities[0]
+                        busy=self.provider.native_busy
+                        if eid in busy:
+                            raise Invalid("Confirmed target changed or is no longer allowed")
+                        busy.add(eid)
                         try:
-                            match=device_commands.Match(previous,value.value,value.template,value.spoken)
-                            if previous.operation in device_commands.DEVICE_PREVIEW_OPS or configured_enabled.get(previous.id)!=previous:
-                                raise ApprovalError("Command changed")
-                            current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
-                            if (current!=value or not self.provider.followups.is_current(key,token)
-                                    or self.entry.runtime_data is not self.provider):
-                                raise ApprovalError("Command confirmation changed")
-                        except ApprovalError:
-                            raise Invalid("Confirmed target changed or is no longer allowed") from None
-                        answer=await execute_native_device(self.hass,user_input.context,previous,value.value,language,
-                                                           already_satisfied=True)
+                            try:
+                                match=device_commands.Match(previous,value.value,value.template,value.spoken)
+                                if (previous.operation in device_commands.DEVICE_PREVIEW_OPS
+                                        or configured_enabled.get(previous.id)!=previous):
+                                    raise ApprovalError("Command changed")
+                                current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
+                                if (current!=value or not self.provider.followups.is_current(key,token)
+                                        or self.entry.runtime_data is not self.provider):
+                                    raise ApprovalError("Command confirmation changed")
+                            except ApprovalError:
+                                raise Invalid("Confirmed target changed or is no longer allowed") from None
+                            if previous.operation in device_commands.SHOPPING_OPS:
+                                from .device_types import execute_shopping
+                                answer=await execute_shopping(self.hass,user_input.context,previous,current,options,language)
+                            else:
+                                answer=await execute_native_device(self.hass,user_input.context,previous,value.value,language,
+                                                                   already_satisfied=True)
+                        finally:
+                            busy.remove(eid)
                     else:
                         if rules.get(previous.id)!=previous:
                             raise Invalid("Confirmed target changed or is no longer allowed")

@@ -38,6 +38,12 @@ def question(hass,rule,value,language):
     verbs["switch_off"]=verbs["off"]
     verbs.update(timer_pause=("Timer pausieren","pause the timer"),
                  timer_resume=("Timer fortsetzen","resume the timer"))
+    verbs.update(relay_on=verbs["on"],relay_off=verbs["off"],
+                 vacuum_start=("Reinigung starten","start cleaning"),
+                 vacuum_pause=("Reinigung pausieren","pause cleaning"),
+                 vacuum_dock=("zur Ladestation schicken","return to the dock"),
+                 shopping_add=(f"„{value}“ zur Liste hinzufügen",f'add “{value}” to the list'),
+                 shopping_complete=(f"„{value}“ abhaken",f'mark “{value}” complete'))
     verbs["timer_cancel"]=("Timer abbrechen","cancel the timer")
     if rule.operation=="timer_start":
         seconds=int(Decimal(str(value))*int(rule.factor))

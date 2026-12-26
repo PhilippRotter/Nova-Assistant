@@ -1,5 +1,7 @@
 # Nova Assistant
 
+**0.1.51 – Phase 5.7** ergänzt ein kataloggebundenes Gerätepaket mit Geräteabnahme und geprüfter Raumbindung für bestehende Leserechte. [Geräteumfang und Abnahmekatalog](docs/PHASE5_DEVICE_ACCEPTANCE_DE.md).
+
 **0.1.50 – Phase 5.6** ergänzt Steckdosen- und Sonos-Lesevorlagen, höfliche Gerätebefehle und die Auflösung raumqualifizierter Lichtnamen. **0.1.49** ergänzt höfliche Helligkeitswünsche, die Haushaltstimer-Bedienung, Sonos-Status und die Thermostat-Isttemperatur. Neue Titel- und Sollwertvorlagen lassen sich simulieren. [Abnahme und Haushaltstimer-Vorschlag](docs/PHASE5_LANGUAGE_DE.md#56-geräteabläufe-und-haushaltstimer-0149).
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.

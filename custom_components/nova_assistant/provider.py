@@ -20,6 +20,7 @@ class Ollama:
         self.stats = deque(maxlen=200)
         self.diagnostics = None
         from .confirmation import Pending
+        self.native_busy=set()
         self.pending = Pending()
         from .followups import Followups
         self.followups = Followups()
