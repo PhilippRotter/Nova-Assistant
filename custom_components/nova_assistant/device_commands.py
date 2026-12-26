@@ -2,11 +2,16 @@
 from dataclasses import dataclass
 from decimal import Decimal
 import hashlib
+from math import ceil, isfinite
 import re
 
 from .approvals import ApprovalError, parse_catalog
 from .const import DEFAULTS
-from .core import CONTROL_OPS, DEVICE_COMMAND_OPS, SWITCH_OPS, Rule, command_matches, confirmation_answer, exact_read, explicit_control
+from .core import (
+    CONTROL_OPS, DEVICE_COMMAND_OPS, DEVICE_PREVIEW_OPS, DEVICE_READ_DOMAINS, SWITCH_OPS,
+    Rule, command_matches, confirmation_answer, exact_read, explicit_control, looks_like_read_command,
+)
+from .data_quality import age_seconds, timestamp
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -19,14 +24,20 @@ _DURATION_UNITS = {
 }
 _PERCENT_UNITS = frozenset({"prozent","percent","%"})
 _MULTI_OR_IMPLICIT = re.compile(
-    r"\b(?:und|and|dann|then|oder|or|alle|all|beide|both|kein\w*|not|ohne|without|weder)\b|[;?!\n]"
+    r"\b(?:und|and|dann|then|oder|or|alle|all|beide|both|kein\w*|nicht|not|ohne|without|weder)\b|[;?!\n]"
 )
-_NUMERIC = frozenset({"volume","timer_start"})
-_TARGET_DOMAINS = frozenset({"switch","light","media_player","timer"})
+_NUMERIC = frozenset({"volume","timer_start","climate_setpoint_preview"})
+_CELSIUS_UNITS = frozenset({"grad","grad celsius","°c","celsius"})
+_TRACK_OPS = frozenset({"media_next_track","media_previous_track"})
+_TARGET_DOMAINS = frozenset({"switch","light","media_player","timer","climate"})
 _GENERIC_NAMES = frozenset((
     "ein aus an on off sie es it them der die das den dem the bitte please "
-    "timer licht light steckdose outlet switch radio sonos lautsprecher speaker player musik music medien media"
+    "timer licht light steckdose outlet switch radio sonos lautsprecher speaker player musik music medien media thermostat thermometers"
 ).split())
+
+
+class AmbiguousCommand(ApprovalError):
+    """More than one configured rule or registry target fits."""
 
 
 @dataclass(frozen=True)
@@ -43,13 +54,16 @@ class Review:
     label: str
     timer_state: tuple | None
     template: str
+    reading: tuple[str, str] | None = None
 
 
 def _matches_template(text, rule, template):
     template=frame(template)
     if rule.operation not in _NUMERIC:
         return (None,) if text==template else ()
-    units=_PERCENT_UNITS if rule.operation=="volume" else _DURATION_UNITS[rule.factor]
+    units={"volume":_PERCENT_UNITS,"climate_setpoint_preview":_CELSIUS_UNITS}.get(rule.operation)
+    if units is None:
+        units=_DURATION_UNITS[rule.factor]
     unit_pattern="|".join(re.escape(unit) for unit in sorted(units))
     if (template.count("{value}")!=1
             or not re.search(r"\{value\}\s*(?:"+unit_pattern+r")(?!\w)",template)):
@@ -68,12 +82,17 @@ def _matches_template(text, rule, template):
 
 def candidates(text, rules):
     """Include disabled and denied matches in the ambiguity check."""
-    if not frame(text) or not explicit_control(text) or re.search(r"[;?\n]",text.rstrip()):
+    if not frame(text) or re.search(r"[;\n]",text):
         return ()
     phrase=frame(text)
     matches=set()
     for rule in rules:
         if rule.operation not in DEVICE_COMMAND_OPS:
+            continue
+        if rule.operation in DEVICE_READ_DOMAINS:
+            if looks_like_read_command(text):
+                continue
+        elif not explicit_control(text):
             continue
         if rule.operation not in _NUMERIC and _MULTI_OR_IMPLICIT.search(phrase):
             continue
@@ -88,6 +107,8 @@ def candidates(text, rules):
 
 
 def _valid_value(rule, value):
+    if rule.operation=="climate_setpoint_preview":
+        return type(value) in (int,float) and isfinite(value)
     if rule.operation=="volume":
         return type(value) in (int,float) and 0<=value<=100
     if rule.operation=="timer_start":
@@ -98,12 +119,51 @@ def _valid_value(rule, value):
     return value is None
 
 
+def _remaining(state, now):
+    if state.state=="active":
+        deadline=timestamp(state.attributes.get("finishes_at"))
+        remaining=age_seconds(deadline,now)
+    else:
+        raw=state.attributes.get("remaining")
+        match=re.fullmatch(r"([0-9]{1,2}):([0-5][0-9]):([0-5][0-9])",raw) if isinstance(raw,str) else None
+        remaining=sum(int(part)*factor for part,factor in zip(match.groups(),(3600,60,1))) if match else None
+    if remaining is None or not 0<remaining<=86400:
+        raise ApprovalError("Timer remaining time unavailable")
+    return ceil(remaining)
+
+
+def _climate_reading(hass, state, operation, value):
+    attrs=state.attributes
+    unit=getattr(getattr(getattr(hass,"config",None),"units",None),"temperature_unit",None)
+    if unit not in {"°C","°F"}:
+        raise ApprovalError("Thermostat temperature unit unavailable")
+    if operation=="climate_temperature":
+        current=attrs.get("current_temperature")
+        if type(current) not in (int,float) or not isfinite(current):
+            raise ApprovalError("Thermostat reading unavailable")
+        return (f"Aktuell {current:g} {unit}.",f"Currently {current:g} {unit}.")
+
+    from homeassistant.components.climate import ClimateEntityFeature
+    features=attrs.get("supported_features")
+    low,high,step=(attrs.get(key) for key in ("min_temp","max_temp","target_temp_step"))
+    if (unit!="°C" or state.state not in {"heat","cool"} or attrs.get("target_temp_low") is not None
+            or attrs.get("target_temp_high") is not None or not isinstance(features,int) or isinstance(features,bool)
+            or features<0 or not features & ClimateEntityFeature.TARGET_TEMPERATURE
+            or not all(type(n) in (int,float) and isfinite(n) for n in (low,high,step,attrs.get("temperature")))
+            or not low<=value<=high or step<=0):
+        raise ApprovalError("Single Celsius setpoint unavailable or outside limits")
+    offset=(Decimal(str(value))-Decimal(str(low)))/Decimal(str(step))
+    if offset!=offset.to_integral_value():
+        raise ApprovalError("Temperature is off the device step")
+    return (f"{value:g} °C liegt im Bereich {low:g}–{high:g} °C bei Schrittweite {step:g}.",
+            f"{value:g} °C is within {low:g}–{high:g} °C with a step of {step:g}.")
+
+
 async def review(hass, entry, context, options, match):
     from homeassistant.components.media_player import MediaPlayerEntityFeature
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     from homeassistant.util import dt as dt_util
 
-    from .data_quality import age_seconds
     from .executor import allowed
 
     rule,value=match.rule,match.value
@@ -130,11 +190,28 @@ async def review(hass, entry, context, options, match):
     if any(key in attrs for key in ("entity_id","members")):
         raise ApprovalError("Device groups require separate review")
     timer_state=None
+    reading=None
     if domain=="timer":
         if row.platform!="timer" or state.state not in {"idle","active","paused"}:
             raise ApprovalError("Native timer required")
         if rule.operation=="timer_start" and state.state!="idle":
             raise ApprovalError("Timer already running or paused")
+        if rule.operation=="timer_pause" and state.state!="active":
+            raise ApprovalError("Only an active timer can be paused")
+        if rule.operation=="timer_resume" and state.state!="paused":
+            raise ApprovalError("Only a paused timer can be resumed")
+        if rule.operation in {"timer_pause","timer_resume"}:
+            _remaining(state,dt_util.utcnow())
+        if rule.operation=="timer_remaining":
+            if state.state=="idle":
+                reading=("Der Timer ist inaktiv.","The timer is idle.")
+            else:
+                remaining=_remaining(state,dt_util.utcnow())
+                de,en=("Pausiert","Paused") if state.state=="paused" else ("Läuft","Running")
+                minutes,seconds=divmod(remaining,60)
+                reading=(f"{de}, noch {minutes} Min. {seconds} Sek.",f"{en}, {minutes} min {seconds} sec remaining.")
+        if "group_members" in attrs:
+            raise ApprovalError("Individual timer required")
         timer_state=(state.state,state.last_changed,attrs.get("finishes_at"),attrs.get("remaining"))
     else:
         device=dr.async_get(hass).async_get(row.device_id) if row.device_id else None
@@ -145,15 +222,38 @@ async def review(hass, entry, context, options, match):
                     or attrs.get("device_class")!="outlet" or state.state not in {"on","off"}
                     or "group_members" in attrs):
                 raise ApprovalError("Direct outlet required")
+        elif domain=="media_player":
+            if row.platform!="sonos" or attrs.get("group_members") not in ([eid],(eid,)):
+                raise ApprovalError("Standalone Sonos required")
+            if rule.operation=="media_status":
+                statuses={"playing":("Spielt.","Playing."),"paused":("Pausiert.","Paused."),
+                          "idle":("Keine Wiedergabe.","Idle."),"buffering":("Puffert.","Buffering.")}
+                reading=statuses.get(state.state)
+                if reading is None:
+                    raise ApprovalError("Playback status unavailable")
+            else:
+                feature_names={"media_play":"PLAY","media_resume":"PLAY","media_pause":"PAUSE","volume":"VOLUME_SET",
+                               "media_next_track":"NEXT_TRACK","media_previous_track":"PREVIOUS_TRACK"}
+                required=getattr(MediaPlayerEntityFeature,feature_names[rule.operation],0)
+                features=attrs.get("supported_features")
+                if not isinstance(features,int) or isinstance(features,bool) or features<0 or not features & required:
+                    raise ApprovalError("Sonos capability unavailable")
+                if ((rule.operation=="media_resume" and state.state!="paused")
+                        or (rule.operation in _TRACK_OPS and state.state!="playing")):
+                    raise ApprovalError("Playback state does not support this operation")
+                if rule.operation in DEVICE_PREVIEW_OPS:
+                    # HA may retain an old group list while resolving unknown
+                    # members. New queue controls must never dispatch from it.
+                    reading={
+                        "media_resume":("Wiedergabe fortsetzen.","Resume playback."),
+                        "media_next_track":("Nächster Titel.","Next track."),
+                        "media_previous_track":("Vorheriger Titel.","Previous track."),
+                    }[rule.operation]
         else:
-            features=attrs.get("supported_features")
-            required={"media_play":MediaPlayerEntityFeature.PLAY,
-                      "media_pause":MediaPlayerEntityFeature.PAUSE,
-                      "volume":MediaPlayerEntityFeature.VOLUME_SET}[rule.operation]
-            if (row.platform!="sonos" or attrs.get("group_members") not in ([eid],(eid,))
-                    or not isinstance(features,int) or isinstance(features,bool) or features<0
-                    or not features & required):
-                raise ApprovalError("Standalone Sonos capability required")
+            if ("group_members" in attrs or row.platform=="group"
+                    or (row.platform in {"template","generic_thermostat"} and rule.operation in DEVICE_PREVIEW_OPS)):
+                raise ApprovalError("Individual thermostat required")
+            reading=_climate_reading(hass,state,rule.operation,value)
 
     # Include other names even if they are disabled, unavailable or read-only.
     names={}
@@ -168,8 +268,11 @@ async def review(hass, entry, context, options, match):
     for live in hass.states.async_all():
         if live.entity_id not in names and live.entity_id.split(".",1)[0] in _TARGET_DOMAINS and 1<=len(live.name)<=120:
             names[live.entity_id]=(live.name,)
-    target=identify_target(match.template.replace("{value}",""),names,
-                           ignored=_GENERIC_NAMES,exact_only=True)
+    try:
+        target=identify_target(match.template.replace("{value}",""),names,
+                               ignored=_GENERIC_NAMES,exact_only=True)
+    except ApprovalError as err:
+        raise AmbiguousCommand("Ambiguous device name") from err
     if target is None or target.entity!=eid:
         raise ApprovalError("Explicit unique device name required")
     if rule.operation in SWITCH_OPS:
@@ -182,7 +285,7 @@ async def review(hass, entry, context, options, match):
             raise ApprovalError("Explicit outlet direction required")
 
     policy=hashlib.sha256(repr(options).encode()).digest()
-    return Review(value,policy,state.name,timer_state,match.template)
+    return Review(value,policy,state.name,timer_state,match.template,reading)
 
 async def preview(hass, entry, context, options, rules, text):
     """Run the Test Lab review without arming confirmation or dispatching."""
@@ -196,9 +299,18 @@ async def preview(hass, entry, context, options, rules, text):
         match=matches[0]
         try:
             reviewed=await review(hass,entry,context,options,match)
+        except AmbiguousCommand:
+            result["status"]="ambiguous"
         except ApprovalError:
             result["status"]="rejected"
         else:
-            result.update(status="confirmation_required",route=match.rule.id,operation=match.rule.operation,
+            status="confirmation_required"
+            if match.rule.operation in DEVICE_PREVIEW_OPS:
+                status="simulation_only"
+            elif reviewed.reading is not None:
+                status="read_only"
+            result.update(status=status,route=match.rule.id,operation=match.rule.operation,
                           label=reviewed.label,value=match.value)
+            if reviewed.reading is not None:
+                result["reading"]={"de":reviewed.reading[0],"en":reviewed.reading[1]}
     return result

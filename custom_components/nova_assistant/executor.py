@@ -6,7 +6,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.util import dt as dt_util
 from datetime import date, timedelta, timezone
 from decimal import Decimal
-from .core import CONTROL_OPS, CONFIRMABLE_OPS, SWITCH_OPS, DEVICE_COMMAND_OPS, Invalid, calculate, command_matches
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, SWITCH_OPS, SCOPED_ONLY_OPS, DEVICE_COMMAND_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 from .frigate_auth import auth_ready
 from .approvals import legacy_read_allowed, device_command_granted
@@ -86,7 +86,7 @@ async def allowed(hass, context, rule, options, *, preview=False, device_command
     if device_command:
         if not device_command_granted(options,rule):
             return False
-    elif rule.operation in SWITCH_OPS or (
+    elif rule.operation in SCOPED_ONLY_OPS or (
             "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule)):
         return False
     # Fail closed for callers without an authenticated HA user.
@@ -121,7 +121,11 @@ async def execute_native_device(hass, context, rule, value, language, *, already
         verify=lambda s: s.state==target
     elif op in {"media_play","media_pause"}:
         service=op
-        target="playing" if op=="media_play" else "paused"
+        target="paused" if op=="media_pause" else "playing"
+        verify=lambda s: s.state==target
+    elif op in {"timer_pause","timer_resume"}:
+        service="pause" if op=="timer_pause" else "start"
+        target="paused" if op=="timer_pause" else "active"
         verify=lambda s: s.state==target
     elif op=="volume":
         service="volume_set"

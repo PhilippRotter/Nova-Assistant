@@ -129,3 +129,22 @@ Höfliche Wünsche der Form „Ich hätte gern … auf … Prozent“ gelangen m
 3. Nach eigener Freigabe zweimal prüfen: Kurzen Timer ablaufen lassen und die einmalige Ansage hören, anschließend einen zweiten Timer bestätigen und abbrechen. Beim Abbruch bleibt die Ansage aus. Wenn der Timer während eines HA-Ausfalls abläuft, holt das Fertig-Ereignis die Ansage beim Start nicht nach. [HA Timer](https://www.home-assistant.io/integrations/timer/)
 
 Diese Vorbereitung umfasst ausschließlich synthetische Helfer. Bestehende Ladezeitlimit-Timer und zugehörige Automatisierungen sind aus der Einrichtung und Abnahme ausgeschlossen.
+
+### Erweiterter Umfang im gemeinsamen Gerätetest
+
+Die folgenden Operationen brauchen jeweils eine vollständige, ausdrücklich konfigurierte Vorlage mit eindeutigem Registry-Namen. Die Beispiele sind für synthetische Entitäten. Regeln, Kataloggrenze und HA-Berechtigungen gelten für Sprachdialog und Testlabor. Für reine Abfragen bei Medien, Timer und Klima genügt eine Lesefreigabe mit der nativen Kataloggrenze. Das Feld für maximales Zustandsalter kann stale Daten sperren; ein aktiver Timer mit abgelaufenem oder fehlendem Endzeitpunkt wird grundsätzlich abgelehnt.
+
+| Operation | Beispielvorlage | Verhalten |
+|---|---|---|
+| **timer_pause**, **timer_resume** | „Pausiere Beispieltimer“, „Setze Beispieltimer fort“ | Nur aktiv bzw. pausiert, mit Bestätigung und Bindung an denselben Lauf. Fortsetzen übernimmt die Restzeit. Start und Abbruch bleiben separat. |
+| **timer_remaining** | „Wie lange läuft Beispieltimer?“ | Inaktiv, laufend oder pausiert mit Restzeit. Für aktive Timer wird sie aus dem Endzeitpunkt berechnet. |
+| **media_status** | „Spielt Beispielradio?“ | Wiedergabestatus laut HA, nur bei als einzeln gemeldetem Sonos-Player. |
+| **media_resume**, **media_next_track**, **media_previous_track** | „Setze Beispielradio fort“, „Wechsle beim Beispielradio zum nächsten Titel“, „Wechsle beim Beispielradio zum vorherigen Titel“ | Simulation nach Prüfung des Wiedergabestatus, der HA-Fähigkeit und der gemeldeten Gruppenzugehörigkeit. |
+| **climate_temperature** | „Wie warm meldet Beispielthermostat?“ | Aktuell vom namentlich genannten Einzelthermostat gemeldete Isttemperatur in der HA-Temperatureinheit. |
+| **climate_setpoint_preview** | „Stelle Beispielthermostat auf {value} Grad“ | Simulation mit Steuerfreigabe für genau dieses Ziel. Erfordert einen einzelnen Celsius-Sollwert, Heiz- oder Kühlmodus, HA-Fähigkeit, Schrittweite und Grenzwerte. |
+
+Sonos führt Transportbefehle über den Koordinator aus. Home Assistant kann während der Auflösung noch unbekannter Gruppenmitglieder den vorherigen Stand melden. Die neuen Titel- und Fortsetzen-Vorlagen bleiben deshalb Simulationen, die keine Bestätigung öffnen. Die vorhandenen abgesicherten Vorlagen für Wiedergabe und Pause werden weiter unterstützt. [Sonos-Transport und Gruppenermittlung](https://github.com/home-assistant/core/blob/dev/homeassistant/components/sonos/media_player.py), [Gruppenauflösung](https://github.com/home-assistant/core/blob/dev/homeassistant/components/sonos/speaker.py)
+
+Die Sollwertprüfung öffnet ebenfalls keine Bestätigung und ruft keinen Thermostatdienst auf. Der einzelne Zielwert wird gegen Grenzen und Schrittweite geprüft. Modi, Bereichssollwerte und gekoppelte Automatisierungen sind außerhalb dieses Pakets. Der Timer läuft natürlich in HA ab. Ein manuelles Erzwingen des Fertig-Ereignisses ist wegen möglicher Ablaufautomationen ausgeschlossen. [HA Klima](https://www.home-assistant.io/integrations/climate/), [HA Timer](https://www.home-assistant.io/integrations/timer/)
+
+Für die spätere Abnahme genügen ein Lichtwunsch, eine gültige und eine gruppierte Sonos-Testlaboranfrage, eine Thermostat-Isttemperatur sowie ein gültiger und ein schrittwidriger Sollwert in der Simulation. Pause, Restzeit, Fortsetzung und Hörprobe gehören ausschließlich zu einem separat freigegebenen Haushaltstimer.

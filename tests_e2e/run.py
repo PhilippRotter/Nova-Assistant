@@ -451,6 +451,12 @@ template:
                              "entities":[target],"operation":"read"},
                             {"id":"start_timer","label":"Start fixture timer","entities":[timer],"operation":"timer_start",
                              "commands":["Start Nova CI Timer for {value} minutes"],"factor":60},
+                            {"id":"pause_timer","label":"Pause fixture timer","entities":[timer],"operation":"timer_pause",
+                             "commands":["Pause Nova CI Timer"]},
+                            {"id":"resume_timer","label":"Resume fixture timer","entities":[timer],"operation":"timer_resume",
+                             "commands":["Resume Nova CI Timer"]},
+                            {"id":"remaining_timer","label":"Fixture timer remaining","entities":[timer],"operation":"timer_remaining",
+                             "commands":["How much time remains on Nova CI Timer?"]},
                             {"id":"cancel_timer","label":"Cancel fixture timer","entities":[timer],"operation":"timer_cancel",
                              "commands":["Cancel Nova CI Timer"]},
                         ]
@@ -514,6 +520,17 @@ template:
                             assert "no pending" in replay["response"]["speech"]["plain"]["speech"],replay
                             conflict=await say(phrase)
                             assert "unavailable" in conflict["response"]["speech"]["plain"]["speech"],conflict
+                            remaining="How much time remains on Nova CI Timer?"
+                            preview=await command("nova_assistant/device_command_preview",text=remaining)
+                            assert preview["success"] and preview["result"]["status"]=="read_only",preview
+                            for phrase,expected in (("Pause Nova CI Timer","paused"),("Resume Nova CI Timer","active")):
+                                asked=await say(phrase)
+                                assert asked["response"]["speech"]["plain"]["speech"].endswith("?"),asked
+                                confirmed=await say("Yes",asked["conversation_id"])
+                                assert "verified" in confirmed["response"]["speech"]["plain"]["speech"],confirmed
+                                assert await timer_state()==expected
+                                remaining_response=await say(remaining)
+                                assert "sec remaining" in remaining_response["response"]["speech"]["plain"]["speech"],remaining_response
                             cancel=await say("Cancel Nova CI Timer")
                             assert cancel["response"]["speech"]["plain"]["speech"].endswith("?"),cancel
                             cancelled=await say("Yes",cancel["conversation_id"])

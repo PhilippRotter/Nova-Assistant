@@ -299,7 +299,7 @@ class NovaConversation(ConversationEntity):
                         stage="execution"
                         try:
                             match=device_commands.Match(previous,value.value,value.template)
-                            if configured_enabled.get(previous.id)!=previous:
+                            if previous.operation in device_commands.DEVICE_PREVIEW_OPS or configured_enabled.get(previous.id)!=previous:
                                 raise ApprovalError("Command changed")
                             current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
                             if (current!=value or not self.provider.followups.is_current(key,token)
@@ -322,15 +322,27 @@ class NovaConversation(ConversationEntity):
                 timings.update(source="device_command",routing_seconds=0)
                 try:
                     if len(device_candidates)!=1 or legacy_exact or pilot.arm or pilot.running:
-                        raise ApprovalError("Ambiguous command")
+                        raise device_commands.AmbiguousCommand("Ambiguous command")
                     match=device_candidates[0]
                     reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
                     if not self.provider.followups.is_current(key,token) or self.entry.runtime_data is not self.provider:
                         raise ApprovalError("Command turn changed")
-                    answer=question(self.hass,match.rule,match.value,language)
                     plan=[(match.rule.id,match.value)]
-                    self.provider.pending.set(key,match.rule,reviewed,device_command=True)
-                    outcome="confirmation_required"
+                    if reviewed.reading is not None:
+                        answer=reviewed.label+": "+msg(language,*reviewed.reading)
+                        if match.rule.operation in device_commands.DEVICE_PREVIEW_OPS:
+                            answer=msg(language,"Simulation. ","Simulation. ")+answer
+                            outcome="simulation"
+                        else:
+                            success,outcome=True,"success"
+                    else:
+                        answer=question(self.hass,match.rule,match.value,language)
+                        self.provider.pending.set(key,match.rule,reviewed,device_command=True)
+                        outcome="confirmation_required"
+                except device_commands.AmbiguousCommand:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Welches einzelne Gerät meinst du? Bitte nenne einen eindeutigen Namen.",
+                               "Which individual device do you mean? Please give an unambiguous name.")
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")

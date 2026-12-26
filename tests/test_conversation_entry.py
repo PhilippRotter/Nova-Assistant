@@ -1,5 +1,5 @@
 """Exercise the conversation entity with synthetic Home Assistant boundaries."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import IntFlag
 from importlib import import_module
 from pathlib import Path
@@ -26,6 +26,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.timer="timer.fixture"
         self.outlet="switch.fixture"
         self.player="media_player.fixture"
+        self.climate="climate.fixture"
         self.now=datetime(2026,1,15,12,tzinfo=timezone.utc)
         self.states={
             self.temp:NS(entity_id=self.temp,name="Beispielthermometer",state="21.4",
@@ -43,12 +44,14 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.rows=rows
         for eid,name,platform,status,attrs in (
                 (self.outlet,"Beispielsteckdose","shelly","off",{"device_class":"outlet"}),
-                (self.player,"Beispielradio","sonos","paused",{"group_members":[self.player],"supported_features":7}),
+                (self.player,"Beispielradio","sonos","paused",{"group_members":[self.player],"supported_features":31}),
+                (self.climate,"Beispielthermostat","demo","heat",{"supported_features":1,"temperature":20,
+                 "current_temperature":19.5,"min_temp":15,"max_temp":25,"target_temp_step":0.5}),
                 ("light.fixture","Indirektes Licht im Beispielraum","shelly","off",
                  {"supported_color_modes":["brightness"]})):
             rows[eid]=NS(entity_id=eid,name=name,original_name=name,device_id="fixture-device",
                          area_id="fixture",platform=platform,disabled_by=None,aliases=())
-            self.states[eid]=NS(entity_id=eid,name=name,state=status,attributes=attrs,last_changed=self.now)
+            self.states[eid]=NS(entity_id=eid,name=name,state=status,attributes=attrs,last_changed=self.now,last_updated=self.now)
         rows[self.temp].platform="template"
         for eid,row in rows.items():
             row.id=row.unique_id=eid
@@ -66,7 +69,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.hass=NS(states=NS(get=self.states.get,async_all=lambda domain=None: [
             state for eid,state in self.states.items() if domain is None or eid.startswith(domain+".")]),
             auth=NS(async_get_user=AsyncMock(side_effect=lambda uid:self.user if uid==self.user.id else None)),
-            services=NS(async_call=self.native))
+            services=NS(async_call=self.native),config=NS(units=NS(temperature_unit="°C")))
         self.options={**DEFAULTS,"exposure":"nova","semantic_lighting":"off","device_commands_enabled":True,
             "approval_catalog":{"schema":SCHEMA,"status":"active","default_permission":"none","entity_permissions":{
                 self.temp:{"permission":"read","area":"fixture"},
@@ -87,7 +90,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         stubs={"homeassistant.components":NS(conversation=ha_conversation),
                "homeassistant.components.conversation":ha_conversation,
                "homeassistant.components.conversation.chat_log":NS(AssistantContent=NS),
-               "homeassistant.components.media_player":NS(MediaPlayerEntityFeature=NS(PLAY=1,PAUSE=2,VOLUME_SET=4)),
+               "homeassistant.components.media_player":NS(MediaPlayerEntityFeature=NS(PLAY=1,PAUSE=2,VOLUME_SET=4,NEXT_TRACK=8,PREVIOUS_TRACK=16)),
+               "homeassistant.components.climate":NS(ClimateEntityFeature=NS(TARGET_TEMPERATURE=1)),
                "homeassistant.helpers":helpers,
                "homeassistant.util":NS(dt=NS(now=lambda:self.now,utcnow=lambda:self.now,as_local=lambda value:value)),
                "homeassistant.auth.permissions.const":NS(POLICY_READ="read",POLICY_CONTROL="control"),
@@ -99,7 +103,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.hass.config_entries=NS(async_entries=lambda _: [self.entry])
         binding=import_module(package.__name__+".approval_activation").binding
         catalog=self.options["approval_catalog"]["entity_permissions"]
-        for eid in (self.outlet,self.player):
+        for eid in (self.outlet,self.player,self.climate):
             catalog[eid]={"permission":"control","area":"fixture","implementation_guard":DEVICE_COMMAND_GUARD}
         catalog["light.fixture"]={"permission":"control","area":"fixture"}
         self.options["approval_registry_bindings"]={eid:binding(self.hass,eid) for eid in catalog}
@@ -109,7 +113,16 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                 ("media_play",self.player,"media_play","Starte Beispielradio"),
                 ("media_pause",self.player,"media_pause","Pausiere Beispielradio"),
                 ("volume",self.player,"volume","Stelle Beispielradio auf {value} Prozent"),
-                ("timer_cancel",self.timer,"timer_cancel","Stoppe Beispieltimer")):
+                ("timer_cancel",self.timer,"timer_cancel","Stoppe Beispieltimer"),
+                ("timer_pause",self.timer,"timer_pause","Pausiere Beispieltimer"),
+                ("timer_resume",self.timer,"timer_resume","Setze Beispieltimer fort"),
+                ("timer_remaining",self.timer,"timer_remaining","Wie lange läuft Beispieltimer?"),
+                ("media_resume",self.player,"media_resume","Setze Beispielradio fort"),
+                ("media_next",self.player,"media_next_track","Wechsle beim Beispielradio zum nächsten Titel"),
+                ("media_previous",self.player,"media_previous_track","Wechsle beim Beispielradio zum vorherigen Titel"),
+                ("media_status",self.player,"media_status","Spielt Beispielradio?"),
+                ("climate_temperature",self.climate,"climate_temperature","Wie warm meldet Beispielthermostat?"),
+                ("climate_setpoint_preview",self.climate,"climate_setpoint_preview","Stelle Beispielthermostat auf {value} Grad")):
             self.options["rules"].append({"id":route,"label":self.states[eid].name,"operation":op,
                                           "entities":[eid],"commands":[phrase]})
         handler=import_module(package.__name__+".conversation")
@@ -126,11 +139,17 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         eid=data["entity_id"]
         state=self.states[eid]
         outcomes={"turn_on":"on","turn_off":"off","media_play":"playing","media_pause":"paused",
-                  "start":"active","cancel":"idle"}
+                  "start":"active","pause":"paused","cancel":"idle"}
         if action in outcomes:
             state.state=outcomes[action]
         if action=="start":
-            state.attributes["duration"]=data["duration"]
+            if "duration" in data:
+                state.attributes["duration"]=data["duration"]
+                state.attributes["remaining"]=data["duration"]
+            hour,minute,second=map(int,state.attributes["remaining"].split(":"))
+            state.attributes["finishes_at"]=(self.now+timedelta(hours=hour,minutes=minute,seconds=second)).isoformat()
+        if action=="pause":
+            state.attributes.pop("finishes_at",None)
         if action=="volume_set":
             state.attributes["volume_level"]=data["volume_level"]
 
@@ -215,8 +234,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_duplicate_names_and_sonos_group_changes_do_not_dispatch(self):
         self.rows[self.outlet].aliases=("Beispielradio",)
-        self.assertEqual((await self.preview("Starte Beispielradio"))["status"],"rejected")
-        self.assertFalse((await self.say("Starte Beispielradio")).endswith("?"))
+        self.assertEqual((await self.preview("Starte Beispielradio"))["status"],"ambiguous")
+        self.assertIn("Welches einzelne Gerät",await self.say("Starte Beispielradio"))
         self.rows[self.outlet].aliases=()
         self.assertTrue((await self.say("Starte Beispielradio")).endswith("?"))
         self.states[self.player].attributes["group_members"]=[self.player,"media_player.other"]
@@ -265,6 +284,104 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.options["rules"].append({"id":"disabled_collision","label":"Andere Vorlage",
             "operation":"switch_on","entities":["switch.other"],"commands":[text],"enabled":False})
         self.assertEqual((await self.preview(text))["status"],"ambiguous")
-        self.assertFalse((await self.say(text)).endswith("?"))
+        self.assertIn("Welches einzelne Gerät",await self.say(text))
         self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def confirm_action(self,text,domain,service,eid,**params):
+        self.native.reset_mock()
+        self.assertEqual((await self.preview(text))["status"],"confirmation_required")
+        self.assertTrue((await self.say(text)).endswith("?"))
+        self.native.assert_not_called()
+        response=await self.say("Ja")
+        self.native.assert_awaited_once()
+        self.assertEqual(self.native.await_args.args,(domain,service,{"entity_id":eid,**params}))
+        return response
+
+    async def test_sonos_status_and_new_playback_simulations(self):
+        self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"read_only")
+        self.assertIn("Pausiert",await self.say("Spielt Beispielradio?"))
+        resume="Setze Beispielradio fort"
+        self.assertEqual((await self.preview(resume))["status"],"simulation_only")
+        self.assertIn("Simulation",await self.say(resume))
+        self.states[self.player].state="playing"
+        for direction in ("nächsten","vorherigen"):
+            text=f"Wechsle beim Beispielradio zum {direction} Titel"
+            self.assertEqual((await self.preview(text))["status"],"simulation_only")
+            self.assertIn("Simulation",await self.say(text))
+            self.assertIn("keine offene",await self.say("Ja"))
+        self.assertIn("Spielt.",await self.say("Spielt Beispielradio?"))
+        self.native.assert_not_called()
+
+    async def test_sonos_track_simulation_rejects_missing_feature_and_group(self):
+        self.states[self.player].state="playing"
+        text="Wechsle beim Beispielradio zum nächsten Titel"
+        self.states[self.player].attributes["supported_features"]=7
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.states[self.player].attributes["supported_features"]=31
+        self.states[self.player].attributes["group_members"].append("media_player.other")
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"rejected")
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_timer_pause_resume_remaining_cancel_and_expiry(self):
+        text="Wie lange läuft Beispieltimer?"
+        self.assertIn("inaktiv",await self.say(text))
+        await self.confirm_action("Starte Beispieltimer für fünf Minuten","timer","start",self.timer,duration="0:05:00")
+        self.now+=timedelta(minutes=1)
+        remaining=await self.preview(text)
+        self.assertEqual(remaining["status"],"read_only")
+        self.assertIn("4 Min. 0 Sek.",await self.say(text))
+        self.states[self.timer].attributes["remaining"]="0:04:00"
+        await self.confirm_action("Pausiere Beispieltimer","timer","pause",self.timer)
+        self.now+=timedelta(minutes=3)
+        self.assertIn("Pausiert, noch 4 Min.",await self.say(text))
+        await self.confirm_action("Setze Beispieltimer fort","timer","start",self.timer)
+        self.assertIn("4 Min.",await self.say(text))
+        self.now+=timedelta(minutes=5)
+        self.assertEqual((await self.preview(text))["status"],"rejected")
+        await self.confirm_action("Stoppe Beispieltimer","timer","cancel",self.timer)
+        self.assertIn("inaktiv",await self.say(text))
+
+    async def test_timer_rechecks_run_and_read_permission(self):
+        await self.confirm_action("Starte Beispieltimer für fünf Minuten","timer","start",self.timer,duration="0:05:00")
+        self.native.reset_mock()
+        self.assertTrue((await self.say("Pausiere Beispieltimer")).endswith("?"))
+        self.states[self.timer].attributes["finishes_at"]=(self.now+timedelta(minutes=6)).isoformat()
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.denied.add((self.timer,"read"))
+        self.assertEqual((await self.preview("Wie lange läuft Beispieltimer?"))["status"],"rejected")
+        self.native.assert_not_called()
+
+    async def test_thermostat_read_and_preview_never_arm_or_write(self):
+        self.options["rules"][-1]["max_age"]=120
+        self.options["rules"][-2]["max_age"]=120
+        self.assertIn("19.5 °C",await self.say("Wie warm meldet Beispielthermostat?"))
+        valid="Stelle Beispielthermostat auf 20,5 Grad"
+        self.assertEqual((await self.preview(valid))["status"],"simulation_only")
+        self.assertIn("Simulation",await self.say(valid))
+        self.assertIn("keine offene",await self.say("Ja"))
+        for invalid in ("Stelle Beispielthermostat auf 25,5 Grad","Stelle Beispielthermostat auf 20,3 Grad"):
+            self.assertEqual((await self.preview(invalid))["status"],"rejected")
+        self.assertEqual((await self.preview("Stelle Thermostat auf 20 Grad"))["status"],"unresolved")
+        self.states[self.climate].attributes["target_temp_low"]=18
+        self.assertEqual((await self.preview(valid))["status"],"rejected")
+        del self.states[self.climate].attributes["target_temp_low"]
+        self.now+=timedelta(minutes=3)
+        self.assertEqual((await self.preview(valid))["status"],"rejected")
+        self.assertEqual((await self.preview("Wie warm meldet Beispielthermostat?"))["status"],"rejected")
+        self.native.assert_not_called()
+
+    async def test_scoped_read_grant_is_not_a_control_grant(self):
+        grants=self.options["approval_catalog"]["entity_permissions"]
+        grants[self.player]["permission"]="read"
+        self.denied.add((self.player,"control"))
+        self.assertIn("Pausiert",await self.say("Spielt Beispielradio?"))
+        self.assertEqual((await self.preview("Starte Beispielradio"))["status"],"rejected")
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.states[self.player].state="unavailable"
+        self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"rejected")
+        grants.pop(self.player)
+        self.assertEqual((await self.preview("Spielt Beispielradio?"))["status"],"rejected")
         self.native.assert_not_called()

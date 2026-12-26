@@ -7,7 +7,7 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS
+from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS, DEVICE_READ_DOMAINS
 from .approvals import DEVICE_COMMAND_GUARD, device_command_granted
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
@@ -566,7 +566,11 @@ async def ws_approval_preview(hass, connection, message):
         missing_ids = catalog.missing(r.required_entities)
         if missing_ids:
             gaps.append({"route":r.id,"missing":missing_ids})
-        elif r.operation not in CONTROL_OPS and (
+        elif r.operation in DEVICE_READ_DOMAINS and not device_command_granted(
+            {**profile_options(entry),"approval_catalog":active,"device_commands_enabled":True},r
+        ):
+            gaps.append({"route":r.id,"missing":[],"reason":"registry_or_policy_mismatch"})
+        elif r.operation not in CONTROL_OPS | DEVICE_READ_DOMAINS.keys() and (
             not legacy_read_allowed(active,r)
             or not registry_policy_matches(hass,active_catalog,bindings,r)
         ):

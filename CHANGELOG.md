@@ -3,9 +3,12 @@
 ## 0.1.49 – Phase 5.6: Geräteabläufe und Helligkeitswünsche
 
 - Höfliche Helligkeitswünsche mit eindeutigem Prozentwert durchlaufen die bestehende Lichtprüfung einschließlich Zielbindung, Freigabe und Bestätigung.
-- Das Testlabor und der Konversationseinstieg sind mit synthetischen Steckdosen, Sonos-Playern und Timer-Helfern geprüft. Die Szenarien decken die sieben Geräteoperationen sowie mehrdeutige oder verneinte Befehle, Bestätigungsbindung und Änderungen an Berechtigungen, Gruppen oder Timer-Läufen ab.
+- Das Testlabor und der Konversationseinstieg sind mit synthetischen Steckdosen, Sonos-Playern und Timer-Helfern geprüft. Die Szenarien decken die Geräteoperationen sowie mehrdeutige oder verneinte Befehle, Bestätigungsbindung und Änderungen an Berechtigungen, Gruppen oder Timer-Läufen ab.
 - Absolute Sonos-Lautstärke wird erst bei exakt erreichtem Wert als bereits eingestellt behandelt. Für 0 Prozent muss die Rückmeldung tatsächlich 0 Prozent melden.
 - Vorbereitung eines separaten Haushaltstimers mit lokaler Ansage beim Ablauf dokumentiert. Die Einrichtung erfordert eine eigene Freigabe.
+- Haushaltstimer können nach Bestätigung pausiert und mit der vorhandenen Restzeit fortgesetzt werden. Status und Restzeit sind separat abfragbar.
+- Sonos-Wiedergabestatus und die gemeldete Thermostat-Isttemperatur sind über eigene Leseregeln verfügbar. Fortsetzen und Titelwechsel bei Sonos sowie ein einzelner Celsius-Sollwert sind prüfbare Simulationen ohne Geräteaktion. Bestehende Sonos-Wiedergabebefehle bleiben verfügbar.
+
 
 ## 0.1.48 – Phase 5.5: Gesprächskontext und Gerätebefehle
 

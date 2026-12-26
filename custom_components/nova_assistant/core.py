@@ -20,10 +20,24 @@ from .frigate_profiles import compile_profiles, profile_request_safe
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
 SWITCH_OPS = frozenset({"switch_on","switch_off"})
-DEVICE_COMMAND_OPS = SWITCH_OPS | {"volume","media_play","media_pause","timer_start","timer_cancel"}
-OPS = SWITCH_OPS | {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
-CONTROL_OPS = SWITCH_OPS | {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
-CONTROL_DOMAINS = {"switch_on": {"switch"}, "switch_off": {"switch"}, "on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script","automation"}}
+DEVICE_CHANGE_DOMAINS = {
+    "media_resume":"media_player","media_next_track":"media_player","media_previous_track":"media_player",
+    "timer_pause":"timer","timer_resume":"timer",
+}
+DEVICE_READ_DOMAINS = {"media_status":"media_player","timer_remaining":"timer","climate_temperature":"climate"}
+DEVICE_PREVIEW_OPS = frozenset({"climate_setpoint_preview","media_resume","media_next_track","media_previous_track"})
+SCOPED_ONLY_OPS = SWITCH_OPS | DEVICE_CHANGE_DOMAINS.keys() | DEVICE_READ_DOMAINS.keys() | DEVICE_PREVIEW_OPS
+DEVICE_COMMAND_OPS = SCOPED_ONLY_OPS | {"volume","media_play","media_pause","timer_start","timer_cancel"}
+OPS = DEVICE_COMMAND_OPS | {"read","sum","balance","forecast","list","events","on","off","brightness",
+                            "temperature","dim_relative","todo_add","routine","frigate_events"}
+CONTROL_OPS = SWITCH_OPS | DEVICE_CHANGE_DOMAINS.keys() | DEVICE_PREVIEW_OPS | {
+    "on","off","brightness","volume","temperature","dim_relative","media_play","media_pause",
+    "timer_start","timer_cancel","todo_add","routine"}
+CONTROL_DOMAINS = {"switch_on":{"switch"}, "switch_off":{"switch"}, "on":{"light"}, "off":{"light"},
+    "brightness":{"light"}, "volume":{"media_player"}, "temperature":{"climate"}, "dim_relative":{"light"},
+    "media_play":{"media_player"}, "media_pause":{"media_player"}, "timer_start":{"timer"},
+    "timer_cancel":{"timer"}, "todo_add":{"todo"}, "routine":{"scene","script","automation"},
+    "climate_setpoint_preview":{"climate"}, **{op:{domain} for op,domain in DEVICE_CHANGE_DOMAINS.items()}}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
@@ -127,7 +141,7 @@ def parse_rules(raw):
         if not isinstance(fast_aliases, list) or len(fast_aliases) > 24:
             raise Invalid("Invalid fast aliases")
         fast_aliases = tuple(bounded_text(a, 100, True) for a in fast_aliases)
-        if fast_aliases and op in CONTROL_OPS:
+        if fast_aliases and op in CONTROL_OPS | DEVICE_READ_DOMAINS.keys():
             raise Invalid("Fast aliases are read-only")
         entities = item.get("entities")
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
@@ -172,7 +186,7 @@ def parse_rules(raw):
         if not isinstance(commands, list) or len(commands) > 20:
             raise Invalid("Invalid command phrases")
         commands = tuple(bounded_text(c, 160, True) for c in commands)
-        if op in CONTROL_OPS and not commands:
+        if op in CONTROL_OPS | DEVICE_READ_DOMAINS.keys() and not commands:
             raise Invalid("Write rules require explicit command phrases")
         users = item.get("users", [])
         if not isinstance(users,list) or len(users)>50:
@@ -340,7 +354,7 @@ def calculate(rule, values):
 def looks_like_control(text):
     """Recognize leading command verbs, including negated/questioned commands."""
     t=text.casefold().strip()
-    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
+    return bool(re.match(r"^(bitte\s+|please\s+)?(schalte|mach|mache|setze|stelle|dimme|ändere|füge|packe|starte|pausiere|stoppe|beende|wechsle|springe|resume|turn|set|dim|switch|add|start|pause|stop|cancel|play)\b",t))
 
 def looks_like_read_command(text):
     """Conservative read/learning guard, not a grant of write permission."""
@@ -442,7 +456,7 @@ def exact_read(text,rules):
     utterance=norm(text)
     if not utterance or looks_like_read_command(text):
         return None
-    matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS
+    matches=[r.id for r in rules.values() if r.operation not in CONTROL_OPS | DEVICE_READ_DOMAINS.keys()
              and utterance in {norm(s) for s in (r.label,*r.aliases,*r.fast_aliases)}]
     if len(matches)>1:
         return [("unknown",None)]

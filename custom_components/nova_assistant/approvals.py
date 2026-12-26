@@ -12,7 +12,7 @@ import unicodedata
 from .frigate_scope import parse_frigate_guard
 
 DEVICE_COMMAND_GUARD = "nova_device_commands_v1"
-DEVICE_COMMAND_DOMAINS = frozenset({"switch","media_player","timer"})
+DEVICE_COMMAND_DOMAINS = frozenset({"switch","media_player","timer","climate"})
 
 SCHEMA = "nova.phase3.approval_draft.v1"
 MAX_ENTITIES = 4096
@@ -102,7 +102,8 @@ def parse_catalog(raw: object) -> Catalog:
             if not entity.startswith("camera.") or permission!="read" or members or parse_frigate_guard(guard) is None:
                 raise ApprovalError("Invalid explicit Frigate metadata scope")
         if guard==DEVICE_COMMAND_GUARD and (
-                entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or permission!="control" or members):
+                entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or members
+                or (entity.startswith("switch.") and permission!="control")):
             raise ApprovalError("Invalid native device command scope")
         primary = item.get("primary_measurement", "")
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
@@ -166,7 +167,7 @@ def legacy_read_allowed(raw: object, rule) -> bool:
 
 
 def device_command_granted(options, rule):
-    from .core import DEVICE_COMMAND_OPS
+    from .core import DEVICE_COMMAND_OPS, DEVICE_READ_DOMAINS
     if (options["allow_control"] or options["allow_routines"] or options.get("device_commands_enabled") is not True
             or not rule.enabled or rule.operation not in DEVICE_COMMAND_OPS or rule.required_entities!=rule.entities
             or len(rule.entities)!=1):
@@ -176,7 +177,7 @@ def device_command_granted(options, rule):
     except ApprovalError:
         return False
     grant=catalog.entries.get(rule.entities[0])
-    return bool(catalog.status=="active" and grant and grant.permission=="control"
+    return bool(catalog.status=="active" and grant and (grant.permission=="control" or rule.operation in DEVICE_READ_DOMAINS)
                 and not grant.members and grant.guard==DEVICE_COMMAND_GUARD)
 
 

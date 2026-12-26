@@ -289,7 +289,7 @@ class NovaAssistantPanel extends HTMLElement {
       if(permission==='none')delete raw.entity_permissions[eid];
       else{
         raw.entity_permissions[eid]={...item,permission};
-        if(permission==='read'&&item.implementation_guard==='nova_device_commands_v1')
+        if(permission==='read'&&eid.startsWith('switch.')&&item.implementation_guard==='nova_device_commands_v1')
           delete raw.entity_permissions[eid].implementation_guard;
       }
       // The server canonicalizes permission entries; remove stale redundant
@@ -317,14 +317,14 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
         select.disabled=busy;
-        if(/^(switch|media_player|timer)\./.test(id)&&!item.group_members_expected?.length
+        if(/^(switch|media_player|timer|climate)\./.test(id)&&!item.group_members_expected?.length
             &&(!item.implementation_guard||item.implementation_guard==='nova_device_commands_v1')){
           const scoped=item.implementation_guard==='nova_device_commands_v1';
           const stage=this.button(scoped?t('Native Befehlsfreigabe aus Entwurf entfernen','Remove native command scope from draft')
             :t('Native Befehlsfreigabe vormerken','Stage native command scope'),()=>{
             const raw=readEditor(),entry=raw.entity_permissions[id];
             if(scoped)delete entry.implementation_guard;
-            else{entry.permission='control';entry.implementation_guard='nova_device_commands_v1';}
+            else{if(id.startsWith('switch.'))entry.permission='control';entry.implementation_guard='nova_device_commands_v1';}
             delete raw.areas;delete raw.counts;editor.value=JSON.stringify(raw,null,2);invalidate();
             status.textContent=t('Geändert – erneut prüfen','Changed – review again');refreshRows();
           });
@@ -580,7 +580,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       if(r.module&&r.operation==='read'&&!r.attribute&&!r.quality)this.field(card,t('Optionale deutsche Zustandsbezeichnungen (Rohwert | Text)','Optional German state labels (raw value | text)'),Object.entries(r.state_labels||{}).map(([k,v])=>k+' | '+v).join('\n'),v=>r.state_labels=Object.fromEntries(v.split('\n').map(l=>l.split('|').map(s=>s.trim())).filter(row=>row.length===2&&row[0]&&row[1])),'textarea');
       this.field(card,t('Modell-Aliasse (je Zeile)','Model aliases (one per line)'),(r.aliases||[]).join('\n'),v=>r.aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       this.field(card,t('Nur Schnellpfad – exakte Lesephrasen (je Zeile)','Fast path only – exact read phrases (one per line)'),(r.fast_aliases||[]).join('\n'),v=>r.fast_aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
-      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['switch_on',t('Steckdose ein','Outlet on')],['switch_off',t('Steckdose aus','Outlet off')],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
+      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['switch_on',t('Steckdose ein','Outlet on')],['switch_off',t('Steckdose aus','Outlet off')],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['media_resume',t('Sonos-Fortsetzen simulieren','Simulate Sonos resume')],['media_next_track',t('Nächster Titel simulieren','Simulate next track')],['media_previous_track',t('Vorheriger Titel simulieren','Simulate previous track')],['media_status',t('Sonos-Status','Sonos status')],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['timer_pause',t('Timer pausieren','Pause timer')],['timer_resume',t('Timer fortsetzen','Resume timer')],['timer_remaining',t('Timer-Restzeit','Timer time remaining')],['climate_temperature',t('Thermostat-Isttemperatur','Thermostat temperature')],['climate_setpoint_preview',t('Solltemperatur simulieren','Simulate setpoint')],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
       const sources=this.node('div');for(const [j,id] of (r.entities||[]).entries()){const list=choices.some(x=>x[0]===id)?choices:[[id,id],...choices];this.pick(sources,t('Datenquelle','Source')+' '+(j+1),list,id,v=>r.entities[j]=v);if(r.entities.length>1)sources.append(this.button('−',()=>{r.entities.splice(j,1);this.render();}));}
       if((r.entities||[]).length<5)sources.append(this.button(t('Quelle hinzufügen','Add source'),()=>{r.entities.push(catalog[0]?.id||'');this.render();}));card.append(sources);
       if(r.operation==='forecast')this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['tomorrow',t('Morgen','Tomorrow')]],r.period||'tomorrow',v=>r.period=v);
@@ -590,7 +590,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       if(['read','sum','balance','dim_relative','timer_start'].includes(r.operation)){this.field(card,t('Einheit (optional)','Unit (optional)'),r.unit||'',v=>r.unit=v);this.field(card,t('Faktor','Factor'),r.factor??1,v=>r.factor=v,'number');this.field(card,t('Nachkommastellen','Decimals'),r.decimals??1,v=>r.decimals=v,'number');}
       if(['read','sum','balance'].includes(r.operation))this.field(card,t('Antwortvorlage (optional: {label}, {value}, {unit}, {timestamp})','Reply template (optional: {label}, {value}, {unit}, {timestamp})'),r.response_template||'',v=>r.response_template=v,'textarea');
       if(r.operation==='read')this.pick(card,t('Attribut','Attribute'),[['','State'],...['temperature','current_temperature','brightness','volume_level','humidity','battery_level','hvac_action','event_type'].map(x=>[x,x])],r.attribute||'',v=>r.attribute=v);
-      if(['on','off','switch_on','switch_off','brightness','volume','temperature','dim_relative','media_play','media_pause','timer_start','timer_cancel','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge)','Approved commands (one per line; {value} for numbers, {text} for items)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
+      if(['on','off','switch_on','switch_off','brightness','volume','temperature','dim_relative','media_play','media_pause','media_resume','media_next_track','media_previous_track','media_status','timer_start','timer_cancel','timer_pause','timer_resume','timer_remaining','climate_temperature','climate_setpoint_preview','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge)','Approved commands (one per line; {value} for numbers, {text} for items)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       const advanced=this.node('details');advanced.className='advanced';advanced.append(this.node('summary',t('Erweiterte Einstellungen','Advanced settings')));card.append(advanced);
       this.field(advanced,t('Maximales Zustandsalter in Sekunden (0 = aus)','Maximum state age in seconds (0 = off)'),r.max_age??0,v=>r.max_age=v,'number');
       this.field(advanced,t('Erlaubte HA-Benutzer-IDs (optional, je Zeile)','Allowed HA user IDs (optional, one per line)'),(r.users||[]).join('\n'),v=>r.users=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
@@ -614,7 +614,9 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
         const labels={unresolved:t('Keine passende Befehlsvorlage','No matching command template'),ambiguous:t('Mehrdeutige Befehlsvorlage','Ambiguous command template'),rejected:t('Befehl gesperrt oder Ziel nicht verfügbar','Command denied or target unavailable'),no_confirmation:t('Die Simulation öffnet keine Bestätigung','Simulation does not open a confirmation')};
         deviceOutput.textContent=result.status==='confirmation_required'
           ?t('Bestätigung erforderlich. Simuliert','Confirmation required. Simulated')+' · '+result.label+' · '+result.operation+(result.value==null?'':' · '+result.value)
-          :labels[result.status]||t('Prüfung fehlgeschlagen','Check failed');
+          :result.reading
+            ?(result.status==='simulation_only'?t('Simulation · ','Simulation · '):'')+result.label+' · '+t(result.reading.de,result.reading.en)
+            :labels[result.status]||t('Prüfung fehlgeschlagen','Check failed');
       }catch{deviceOutput.textContent=t('Prüfung fehlgeschlagen','Check failed');}
       finally{devicePreview.disabled=false;}
     });

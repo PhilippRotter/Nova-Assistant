@@ -2,10 +2,10 @@
 import hashlib
 import json
 
-from .approvals import ApprovalError, DEVICE_COMMAND_GUARD, legacy_read_allowed, parse_catalog
+from .approvals import ApprovalError, DEVICE_COMMAND_GUARD, device_command_granted, legacy_read_allowed, parse_catalog
 from .approval_drafts import canonical_draft, digest
 from .const import DOMAIN, DEFAULTS
-from .core import CONTROL_OPS, parse_rules
+from .core import CONTROL_OPS, DEVICE_READ_DOMAINS, parse_rules
 
 
 def binding(hass, eid):
@@ -97,12 +97,16 @@ def build_active(hass, draft, options, *, enable_device_commands=False):
             row=er.async_get(hass).async_get(eid)
             if row is None or row.disabled_by is not None or registered_measurement_kind(row,state)!=approval.primary_measurement:
                 raise ApprovalError("Invalid primary measurement profile")
+    updated={**options,"approval_catalog":active,"approval_registry_bindings":bindings,
+             "device_commands_enabled":enable_device_commands}
     for rule in parse_rules(options["rules"]):
-        if rule.enabled and rule.operation not in CONTROL_OPS:
-            if not legacy_read_allowed(active,rule) or not registry_policy_matches(hass,catalog,bindings,rule):
-                raise ApprovalError("Existing read route would be lost")
-    return {**options,"approval_catalog":active,"approval_registry_bindings":bindings,
-            "device_commands_enabled":enable_device_commands}
+        if not rule.enabled or rule.operation in CONTROL_OPS:
+            continue
+        granted=(device_command_granted(updated,rule) if rule.operation in DEVICE_READ_DOMAINS
+                 else legacy_read_allowed(active,rule))
+        if not granted or not registry_policy_matches(hass,catalog,bindings,rule):
+            raise ApprovalError("Existing read route would be lost")
+    return updated
 
 
 def suspended(options):
