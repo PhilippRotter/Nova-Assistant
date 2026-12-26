@@ -14,6 +14,10 @@ Read and control permissions are checked separately using the authenticated HA c
 
 Admin-approved scene, script and automation routines require an explicit expected state; automation conditions are respected. This does not prove all indirect effects are safe; administrators must review routines. Multi-operation commands are not transactional: execution stops on failure, without rollback.
 
+## Native device commands (0.1.48)
+
+An explicit catalog activation opts individual outlets, standalone Sonos players and existing Home Assistant timer helpers into native commands. Enabled rules bind a whole command template to one operation and one entity. Numeric values are accepted only in the template's unit and within the operation's limits. The registry name must be explicit and unambiguous. Nova binds confirmation to the user, device and conversation. It rechecks current rules, registry identity, availability, exposure, HA permissions and supported capabilities before using the deterministic executor. The administrator's simulation shares the checks and has no path to a service call or pending confirmation.
+
 ## Modules
 
 Sensor read, sum and grid/PV balance; unit conversion and rounding; weather forecast; calendar events; lights and relative dimming; media play/pause and volume; temperature; existing timer helper start/cancel; to-do items; approved routines. Frigate queries use a configured trusted local endpoint, explicit camera and bounded event metadata, not images, thumbnails, plate or identity sublabels. Do not expose unauthenticated Frigate APIs publicly.

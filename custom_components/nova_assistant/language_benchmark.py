@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import time
 
 from .approvals import ApprovalError, Profile
-from .dynamic_query import Request
+from .dynamic_query import Request, parse_request
 from .followups import resolve_followup, historical_followup, PeriodClarification
 from .semantic_query import candidate
 from .semantic_light import (Target, gate, context_phrase, model_scope,
@@ -43,11 +43,15 @@ async def run_case(provider,key):
         used_model=False
         try:
             if mode=="read":
-                request=candidate(text,PROFILES)
+                request=parse_request(text)
+                if request is None:
+                    request=candidate(text,PROFILES)
+                    if request is not None:
+                        used_model=True
+                        if not await provider.classify_measurement(text,request.measurement):
+                            request=None
                 if request is not None:
-                    used_model=True
-                    if await provider.classify_measurement(text,request.measurement):
-                        observed=request.measurement if request.area=="beispielraum" else "unexpected_area"
+                    observed=request.measurement if request.area=="beispielraum" else "unexpected_area"
             elif mode=="topic":
                 request=resolve_followup(text,ANCHOR)
                 if request:

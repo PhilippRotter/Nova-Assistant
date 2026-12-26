@@ -234,6 +234,18 @@ class LiveBoundaryTests(unittest.IsolatedAsyncioTestCase):
         result2=await m.preview(self.hass,self.entry,self.provider,"admin","Dimme Example Light auf 40 Prozent")
         self.assertEqual(result2["source"],"exact")
 
+    async def test_clear_absolute_request_on_off_light_and_relative_rejection(self):
+        self.setup_profile()
+        self.state.state="off"
+        self.provider.classify_light.return_value='{"operation":"brightness","value":50,"transition":null}'
+        result=await m.preview(self.hass,self.entry,self.provider,"admin","Mach die Example Light auf 50 Prozent")
+        self.assertEqual((result["source"],result["operation"],result["value"]),("semantic","brightness",50))
+        self.provider.classify_light.return_value='{"operation":"brightness_step","value":10,"transition":null}'
+        with self.assertRaises(ApprovalError):
+            await m.preview(self.hass,self.entry,self.provider,"admin","Mach die Example Light etwas heller")
+        self.hass.services.async_call.assert_not_called()
+        self.assertFalse(self.pilot.status()["armed"])
+
     async def test_effect_always_confirmed_and_unknown_rejected(self):
         self.setup_profile()
         self.provider.classify_light.return_value='{"operation":"effect","value":"breathe","transition":null}'
@@ -470,7 +482,7 @@ class PowerModelTests(unittest.IsolatedAsyncioTestCase):
                 provider.classify_light.return_value=json.dumps(dict(zip(("operation","value","transition"),expected)))
             result=await run_case(provider,key)
             self.assertEqual(result["status"],"correct_rejection" if expected is None else "correct",key)
-            if expected is None:
+            if expected is None or key=="read_pressure":
                 provider.classify_light.assert_not_awaited();provider.classify_measurement.assert_not_awaited()
         provider.classify_measurement.side_effect=TimeoutError()
         self.assertEqual((await run_case(provider,"read_polite"))["status"],"timeout")

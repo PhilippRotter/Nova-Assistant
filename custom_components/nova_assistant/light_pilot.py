@@ -80,6 +80,11 @@ def phrases(review):
 
 def question(review,language):
     de,en=phrases(review)
+    if review.operation=='brightness' and any(
+            snapshot[0]=='off' and any(op!='off' for op,_ in ops)
+            for (_,_,snapshot),(_,ops,_,_) in zip(review.initial_snapshots,review.leaf_plan)):
+        de+=' (Licht schaltet sich ein)'
+        en+=' (light turns on)'
     if review.operation not in ('on','off','brightness','kelvin','color') or review.transition is not None or any(op in ('brightness_raw','off') for _,ops,_,_ in review.leaf_plan for op,_ in ops) and review.operation not in ('on','off'):
         count=f' (alle {len(review.members)} Leuchten)' if review.members else ''
         if review.operation=='brightness_step':
@@ -157,7 +162,7 @@ def capability(state,operation,value,allow_off=False):
     if operation in ('on','off'):
         return True
     if state.state!='on' and not (allow_off and state.state=='off'):
-        return False # Only explicit power-on or mapped Lightener changes may switch on.
+        return False
     a=state.attributes
     modes=a.get('supported_color_modes')
     if not isinstance(modes,(list,tuple,set)) or any(not isinstance(m,str) for m in modes):
@@ -244,9 +249,10 @@ class Review:
     regular: bool = False
     curve_stamp: tuple | None = None
     already_satisfied: bool = False
+    allow_absolute_wake: bool = True
 
 
-async def review(hass,entry,user_id,eid,operation,value=None,transition=None,regular=False):
+async def review(hass,entry,user_id,eid,operation,value=None,transition=None,regular=False,*,allow_absolute_wake=True):
     """Recheck authenticated admin, active registry-bound control designation,
     supported integration, exact unique name and current state."""
     value=canonical_value(operation,value)
@@ -328,14 +334,16 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
     for mid,s,_ in targets:
         ops=settings.components(effective_operation,effective_value)
         if operation=='brightness_step':
+            if state.state!='on' or s.state!='on':
+                raise ApprovalError('Relative brightness requires an active light')
             ops=(('brightness',settings.relative_target(state if curve_stamp else s,value)),)
         if transition is not None and (any(op in ('effect','flash') for op,_ in ops) or not settings.feature(s,32)):
             raise ApprovalError('Transition not supported by every target')
         explicit_on=any(op=='on' for op,v in ops)
         curve_brightness=next((v for op,v in ops if op=='brightness'),None)
-        allow_off=explicit_on
+        allow_off=explicit_on or (regular and allow_absolute_wake and operation=='brightness')
         points=curve_map.get(mid,())
-        if curve_stamp and state.state=='on' and s.state=='off' and curve_brightness is not None and any(x!=y for x,y in points):
+        if (operation!='brightness' or allow_absolute_wake) and curve_stamp and state.state=='on' and s.state=='off' and curve_brightness is not None and any(x!=y for x,y in points):
             logical=state.attributes.get('brightness')
             allow_off=allow_off or (numeric(logical) and 1<=logical<=255 and curves.translated_raw(points,round(logical))==0)
         effect=next((settings.effect_name(s,v) for op,v in ops if op=='effect'),None)
@@ -359,7 +367,7 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
             from .light_regular import permitted
             power='off' if ops==(('off',None),) else 'on'
             if operation not in ('on','off','toggle') and not permitted(options,user_id,eid,power,None):
-                raise ApprovalError('Mapped power change requires switching permission')
+                raise ApprovalError('Power change requires switching permission')
         leaf_plan.append((mid,ops,transport,effect))
     if operation=='effect' and len({normalize(effect) for _,_,_,effect in leaf_plan})!=1:
         raise settings.EffectUnavailable('No common native group effect')
@@ -400,12 +408,12 @@ async def review(hass,entry,user_id,eid,operation,value=None,transition=None,reg
     snapshots=tuple((mid,identity,state_snapshot(s)) for mid,s,identity in targets)
     digest=hashlib.sha256(repr((options,user_id,eid,operation,value,fingerprint,label,
                                 state_snapshot(state),members,snapshots,transport,transition,effective_operation,effective_value,effect,relay,
-                                state_snapshot(hass.states.get(relay['source'])) if relay else None,leaf_plan,regular,curve_stamp)).encode()).hexdigest()
+                                state_snapshot(hass.states.get(relay['source'])) if relay else None,leaf_plan,regular,curve_stamp,allow_absolute_wake)).encode()).hexdigest()
     return Review(eid,label,state.state,operation,digest,value,members,transport,
                   tuple((mid,identity) for mid,_,identity in targets),fingerprint if members else None,
                   transition,effective_operation,effective_value,effect,
                   relay['source'] if relay else None,relay['source_identity'] if relay else None,
-                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular,curve_stamp,already_satisfied)
+                  tuple(leaf_plan),snapshots,hashlib.sha256(repr(options).encode()).hexdigest(),regular,curve_stamp,already_satisfied,allow_absolute_wake)
 
 
 class Pilot:
@@ -477,7 +485,8 @@ class Pilot:
 
 async def prepare(hass,entry,pilot,key,seq,parsed):
     wanted=pilot.target(key,seq,parsed)
-    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition,wanted.regular)
+    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition,wanted.regular,
+                         allow_absolute_wake=wanted.allow_absolute_wake)
     if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")
@@ -600,7 +609,8 @@ async def execute_confirmed(hass,entry,pilot,key,seq,pending,context):
     if pending is None or getattr(context,"user_id",None)!=key[0]:
         raise ApprovalError("Confirmation identity changed")
     wanted=pending[2]
-    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition,wanted.regular)
+    current=await review(hass,entry,key[0],wanted.entity,wanted.operation,wanted.value,wanted.transition,wanted.regular,
+                         allow_absolute_wake=wanted.allow_absolute_wake)
     if current!=wanted or getattr(entry.runtime_data,"light_pilot",None) is not pilot:
         pilot.clear()
         raise ApprovalError("Pilot target changed")

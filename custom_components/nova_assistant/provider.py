@@ -12,8 +12,9 @@ CACHE_LIMIT = 128
 CACHE_TTL = 300  # seconds; in memory only, no sensor values or writes
 
 class Ollama:
-    def __init__(self, session, options):
+    def __init__(self, session, options, *, chat_lock=None):
         self.session = session
+        self.chat_lock = chat_lock if chat_lock is not None else asyncio.Lock()
         self.options = options
         self.url = validate_url(options["url"])
         self.stats = deque(maxlen=200)
@@ -85,14 +86,31 @@ class Ollama:
                 "options":{"num_ctx":self.options["context"],"temperature":0,"num_predict":max_predict if max_predict is not None else (200 if fmt else 300)}}
         if fmt:
             data["format"] = fmt
-        started=time.monotonic()
+        queued=time.monotonic_ns()
+        started=None
+        phase="queue"
         try:
+            # One deadline covers queueing and the HTTP exchange. A cancelled
+            # request releases the slot and is never retried automatically.
             async with asyncio.timeout(self.options["timeout"]):
-                async with self.session.post(self.url+"/api/chat",json=data,allow_redirects=False) as response:
-                    response.raise_for_status()
-                    body = await response.json()
+                async with self.chat_lock:
+                    started=time.monotonic_ns()
+                    self.last_metrics["queue_duration"]=started-queued
+                    phase="headers"
+                    async with self.session.post(self.url+"/api/chat",json=data,allow_redirects=False) as response:
+                        response.raise_for_status()
+                        phase="body"
+                        body=await response.json()
+        except TimeoutError:
+            self.last_metrics["timeout_phase"]=phase
+            if started is None:
+                self.last_metrics["queue_duration"]=time.monotonic_ns()-queued
+            raise
         finally:
-            self.last_metrics["api_duration"]=int((time.monotonic()-started)*1e9)
+            if started is not None:
+                self.last_metrics["api_duration"]=time.monotonic_ns()-started
+        if not isinstance(body,dict) or not isinstance(body.get("message"),dict):
+            raise Invalid("Invalid model response")
         self.last_metrics.update({key:body[key] for key in ('total_duration','load_duration','prompt_eval_duration','prompt_eval_count','eval_duration','eval_count') if type(body.get(key)) is int and body[key]>=0})
         total=self.last_metrics.get("total_duration")
         if total is not None:
@@ -269,6 +287,7 @@ class Ollama:
         return decode_wire(raw,operations)
 
     async def knowledge(self,text,language):
+        self.last_metrics={"source":"knowledge"}
         return (await self._chat(self.options["knowledge_model"],[
             {"role":"system","content":"Answer general knowledge briefly in "+language+
              ". No access to home, live sensors, devices, weather or current prices. Never claim to execute actions or invent live readings."},

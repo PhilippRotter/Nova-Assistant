@@ -19,6 +19,7 @@ const path=require('node:path');
       if(msg.type==='nova_assistant/profiles')return structuredClone(library);
       if(msg.type==='nova_assistant/profile_save'){window.profileCalls.push(msg);const revision=msg.expected_revision+1,id='custom:'+msg.slug+':'+revision;library.profiles.push({id,slug:msg.slug,revision,name:msg.name,instructions:msg.instructions,builtin:false,sha256:'test'});return {...structuredClone(library),saved:id};}
       if(msg.type==='nova_assistant/profile_activate'){window.profileCalls.push(msg);library.active=msg.profile;return structuredClone(library);}
+      if(msg.type==='nova_assistant/device_command_preview'){window.devicePreview=msg;return {simulation:true,status:'confirmation_required',label:'Beispieltimer',operation:'timer_start',value:5};}
       if(msg.type==='nova_assistant/semantic_light_preview'){window.lightPreview=msg;return {simulation:true,source:'semantic',label:'Example Light',operation:'brightness',value:40,seconds:.2};}
       if(msg.type==='nova_assistant/light_benchmark'){window.lightBench=msg;window.lightBenchCases=(window.lightBenchCases||[]).concat(msg.case);const neg=msg.case.startsWith('negative_');return {case:msg.case,simulation:true,status:neg?'correct_rejection':'correct',variant:'power',seconds:0.8,within_target:!neg,expected:neg?'reject':'on',observed:neg?null:'on',metrics:{eval_count:8}};}
       if(msg.type==='nova_assistant/language_benchmark'){const neg=msg.case.startsWith('negative_');return {case:msg.case,status:neg?'correct_rejection':'correct',seconds:.3,model:msg.case.startsWith('read_'),within_target:!neg};}
@@ -58,6 +59,11 @@ const path=require('node:path');
   await expert.fill(JSON.stringify([{id:'sensor_test',label:'Leistung',operation:'read',entities:['sensor.test']}]));
   await page.getByRole('button',{name:'Einfacher Modus'}).click();
   await page.getByRole('tab',{name:'Testlabor',exact:true}).click();
+  await page.getByText('Gerätebefehl simulieren',{exact:true}).click();
+  await page.getByLabel('Gerätebefehl',{exact:true}).fill('Starte Beispieltimer für fünf Minuten');
+  await page.getByRole('button',{name:'Befehl prüfen',exact:true}).click();
+  await page.getByText('Bestätigung erforderlich. Simuliert · Beispieltimer · timer_start · 5',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.devicePreview.text),'Starte Beispieltimer für fünf Minuten');
   await page.getByLabel('Erkannter Satz oder Texteingabe',{exact:true}).fill('Make Example Light 40 percent');
   await page.getByRole('button',{name:'Lichtbefehl simulieren',exact:true}).click();
   await page.getByText('Example Light · brightness · 40',{exact:false}).waitFor();

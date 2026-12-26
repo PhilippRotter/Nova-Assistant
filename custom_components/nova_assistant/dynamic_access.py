@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from .approvals import ApprovalError, Profile, parse_catalog
 from .core import Invalid, Rule, finite
-from .dynamic_query import LABELS, MEASUREMENTS, UNITS, resolve_request, measurement_kind, registered_measurement_kind
+from .dynamic_query import LABELS, MEASUREMENTS, UNITS, Request, resolve_request, measurement_kind, registered_measurement_kind
 from .executor import allowed, execute
 
 
@@ -63,6 +63,26 @@ def resolve_target(hass, catalog, request):
     if row is None or row.disabled_by is not None:
         raise ApprovalError("Target not available")
     return eid
+
+
+def fixed_read_request(hass, catalog, rule):
+    """Derive a reusable room anchor from an exact, successful scalar route."""
+    if (rule.operation!="read" or len(rule.entities)!=1 or rule.attribute
+            or rule.factor!=1 or not rule.entities[0].startswith("sensor.")):
+        return None
+    eid=rule.entities[0]
+    profile=next((p for p in profiles(hass) if p.entity==eid),None)
+    if profile is not None and profile.measurements[0] in {"temperature","humidity","pressure"}:
+        # Try the unqualified room first. A floor can disambiguate identical
+        # room names, but never changes which sensor a fixed route read.
+        for floor in (None,*profile.floors):
+            request=Request(profile.measurements[0],profile.areas[0],floor=floor)
+            try:
+                if resolve_target(hass,catalog,request)==eid:
+                    return request
+            except ApprovalError:
+                continue
+    return None
 
 
 def legacy_dependencies(rules, eid):

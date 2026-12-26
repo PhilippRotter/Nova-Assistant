@@ -88,3 +88,30 @@ A/B-Test im Testlabor:
 5. Separate Tests mit Störgeräuschen und aktivierungswortbasierten Satelliten erst nach dem vergleichbaren Pilotlauf. „No text recognized“ erfordert Prüfung von Mikrofon/VAD/STT; eine schnellere Nova-Klassifizierung löst keinen fehlenden Transkripttext.
 
 Prioritätsentscheidung: Die vorhandene Spracherkennung ist für den Nutzer ausreichend. Der A/B-Vergleich bleibt als optionales Diagnosewerkzeug verfügbar und ist keine Voraussetzung für die weitere Funktionsentwicklung. Die produktive STT-Konfiguration bleibt unverändert. Für die verkürzte Abnahme die synthetischen Sprach- und Lichtregressionen sowie wenige repräsentative reale Sätze prüfen. Bei reproduzierbaren Fehlern gezielt nachbessern, sonst die verbleibenden Phase-5-Alltagsfunktionen in gebündelten Paketen erweitern. Kein pauschaler Zugriff auf weitere Geräte. Die vollständige Audiomessung bleibt als zurückgestellte Aufgabe dokumentiert.
+
+## 5.5 Gesprächskontext und Gerätebefehle (0.1.48)
+
+Nach einer erfolgreichen exakten Lese-Regel für einen einzelnen, freigegebenen Raum-Sensor übernimmt „Und gestern im Durchschnitt?“ im selben Dialog Raum und Messgröße. Die Recorder-Abfrage prüft die Freigabe und liefert nur vorhandene belastbare Statistikwerte. Sind für die feste Regel historische Aggregationen eingerichtet, gelten diese auch für die Folgefrage. Der Kontext braucht aktivierten Gesprächsverlauf und verfällt nach 90 Sekunden. Luftdruck verwendet die HA-Geräteklasse atmospheric_pressure. Technischer Druck der HA-Geräteklasse pressure braucht ein ausdrücklich genanntes Gerät. Bei einer Luftdruckfrage ohne Raum fragt Nova nach. Die ausgeschriebene Luftdruckfrage aus den 14 Sprachtests nutzt mit Raumangabe jetzt die feste Grammatik und benötigt keinen Modellaufruf.
+
+Ein klarer absoluter Helligkeitswert darf auch bei ausgeschaltetem Ziel angewendet werden, wenn das reguläre Lichtprofil Einschalten und Helligkeitsänderung erlaubt. Relative Helligkeit braucht eingeschaltete Ziele. Die bestehende Profilbestätigung und die Gruppenprüfung gelten auch für diese Befehle.
+
+### Lokale Modell-Diagnose
+
+Unter **Diagnose** zeigt Nova Modellwartezeit und HTTP-Dauer getrennt an. Bei einer Zeitüberschreitung wird die zuletzt erreichte Phase erfasst: Warteschlange, bis zu den Antwort-Headern oder Lesen des Antwortinhalts. Die Phase vor den Headern umfasst unter anderem Verbindungsaufbau und Wartezeit auf Ollama. Ohne vollständige Ollama-Antwort lässt sich diese Phase nicht zuverlässig in Modellladen, Prompt-Verarbeitung und Generierung zerlegen. Das konfigurierte Zeitbudget umfasst Warteschlange und Anfrage. Läufe für denselben aktiven Nova-Eintrag, einschließlich der Modellprüfung im Testlabor, nutzen einen gemeinsamen Aufrufplatz. Nova gibt ihn bei Abbruch oder Zeitüberschreitung wieder frei. Es gibt keinen automatischen Wiederholungsversuch oder Modellwechsel. Whisper und die produktive Ollama-Konfiguration benötigen für dieses Update keine Änderung.
+
+### Steckdosen, Sonos und Timer einrichten
+
+1. Im Freigabe-Entwurf jedes gewünschte Ziel unter **Entitäten einzeln bearbeiten** aufnehmen und **Native Befehlsfreigabe vormerken** wählen. Im JSON entspricht das der Entitätsfreigabe „control“ mit dem implementation_guard „nova_device_commands_v1“. Vorhandene Sondergrenzen müssen gesondert beurteilt werden.
+2. Unter **Intents** je Ziel und Operation eine Regel mit eindeutigem Gerätenamen oder Registry-Alias in jeder Befehlsvorlage speichern. Nutzereinschränkungen lassen sich im Regel-Editor hinterlegen. Nova und Home Assistant prüfen die Rechte erneut bei der Bestätigung. Für diesen Katalog bleiben die globale Steuerung und Routinen deaktiviert.
+3. Den Entwurf prüfen, lokal speichern und ausdrücklich **Katalog mit Gerätebefehlen aktivieren** auswählen. Danach unter **Testlabor → Gerätebefehl simulieren** mindestens eine passende Vorlage, einen Befehl ohne eindeutiges Ziel und einen verneinten oder kombinierten Befehl eingeben. Die Vorschau verwendet die Rechte des angemeldeten Administrators und öffnet keine Bestätigung.
+4. Bei späterer Praxisabnahme verlangt Nova für jeden neuen Gerätebefehl eine ausdrückliche Bestätigung innerhalb von 45 Sekunden im selben Dialog, mit demselben Benutzer und Gerät. Bis zur Bestätigung dient die Ansage als Rückmeldung über Ziel und Aktion. Zwei Vorlagen mit demselben Wortlaut, auch bei deaktivierten Regeln, oder kollidierende Gerätenamen werden abgelehnt.
+
+| Ziel | Operation und Beispielvorlage |
+|---|---|
+| Registrierte direkte Steckdose mit HA-Geräteklasse outlet | **switch_on** und **switch_off**, etwa „Schalte Beispielsteckdose ein“ und „Schalte Beispielsteckdose aus“. Unterstützte Plattformen sind Shelly, TP-Link, Hue, Matter, ESPHome, Tasmota, ZHA und Z-Wave JS. |
+| Eigenständiger Sonos-Player | **media_play** und **media_pause** für die vorhandene Wiedergabe. **volume** mit „Stelle Beispielradio auf {value} Prozent“ für 0–100 %. Gruppierte Player sind gesperrt. |
+| Vorhandener registrierter HA-Timer-Helfer | **timer_start** mit „Starte Beispieltimer für {value} Minuten“ und Faktor 60. Faktor 1 steht für Sekunden, 3600 für Stunden. Erlaubt sind 1 Sekunde bis 24 Stunden in ganzen Sekunden. **timer_cancel** beispielsweise mit „Stoppe Beispieltimer“. Ein laufender oder pausierter Timer wird nicht durch einen Start überschrieben. Ablaufaktionen kommen aus der HA-Konfiguration des Helfers. |
+
+Zielnamen müssen unterscheidbar sein, etwa „Beispieltimer“ statt nur „Timer“. Implizite Aktionen wie „Mach sie wieder an“, beliebige Medienauswahl, neue Timer-Helfer und Sprachclient-Erinnerungen gehören zu späteren Ausbaustufen. Keine Katalog-, Regel- oder Rechteänderung wird aus einem gesprochenen Kommando abgeleitet.
+
+Vor der praktischen Freigabe genügen drei gezielte Serien: Temperatur mit gestrigem Durchschnitt und Luftdruck im selben Testlauf, absolute Helligkeit bei ausgeschaltetem Licht gefolgt von einem relativen Negativtest sowie die neuen Befehlsvorlagen mit einem bestätigten Timer im isolierten Testaufbau. Lokale Assist-Intents für die Nova-Testpipeline separat berücksichtigen.

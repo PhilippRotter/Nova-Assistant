@@ -520,6 +520,23 @@ class PilotTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ApprovalError):
                 settings.canonical("rgb",value)
 
+    async def test_off_light_accepts_only_reviewed_absolute_brightness(self):
+        self.state.state = "off"
+        self.state.attributes.update(supported_color_modes=["brightness"], brightness=100)
+        self.entry.options[regular.KEY] = regular.build(
+            self.hass, regular.options_for(self.entry), self.user,
+            {self.eid: ["on", "brightness", "brightness_step"]})
+        result = await m.review(self.hass, self.entry, "admin", self.eid, "brightness", 50, regular=True)
+        self.assertEqual(result.leaf_plan[0][1], (("brightness", 50),))
+        for op, value in (("brightness_step", 15), ("brightness", 50)):
+            with self.assertRaises(ApprovalError):
+                await m.review(self.hass, self.entry, "admin", self.eid, op, value,
+                               regular=True, allow_absolute_wake=False)
+        self.entry.options[regular.KEY]["targets"][self.eid].remove("on")
+        with self.assertRaises(ApprovalError):
+            await m.review(self.hass, self.entry, "admin", self.eid, "brightness", 50, regular=True)
+        self.hass.services.async_call.assert_not_called()
+
     async def test_relative_and_transition(self):
         self.dimmable()
         self.state.attributes.update(brightness=102,supported_features=32)

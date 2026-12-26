@@ -1,5 +1,14 @@
 # Änderungsprotokoll
 
+## 0.1.48 – Phase 5.5: Gesprächskontext und Gerätebefehle
+
+- Erfolgreiche feste Raum-Messabfragen behalten den Kontext für historische Rückfragen wie „Und gestern im Durchschnitt?“. Raum, Messgröße und freigegebene Quelle werden erneut geprüft. Bei Luftdruckfragen ohne Raum fragt Nova nach.
+- Die Modell-Diagnose trennt Warteschlange, Zeit bis zu den HTTP-Headern und Lesen der Antwort. Ein gemeinsames Zeitbudget begrenzt die Anfrage. Nova wiederholt verstrichene Aufrufe nicht automatisch.
+- Eindeutige absolute Prozentwerte können eine ausgeschaltete, dimmbare Leuchte mit vorhandener Einschalt- und Helligkeitsfreigabe einschalten. Relative Änderungen setzen eingeschaltete Ziele voraus.
+- Einzelne native Steckdosen, eigenständige Sonos-Player und vorhandene Timer-Helfer sind über geprüfte Befehlsvorlagen und eine einmalige Bestätigung bedienbar. Der Katalog benötigt eine ausdrückliche Aktivierung und Freigabe je Ziel. Das Testlabor prüft Vorlagen ohne Dienstaufruf.
+
+[Konfiguration und Abnahme](docs/PHASE5_LANGUAGE_DE.md#55-gesprächskontext-und-gerätebefehle-0148).
+
 ## 0.1.47 – Phase 5.4: Audiokette und allgemeine Sprachinteraktion
 
 - Gemeinsame, begrenzte Verarbeitung von Gesprächspartikeln, höflichen Formulierungen und Ellipsen. Messwert- und historische Folgefragen mit verifiziertem Kontext, Prozent-Kurzantworten und eindeutige wiederholte Bestätigungen. Unklare Änderungen, zusätzliche Ziele, Verneinungen und fehlende Berechtigungen bleiben gesperrt. Keine neuen Gerätefreigaben.

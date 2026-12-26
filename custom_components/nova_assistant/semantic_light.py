@@ -50,6 +50,7 @@ class Proposal:
     value: int | str | None
     transition: int | None
     grounded: bool
+    absolute_brightness: bool
 
     @property
     def parsed(self):
@@ -669,7 +670,7 @@ async def propose(hass, entry, provider, user_id, text, target):
     if not model_ops:
         raise ApprovalError("Light operation not approved")
     model_text,model_label=model_input(text,target)
-    parameters(model_text,safe_effects)
+    params=parameters(model_text,safe_effects)
     if _JOIN.search(model_text) and not explicit_choices(model_text,model_ops,safe_effects):
         raise ApprovalError("Incomplete or unsupported same-target compound request")
     raw=await provider.classify_light(model_text,model_label,model_ops,safe_effects if "effect" in model_ops else [],compact)
@@ -690,7 +691,10 @@ async def propose(hass, entry, provider, user_id, text, target):
         if named!={native}:
             raise ApprovalError("Missing or contradictory explicit effect")
     certain=grounded(text,target,op,value,transition,safe_effects)
-    return Proposal(target,op,value,transition,certain and target.evidence!="spelling" and not re.search(r"\b(?:und|and)\b",normalize(text).removeprefix("und ").removeprefix("and ")))
+    trailing=normalize(text).removeprefix("und ").removeprefix("and ")
+    requires_readback=target.evidence=="spelling" or bool({"und","and"} & set(words(trailing)))
+    absolute=op=="brightness" and params.brightness==value and not (_UP.search(model_text) or _DOWN.search(model_text))
+    return Proposal(target,op,value,transition,certain and not requires_readback,absolute)
 
 
 async def preview(hass,entry,provider,user_id,text):
@@ -716,7 +720,7 @@ async def preview(hass,entry,provider,user_id,text):
     if proposal is None:
         return {"source":"unresolved"}
     result=await review(hass,entry,user_id,target.entity,proposal.operation,proposal.value,
-                        proposal.transition,regular=True)
+                        proposal.transition,regular=True,allow_absolute_wake=proposal.absolute_brightness)
     return {"source":"semantic","label":result.label,"operation":result.operation,
             "value":result.value,"transition":result.transition,"evidence":target.evidence,
             "already_satisfied":result.already_satisfied,
@@ -773,10 +777,12 @@ def transcript_score(expected, observed):
 def safe_metrics(provider):
     metrics=getattr(provider,"last_metrics",{})
     safe={k:metrics[k] for k in ("total_duration","load_duration","prompt_eval_duration",
-                                "prompt_eval_count","eval_duration","eval_count","prompt_chars","api_duration","overhead_duration")
+                                "prompt_eval_count","eval_duration","eval_count","prompt_chars","api_duration","overhead_duration","queue_duration")
           if type(metrics.get(k)) is int and metrics[k]>=0}
     if metrics.get("variant") in ("power","full","effect","compound","choice"):
         safe["variant"]=metrics["variant"]
+    if metrics.get("timeout_phase") in ("queue","headers","body"):
+        safe["timeout_phase"]=metrics["timeout_phase"]
     return safe
 
 

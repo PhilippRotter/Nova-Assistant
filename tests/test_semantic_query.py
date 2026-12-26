@@ -9,7 +9,8 @@ package=types.ModuleType("nova_semantic_test")
 package.__path__=[str(pathlib.Path(__file__).parents[1]/"custom_components/nova_assistant")]
 sys.modules[package.__name__]=package
 from nova_semantic_test.approvals import ApprovalError, Profile
-from nova_semantic_test.dynamic_query import Request
+from nova_semantic_test.dynamic_query import Request, parse_request, measurement_kind
+from nova_semantic_test.followups import missing_room
 from nova_semantic_test.semantic_query import candidate, accept, response_schema
 from nova_semantic_test.dynamic_history import parse_dynamic_history
 
@@ -40,6 +41,15 @@ class SemanticQueryTest(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             candidate("Tell me the temperature in Example Room",self.profiles+
                 [Profile("sensor.other","another",("Example Room",),(),(),("temperature",))])
+
+    def test_atmospheric_pressure_direct_and_room_clarification(self):
+        self.assertEqual(parse_request("Wie ist der aktuelle Luftdruck im Beispielraum?"),
+                         Request("pressure","beispielraum"))
+        self.assertEqual(parse_request("Könntest du mir den Luftdruck im Beispielraum nennen?"),
+                         Request("pressure","beispielraum"))
+        self.assertEqual(missing_room("Wie hoch ist aktuell der Luftdruck?"),"pressure")
+        self.assertEqual(measurement_kind("atmospheric_pressure"),"pressure")
+        self.assertEqual(measurement_kind("pressure"),"technical_pressure")
 
     def test_strict_semantic_output(self):
         self.assertTrue(accept('{"intent":"temperature"}',"temperature"))

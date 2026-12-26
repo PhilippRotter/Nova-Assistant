@@ -19,9 +19,11 @@ from .frigate_scope import FRIGATE_LABELS
 from .frigate_profiles import compile_profiles, profile_request_safe
 MODULE_EXTRA_DOMAINS = frozenset({"switch", "number", "input_number", "input_boolean", "select", "cover", "vacuum", "water_heater", "time"})
 READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "weather", "todo", "calendar", "camera", "timer", "event", "scene", "script", "automation"}
-OPS = {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
-CONTROL_OPS = {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
-CONTROL_DOMAINS = {"on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script","automation"}}
+SWITCH_OPS = frozenset({"switch_on","switch_off"})
+DEVICE_COMMAND_OPS = SWITCH_OPS | {"volume","media_play","media_pause","timer_start","timer_cancel"}
+OPS = SWITCH_OPS | {"read", "sum", "balance", "forecast", "list", "events", "on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine", "frigate_events"}
+CONTROL_OPS = SWITCH_OPS | {"on", "off", "brightness", "volume", "temperature", "dim_relative", "media_play", "media_pause", "timer_start", "timer_cancel", "todo_add", "routine"}
+CONTROL_DOMAINS = {"switch_on": {"switch"}, "switch_off": {"switch"}, "on": {"light"}, "off": {"light"}, "brightness": {"light"}, "volume": {"media_player"}, "temperature": {"climate"}, "dim_relative": {"light"}, "media_play": {"media_player"}, "media_pause": {"media_player"}, "timer_start": {"timer"}, "timer_cancel": {"timer"}, "todo_add": {"todo"}, "routine":{"scene","script","automation"}}
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 ENTITY_RE = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
@@ -130,7 +132,10 @@ def parse_rules(raw):
         entities = item.get("entities")
         if not isinstance(entities, list) or not 1 <= len(entities) <= MAX_SOURCES:
             raise Invalid("Choose one to five entities")
-        if any(not isinstance(e, str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in (READ_DOMAINS | MODULE_EXTRA_DOMAINS if module else READ_DOMAINS) for e in entities):
+        domains=READ_DOMAINS | MODULE_EXTRA_DOMAINS if module else READ_DOMAINS
+        if op in SWITCH_OPS:
+            domains=CONTROL_DOMAINS[op]
+        if any(not isinstance(e,str) or not ENTITY_RE.fullmatch(e) or e.split(".")[0] not in domains for e in entities):
             raise Invalid("Unsupported entity")
         if len(set(entities)) != len(entities):
             raise Invalid("Duplicate sources")

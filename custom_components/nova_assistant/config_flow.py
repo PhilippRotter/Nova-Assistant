@@ -5,7 +5,7 @@ from homeassistant import config_entries
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import selector
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, validate_url
+from .core import CONTROL_OPS, SWITCH_OPS, parse_rules, validate_url
 from .provider import Ollama
 from .prompt_profiles import choices, validate_scoped_budget
 from .frigate_auth import auth_ready, merge_login, dedicated_login_options
@@ -41,7 +41,7 @@ def fields(o, include_rules=False, models=None):
 
 async def validate(hass,options):
     if "approval_catalog" in options and options["allow_control"]:
-        raise ValueError("Active catalog currently supports read-only execution")
+        raise ValueError("Active catalog requires global control to stay disabled")
     validate_url(options["url"])
     if options["router_prompt"] not in choices(options.get("prompt_profiles",[])):
         raise ValueError("Invalid router prompt profile")
@@ -52,7 +52,8 @@ async def validate(hass,options):
     if options["knowledge_agent"]:
         from .knowledge import trusted_agent
         trusted_agent(hass,options["knowledge_agent"])
-    rules={r.id:r for r in parse_rules(options.get("rules",[])) if r.enabled}
+    omitted=CONTROL_OPS if "approval_catalog" in options else SWITCH_OPS
+    rules={r.id:r for r in parse_rules(options.get("rules",[])) if r.enabled and r.operation not in omitted}
     validate_scoped_budget(options.get("prompt_profiles",[]),options["router_prompt"],rules,options["context"])
     provider=Ollama(async_get_clientsession(hass),options)
     models=await provider.models()

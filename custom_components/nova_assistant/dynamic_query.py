@@ -47,7 +47,8 @@ _PATTERNS = (
     (re.compile(r"wie feucht ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei) .+)"), "humidity"),
     (re.compile(r"wie viele grad (?:haben wir|sind es|hat es) ((?:im|in der|in dem|in) .+)"), "temperature"),
     (re.compile(r"how (?:warm|cold) is it (?:right now )?(in (?:the )?.+)"), "temperature"),
-    (re.compile(r"(?:wie hoch ist (?:die|der)|was ist (?:die|der)) ("+_WORDS+r") (.+)"), None),
+    (re.compile(r"(?:wie (?:hoch )?ist|was ist) (?:(?:aktuell|gerade) )?(?:die|der) (?:aktuelle[rn]? )?("+_WORDS+r") (.+)"), None),
+    (re.compile(r"(?:kannst|könntest) du mir (?:bitte )?(?:die|den) ("+_WORDS+r") (.+?) (?:nennen|sagen)"), None),
     (re.compile(r"(?:what is the|what's the) ("+_WORDS+r") (.+)"), None),
 )
 # No statements, compound requests, raw IDs or arbitrary model-produced selectors.

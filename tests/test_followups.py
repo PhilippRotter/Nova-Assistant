@@ -25,6 +25,14 @@ class FollowupTests(unittest.TestCase):
         token,_=self.store.begin(self.key,self.fp)
         self.store.remember(self.key,token,self.request,"sensor.example",self.fp)
         return token
+    def test_yesterday_average_keeps_room_and_quantity(self):
+        request=Request("temperature","beispielraum")
+        now=datetime(2026,1,15,12,tzinfo=timezone.utc)
+        h=historical_followup("Und gestern im Durchschnitt?",request,now)
+        self.assertEqual(h.request,request)
+        self.assertEqual(h.aggregation,"mean")
+        self.assertEqual(h.window.start.date().isoformat(),"2026-01-14")
+
     def test_closed_grammar(self):
         self.assertEqual(resolve_followup("Und die Luftfeuchtigkeit?",self.request),
                          Request("humidity","example room",floor="first"))

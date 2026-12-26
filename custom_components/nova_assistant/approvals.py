@@ -11,6 +11,9 @@ import re
 import unicodedata
 from .frigate_scope import parse_frigate_guard
 
+DEVICE_COMMAND_GUARD = "nova_device_commands_v1"
+DEVICE_COMMAND_DOMAINS = frozenset({"switch","media_player","timer"})
+
 SCHEMA = "nova.phase3.approval_draft.v1"
 MAX_ENTITIES = 4096
 ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+\Z")
@@ -98,6 +101,9 @@ def parse_catalog(raw: object) -> Catalog:
         if guard.startswith("frigate_events:"):
             if not entity.startswith("camera.") or permission!="read" or members or parse_frigate_guard(guard) is None:
                 raise ApprovalError("Invalid explicit Frigate metadata scope")
+        if guard==DEVICE_COMMAND_GUARD and (
+                entity.split(".",1)[0] not in DEVICE_COMMAND_DOMAINS or permission!="control" or members):
+            raise ApprovalError("Invalid native device command scope")
         primary = item.get("primary_measurement", "")
         if primary not in ("", "temperature", "humidity", "pressure", "battery"):
             raise ApprovalError("Invalid primary measurement")
@@ -152,11 +158,26 @@ def legacy_read_allowed(raw: object, rule) -> bool:
             if entry.guard.startswith("validate_freshness_and_validity"):
                 if not (rule.quality or rule.operand_quality):
                     return False
-            elif entry.guard and rule.operation not in ("events", "list"):
+            elif entry.guard and entry.guard!=DEVICE_COMMAND_GUARD and rule.operation not in ("events", "list"):
                 return False
         return True
     except (ApprovalError, TypeError, AttributeError):
         return False
+
+
+def device_command_granted(options, rule):
+    from .core import DEVICE_COMMAND_OPS
+    if (options["allow_control"] or options["allow_routines"] or options.get("device_commands_enabled") is not True
+            or not rule.enabled or rule.operation not in DEVICE_COMMAND_OPS or rule.required_entities!=rule.entities
+            or len(rule.entities)!=1):
+        return False
+    try:
+        catalog=parse_catalog(options.get("approval_catalog"))
+    except ApprovalError:
+        return False
+    grant=catalog.entries.get(rule.entities[0])
+    return bool(catalog.status=="active" and grant and grant.permission=="control"
+                and not grant.members and grant.guard==DEVICE_COMMAND_GUARD)
 
 
 @dataclass(frozen=True)

@@ -5,10 +5,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.components.homeassistant.exposed_entities import async_should_expose
 from homeassistant.util import dt as dt_util
 from datetime import date, timedelta, timezone
-from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, calculate, command_matches
+from decimal import Decimal
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, SWITCH_OPS, DEVICE_COMMAND_OPS, Invalid, calculate, command_matches
 from .frigate import query_events
 from .frigate_auth import auth_ready
-from .approvals import legacy_read_allowed
+from .approvals import legacy_read_allowed, device_command_granted
 from .approval_activation import current_policy_matches
 from .data_quality import Sample, select_quality, timestamp, age_seconds
 from .module_state import state_stamp, translated_state, read_attribute_problem
@@ -77,18 +78,24 @@ def quality_failure(rule,err,details,language):
         return None
     return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
 
-async def allowed(hass, context, rule, options, *, preview=False):
+async def allowed(hass, context, rule, options, *, preview=False, device_command=False):
     # An explicitly installed catalog is authoritative. A malformed/draft
-    # catalog never falls back to legacy permissions. No new writes yet.
+    # catalog never falls back to legacy permissions.
     if getattr(rule,"module","") and "approval_catalog" not in options:
         return False
-    if "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule):
+    if device_command:
+        if not device_command_granted(options,rule):
+            return False
+    elif rule.operation in SWITCH_OPS or (
+            "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule)):
         return False
     # Fail closed for callers without an authenticated HA user.
     if not context or not context.user_id:
         return False
     user = await hass.auth.async_get_user(context.user_id)
     if not user or not user.is_active or (rule.users and user.id not in rule.users):
+        return False
+    if device_command and getattr(user,"system_generated",False):
         return False
     if rule.operation=="routine" and (not user.is_admin or not options["allow_routines"]):
         return False
@@ -101,6 +108,52 @@ async def allowed(hass, context, rule, options, *, preview=False):
         if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
             return False
     return preview or current_policy_matches(hass,options,rule)
+
+async def execute_native_device(hass, context, rule, value, language, *, already_satisfied=False):
+    """Dispatch a validated action. Callers apply their own permission boundary."""
+    op=rule.operation
+    eid=rule.entities[0]
+    domain=eid.split(".",1)[0]
+    data={"entity_id":eid}
+    if op in SWITCH_OPS:
+        target=op.removeprefix("switch_")
+        service="turn_"+target
+        verify=lambda s: s.state==target
+    elif op in {"media_play","media_pause"}:
+        service=op
+        target="playing" if op=="media_play" else "paused"
+        verify=lambda s: s.state==target
+    elif op=="volume":
+        service="volume_set"
+        data["volume_level"]=value/100
+        def verify(state):
+            volume=state.attributes.get("volume_level")
+            return type(volume) in (int,float) and abs(volume-data["volume_level"])<=0.02
+    elif op=="timer_start":
+        seconds=int(Decimal(str(value))*int(rule.factor))
+        if not 1<=seconds<=86400:
+            raise Invalid("Duration outside limits")
+        hours,remainder=divmod(seconds,3600)
+        minutes,seconds=divmod(remainder,60)
+        service="start"
+        data["duration"]=f"{hours}:{minutes:02}:{seconds:02}"
+        verify=lambda s: s.state=="active" and s.attributes.get("duration")==data["duration"]
+    elif op=="timer_cancel":
+        service="cancel"
+        verify=lambda s: s.state=="idle"
+    else:
+        raise Invalid("Unsupported device action")
+    state=hass.states.get(eid)
+    if already_satisfied and state is not None and verify(state):
+        return rule.label+": "+msg(language,"Zielzustand bereits erreicht.","Target state already reached.")
+    await hass.services.async_call(domain,service,data,blocking=True,context=context)
+    for _ in range(10):
+        state=hass.states.get(eid)
+        if state is not None and verify(state):
+            return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified.")
+        await asyncio.sleep(.2)
+    return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
+
 
 async def eligible(hass, context, rules, options):
     return {r.id:r for r in rules if r.enabled and (r.operation not in CONTROL_OPS or options["allow_control"]) and await allowed(hass,context,r,options)}
@@ -225,22 +278,8 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             service="turn_on"
             data["brightness_pct"]=round(target)
             verify=lambda s: s.state=="on" and abs((s.attributes.get("brightness") or 0)*100/255-target)<=2
-        elif op == "media_play":
-            service="media_play"
-            verify=lambda s: s.state=="playing"
-        elif op == "media_pause":
-            service="media_pause"
-            verify=lambda s: s.state=="paused"
-        elif op == "timer_start":
-            seconds=int(value*rule.factor)
-            if not 1<=seconds<=86400:
-                raise Invalid("Duration outside limits")
-            service="start"
-            data["duration"]=str(timedelta(seconds=seconds))
-            verify=lambda s: s.state=="active" and s.attributes.get("duration")==data["duration"]
-        elif op == "timer_cancel":
-            service="cancel"
-            verify=lambda s: s.state=="idle"
+        elif op in DEVICE_COMMAND_OPS:
+            return await execute_native_device(hass,context,rule,value,language)
         elif op == "todo_add":
             async def count_item():
                 result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
@@ -251,10 +290,6 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
             if await count_item()>before:
                 return rule.label+": "+msg(language,"Eintrag bestätigt.","Item verified.")
             return rule.label+": "+msg(language,"Zielzustand nicht bestätigt.","Target state not verified.")
-        elif op == "volume":
-            service="volume_set"
-            data["volume_level"]=value/100
-            verify=lambda s: abs(s.attributes.get("volume_level",-2)-value/100)<=0.02
         elif op == "temperature":
             state=states[0]
             if not state.attributes.get("min_temp",10)<=value<=state.attributes.get("max_temp",30):

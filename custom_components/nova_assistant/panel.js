@@ -287,7 +287,11 @@ class NovaAssistantPanel extends HTMLElement {
       const raw=readEditor(),item=raw.entity_permissions[eid];
       if(!item||busy)return;
       if(permission==='none')delete raw.entity_permissions[eid];
-      else raw.entity_permissions[eid]={...item,permission};
+      else{
+        raw.entity_permissions[eid]={...item,permission};
+        if(permission==='read'&&item.implementation_guard==='nova_device_commands_v1')
+          delete raw.entity_permissions[eid].implementation_guard;
+      }
       // The server canonicalizes permission entries; remove stale redundant
       // summaries from full external exports after editing the actual rights.
       delete raw.areas;delete raw.counts;
@@ -313,6 +317,19 @@ class NovaAssistantPanel extends HTMLElement {
         if(item.implementation_guard)row.append(this.node('p',t('Besondere Implementierungsgrenze','Special implementation guard')+': '+item.implementation_guard));
         const select=this.pick(row,t('Freigabe für ','Permission for ')+id,[['read',t('Nur lesen','Read only')],['control',t('Lesen und steuern (Entwurf)','Read and control (draft)')],['none',t('Aus Entwurf entfernen','Remove from draft')]],item.permission,v=>changePermission(id,v));
         select.disabled=busy;
+        if(/^(switch|media_player|timer)\./.test(id)&&!item.group_members_expected?.length
+            &&(!item.implementation_guard||item.implementation_guard==='nova_device_commands_v1')){
+          const scoped=item.implementation_guard==='nova_device_commands_v1';
+          const stage=this.button(scoped?t('Native Befehlsfreigabe aus Entwurf entfernen','Remove native command scope from draft')
+            :t('Native Befehlsfreigabe vormerken','Stage native command scope'),()=>{
+            const raw=readEditor(),entry=raw.entity_permissions[id];
+            if(scoped)delete entry.implementation_guard;
+            else{entry.permission='control';entry.implementation_guard='nova_device_commands_v1';}
+            delete raw.areas;delete raw.counts;editor.value=JSON.stringify(raw,null,2);invalidate();
+            status.textContent=t('Geändert – erneut prüfen','Changed – review again');refreshRows();
+          });
+          stage.disabled=busy;row.append(stage);
+        }
         if(id.startsWith('camera.')){
           const scope=this.node('details');scope.append(this.node('summary',t('Frigate-Ereignismetadaten (Entwurf)','Frigate event metadata (draft)')));
           const parts=(item.implementation_guard||'').split(':');
@@ -431,19 +448,21 @@ class NovaAssistantPanel extends HTMLElement {
     registryBox.append(searchRegistry,registryRows);
     const activationBox=this.node('details');
     activationBox.append(this.node('summary',t('Aktiven Lesekatalog verwalten','Manage active read catalog')),
-      this.node('p',t('Aktivierung: Nur Lesezugriffe. Steuerfreigaben bleiben vorgemerkt. Die globale Gerätesteuerung bleibt aus. Ein gesperrter Katalog fällt nicht auf alte Rechte zurück.','Activation: read access only. Control approvals remain staged. Global device control stays off. A suspended catalog never falls back to legacy permissions.')));
+      this.node('p',t('Native Gerätebefehle brauchen eine ausdrückliche Katalogaktivierung und eine Bestätigung je Aktion.','Native device commands require explicit catalog activation and confirmation for each action.')));
     const activeStatus=this.node('p'),activationOutput=this.node('pre');activationOutput.hidden=true;
     let activeState=null,activationReview=null;
     const loadActive=this.button(t('Aktiven Stand prüfen','Inspect active status'),async()=>await run(async()=>{
       activationReview=null;activationOutput.hidden=true;
       activeState=await this._hass.callWS({type:'nova_assistant/approval_active_get'});
-      activeStatus.textContent=({legacy:t('Bisherige Intent-Regeln aktiv','Legacy rules active'),suspended:t('Alle Katalogrechte gesperrt','All catalog access suspended'),active_read_only:t('Lesekatalog aktiv','Read catalog active')})[activeState.status]||t('Unbekannter Status','Unknown status');
+      activeStatus.textContent=({legacy:t('Bisherige Intent-Regeln aktiv','Legacy rules active'),suspended:t('Alle Katalogrechte gesperrt','All catalog access suspended'),active_read_only:t('Lesekatalog aktiv','Read catalog active'),active_device_commands:t('Katalog mit nativen Gerätebefehlen aktiv','Catalog with native device commands active')})[activeState.status]||t('Unbekannter Status','Unknown status');
     }));
     const reviewActivation=this.button(t('Gespeicherten Entwurf zur Aktivierung prüfen','Review saved draft for activation'),async()=>await run(async()=>{
       activationReview=null;activationOutput.hidden=true;
       activeState=await this._hass.callWS({type:'nova_assistant/approval_active_get'});
       const r=await this._hass.callWS({type:'nova_assistant/approval_preview',catalog:saved});
       activationOutput.textContent=JSON.stringify({
+        [t('Ziele für native Gerätebefehle','Native device command targets')]:r.native_device_commands||0,
+        [t('Regeln für native Gerätebefehle','Native device command rules')]:r.native_device_routes||[],
         [t('Registry-Lücken','Missing registry entries')]:r.missing_registry,
         [t('Deaktiviert','Disabled')]:r.disabled,
         [t('Nicht verfügbar','Unavailable')]:r.unavailable,
@@ -454,14 +473,19 @@ class NovaAssistantPanel extends HTMLElement {
       },null,2);activationOutput.hidden=false;
       if(activeState.allow_control||r.missing_registry?.length||r.migration_gaps?.length||r.invalid_primaries?.length||!r.registry_sha256)
         throw Error(t('Aktivierungsvoraussetzungen fehlen','Activation prerequisites failed'));
-      activationReview={revision,sha256:r.sha256,registry_sha256:r.registry_sha256,expected_active:activeState.sha256};
+      activationReview={revision,sha256:r.sha256,registry_sha256:r.registry_sha256,expected_active:activeState.sha256,
+        confirm:r.native_device_commands?'ACTIVATE_DEVICE_COMMANDS':'ACTIVATE_READ_ONLY'};
+      activate.textContent=r.native_device_commands?t('Katalog mit Gerätebefehlen aktivieren','Activate catalog with device commands'):t('Lesekatalog aktivieren','Activate read catalog');
       activeStatus.textContent=t('Geprüft – noch nicht aktiviert','Reviewed – not activated');
     }));
     const activate=this.button(t('Lesekatalog aktivieren','Activate read catalog'),async()=>{
-      if(!activationReview||!confirm(t('Geprüften Lesekatalog aktivieren? Nicht freigegebene Ziele werden gesperrt.','Activate reviewed read catalog? Unapproved targets will be blocked.')))return;
+      if(!activationReview)return;
+      const native=activationReview.confirm==='ACTIVATE_DEVICE_COMMANDS';
+      const prompt=native?t('Geprüften Katalog mit nativen Gerätebefehlen aktivieren? Jede Aktion erfordert eine Bestätigung.','Activate the reviewed catalog with native device commands? Each action requires confirmation.'):t('Geprüften Lesekatalog aktivieren?','Activate the reviewed read catalog?');
+      if(!confirm(prompt))return;
       await run(async()=>{
-        activeState=await this._hass.callWS({type:'nova_assistant/approval_activate',...activationReview,confirm:'ACTIVATE_READ_ONLY'});
-        activationReview=null;activeStatus.textContent=t('Lesekatalog aktiv – keine Steuerrechte aktiviert','Read catalog active – no writes enabled');
+        activeState=await this._hass.callWS({type:'nova_assistant/approval_activate',...activationReview});
+        activationReview=null;activeStatus.textContent=native?t('Katalog mit nativen Gerätebefehlen aktiv','Catalog with native device commands active'):t('Lesekatalog aktiv – keine Steuerrechte aktiviert','Read catalog active – no writes enabled');
       });
     });activate.className='primary';
     const suspend=this.button(t('Alle Katalogrechte sofort sperren','Suspend all catalog access'),async()=>{
@@ -556,7 +580,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       if(r.module&&r.operation==='read'&&!r.attribute&&!r.quality)this.field(card,t('Optionale deutsche Zustandsbezeichnungen (Rohwert | Text)','Optional German state labels (raw value | text)'),Object.entries(r.state_labels||{}).map(([k,v])=>k+' | '+v).join('\n'),v=>r.state_labels=Object.fromEntries(v.split('\n').map(l=>l.split('|').map(s=>s.trim())).filter(row=>row.length===2&&row[0]&&row[1])),'textarea');
       this.field(card,t('Modell-Aliasse (je Zeile)','Model aliases (one per line)'),(r.aliases||[]).join('\n'),v=>r.aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       this.field(card,t('Nur Schnellpfad – exakte Lesephrasen (je Zeile)','Fast path only – exact read phrases (one per line)'),(r.fast_aliases||[]).join('\n'),v=>r.fast_aliases=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
-      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
+      this.pick(card,t('Operation','Operation'),[['read','Read'],['sum','Sum'],['balance','Power balance'],['forecast','Weather forecast'],['list','To-do list'],['events','Calendar events'],['on','Light on'],['off','Light off'],['switch_on',t('Steckdose ein','Outlet on')],['switch_off',t('Steckdose aus','Outlet off')],['brightness','Brightness'],['volume','Volume'],['temperature','Temperature'],['dim_relative','Relative brightness'],['media_play','Play'],['media_pause','Pause'],['timer_start','Start timer'],['timer_cancel','Cancel timer'],['todo_add','Add shopping item'],['routine',t('Szene/Skript/Automation mit Zustandsprüfung','Verified scene/script/automation')],['frigate_events',t('Frigate-Ereignisse','Frigate events')]],r.operation,v=>{r.operation=v;r.period=v==='frigate_events'?'last24h':v==='events'?'next24h':'tomorrow';if(!['read','sum','balance'].includes(v))r.response_template='';this.render();});
       const sources=this.node('div');for(const [j,id] of (r.entities||[]).entries()){const list=choices.some(x=>x[0]===id)?choices:[[id,id],...choices];this.pick(sources,t('Datenquelle','Source')+' '+(j+1),list,id,v=>r.entities[j]=v);if(r.entities.length>1)sources.append(this.button('−',()=>{r.entities.splice(j,1);this.render();}));}
       if((r.entities||[]).length<5)sources.append(this.button(t('Quelle hinzufügen','Add source'),()=>{r.entities.push(catalog[0]?.id||'');this.render();}));card.append(sources);
       if(r.operation==='forecast')this.pick(card,t('Zeitraum','Period'),[['today',t('Heute','Today')],['tomorrow',t('Morgen','Tomorrow')]],r.period||'tomorrow',v=>r.period=v);
@@ -566,7 +590,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
       if(['read','sum','balance','dim_relative','timer_start'].includes(r.operation)){this.field(card,t('Einheit (optional)','Unit (optional)'),r.unit||'',v=>r.unit=v);this.field(card,t('Faktor','Factor'),r.factor??1,v=>r.factor=v,'number');this.field(card,t('Nachkommastellen','Decimals'),r.decimals??1,v=>r.decimals=v,'number');}
       if(['read','sum','balance'].includes(r.operation))this.field(card,t('Antwortvorlage (optional: {label}, {value}, {unit}, {timestamp})','Reply template (optional: {label}, {value}, {unit}, {timestamp})'),r.response_template||'',v=>r.response_template=v,'textarea');
       if(r.operation==='read')this.pick(card,t('Attribut','Attribute'),[['','State'],...['temperature','current_temperature','brightness','volume_level','humidity','battery_level','hvac_action','event_type'].map(x=>[x,x])],r.attribute||'',v=>r.attribute=v);
-      if(['on','off','brightness','volume','temperature','dim_relative','media_play','media_pause','timer_start','timer_cancel','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge)','Approved commands (one per line; {value} for numbers, {text} for items)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
+      if(['on','off','switch_on','switch_off','brightness','volume','temperature','dim_relative','media_play','media_pause','timer_start','timer_cancel','todo_add','routine'].includes(r.operation))this.field(card,t('Explizit erlaubte Befehle (je Zeile; {value} für Zahlen, {text} für Einträge)','Approved commands (one per line; {value} for numbers, {text} for items)'),(r.commands||[]).join('\n'),v=>r.commands=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
       const advanced=this.node('details');advanced.className='advanced';advanced.append(this.node('summary',t('Erweiterte Einstellungen','Advanced settings')));card.append(advanced);
       this.field(advanced,t('Maximales Zustandsalter in Sekunden (0 = aus)','Maximum state age in seconds (0 = off)'),r.max_age??0,v=>r.max_age=v,'number');
       this.field(advanced,t('Erlaubte HA-Benutzer-IDs (optional, je Zeile)','Allowed HA user IDs (optional, one per line)'),(r.users||[]).join('\n'),v=>r.users=v.split('\n').map(s=>s.trim()).filter(Boolean),'textarea');
@@ -577,6 +601,24 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const importBtn=this.node('input');importBtn.type='file';importBtn.accept='.json,application/json';importBtn.onchange=async()=>{try{const f=importBtn.files[0];if(!f||f.size>200000)throw Error('Invalid file');const obj=JSON.parse(await f.text());if(obj.version!==1||!Array.isArray(obj.rules))throw Error('Invalid version');this.rules=obj.rules;this.render();}catch(e){status.textContent=e.message;}};
     save.className='primary';const savebar=this.node('div');savebar.className='savebar';savebar.append(save,status);const backup=this.node('details');backup.append(this.node('summary',t('Import / Export','Import / Export')),exportBtn,importBtn);sec.append(backup,savebar);pages.intents.append(sec);
     const test=this.node('section');test.append(this.node('h2',t('Testlabor – nur Simulation','Test lab – simulation only')));
+    const deviceBox=this.node('details');
+    deviceBox.append(this.node('summary',t('Gerätebefehl simulieren','Simulate device command')));
+    const deviceInput=this.field(deviceBox,t('Gerätebefehl','Device command'),'',()=>{});
+    deviceInput.maxLength=350;
+    const deviceOutput=this.node('p');deviceOutput.setAttribute('role','status');
+    const devicePreview=this.button(t('Befehl prüfen','Check command'),async()=>{
+      if(!deviceInput.value.trim())return;
+      devicePreview.disabled=true;
+      try{
+        const result=await this._hass.callWS({type:'nova_assistant/device_command_preview',text:deviceInput.value.trim()});
+        const labels={unresolved:t('Keine passende Befehlsvorlage','No matching command template'),ambiguous:t('Mehrdeutige Befehlsvorlage','Ambiguous command template'),rejected:t('Befehl gesperrt oder Ziel nicht verfügbar','Command denied or target unavailable'),no_confirmation:t('Die Simulation öffnet keine Bestätigung','Simulation does not open a confirmation')};
+        deviceOutput.textContent=result.status==='confirmation_required'
+          ?t('Bestätigung erforderlich. Simuliert','Confirmation required. Simulated')+' · '+result.label+' · '+result.operation+(result.value==null?'':' · '+result.value)
+          :labels[result.status]||t('Prüfung fehlgeschlagen','Check failed');
+      }catch{deviceOutput.textContent=t('Prüfung fehlgeschlagen','Check failed');}
+      finally{devicePreview.disabled=false;}
+    });
+    deviceBox.append(devicePreview,deviceOutput);test.append(deviceBox);
     const input=this.node('textarea');input.placeholder=t('Eine Anfrage pro Zeile','One request per line');const model=this.node('input');model.placeholder=t('Optional: Modellname','Optional: model name');const output=this.node('pre');
     const run=this.button(t('Testreihe starten','Run tests'),async()=>{run.disabled=true;output.textContent='';try{for(const text of input.value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,100)){try{const result=await this._hass.callWS({type:'nova_assistant/test',text,prompt_profile:profileA.value,...(model.value.trim()?{model:model.value.trim()}:{})});output.textContent+=text+'\n'+JSON.stringify(result,null,2)+'\n\n';}catch(e){output.textContent+=text+'\n'+(e.message||'Error')+'\n\n';}}}finally{run.disabled=false;}});
     const discover=this.button(t('Installierte Modelle laden','Discover installed models'),async()=>{try{const result=await this._hass.callWS({type:'nova_assistant/models'});const list=this.node('datalist');list.id='nova-model-list';for(const name of result.models){const opt=this.node('option');opt.value=name;list.append(opt);}test.querySelector('#nova-model-list')?.remove();test.append(list);model.setAttribute('list',list.id);modelB.setAttribute('list',list.id);output.textContent=result.models.join(', ');}catch(e){output.textContent=e.message||'Error';}});
@@ -680,7 +722,7 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const percentile=(a,p)=>a.length?a.slice().sort((x,y)=>x-y)[Math.max(0,Math.ceil(p*a.length)-1)].toFixed(3)+' s':'–';
     stats.append(this.node('p',t('Gesamtdauer p50 / p95','Total p50 / p95')+': '+percentile(records.map(r=>r.seconds),.5)+' / '+percentile(records.map(r=>r.seconds),.95)));
     for(const [source,label] of [['exact_read',t('Schnellpfad','Fast path')],['intent_cache',t('Intent-Cache','Intent cache')],['ollama','Ollama'],['light_pilot',t('Licht-Schnellpfad','Exact lighting')],['semantic_light',t('KI-Licht','AI lighting')],['semantic_light_shadow',t('KI-Licht-Simulation','AI lighting shadow')]]){const rows=timed.filter(r=>r.source===source);if(rows.length)stats.append(this.node('p',label+' · '+rows.length+' · p50 / p95: '+percentile(rows.map(r=>r.routing_seconds),.5)+' / '+percentile(rows.map(r=>r.routing_seconds),.95)));}
-    for(const [key,label] of [['eligibility_seconds',t('Rechteprüfung','Eligibility')],['api_seconds',t('Modell-API','Model API')],['overhead_seconds',t('API-Overhead (Wartezeit/Transport)','API overhead (wait/transport)')],['load_seconds',t('Modell laden','Model loading')],['prompt_eval_seconds',t('Prompt-Verarbeitung','Prompt evaluation')],['eval_seconds',t('Generierung','Generation')],['response_seconds',t('Antwortverarbeitung','Response processing')]]){const values=records.map(r=>r[key]).filter(Number.isFinite);if(values.length)stats.append(this.node('p',label+' · p50 / p95: '+percentile(values,.5)+' / '+percentile(values,.95)));}
+    for(const [key,label] of [['eligibility_seconds',t('Rechteprüfung','Eligibility')],['queue_seconds',t('Warten auf den Modellaufruf','Model request queue')],['api_seconds',t('Modell-API','Model API')],['overhead_seconds',t('API-Overhead (Wartezeit/Transport)','API overhead (wait/transport)')],['load_seconds',t('Modell laden','Model loading')],['prompt_eval_seconds',t('Prompt-Verarbeitung','Prompt evaluation')],['eval_seconds',t('Generierung','Generation')],['response_seconds',t('Antwortverarbeitung','Response processing')]]){const values=records.map(r=>r[key]).filter(Number.isFinite);if(values.length)stats.append(this.node('p',label+' · p50 / p95: '+percentile(values,.5)+' / '+percentile(values,.95)));}
     const qualityBox=this.node('details');qualityBox.append(this.node('summary',t('Datenqualität','Data quality')));
     const qualityRows=records.slice().reverse().flatMap(r=>(r.data_quality||[]).map(d=>({...d,time:r.time})));
     const qualityLabels={pv_zero_assumed:t('0 W angenommen – nicht gemessen','0 W assumed – not measured'),ok:t('Gültig','Valid'),fallback:t('Ersatzquelle','Fallback'),conflict:t('Abweichung','Conflict'),conflict_unresolved:t('Widerspruch ohne sicheren Wert','Unresolved conflict'),inconsistent_balance:t('Unplausible Bilanz','Inconsistent balance'),stale_source_status:t('Quellenstatus veraltet','Stale source status'),unavailable:t('Nicht verfügbar','Unavailable'),stale:t('Veraltet','Stale'),valid:t('Gültig','Valid'),unit_mismatch:t('Falsche Einheit','Unit mismatch'),out_of_range:t('Außerhalb Grenzen','Out of range'),missing_timestamp:t('Zeitstempel fehlt','Missing timestamp'),future_timestamp:t('Zeitstempel in Zukunft','Future timestamp'),not_numeric:t('Kein Zahlenwert','Not numeric'),invalid_source_status:t('Quellenstatus ungültig','Invalid source status'),invalid_receipt:t('Datensatzempfang ungültig/veraltet','Receipt invalid/stale'),time_skew:t('Zeitlich nicht vergleichbar','Timestamp skew'),history_complete:t('Statistikintervalle vollständig','Statistics complete'),history_partial:t('Teilstatistik','Partial statistics'),history_unavailable:t('Keine Statistik','No statistics'),history_source:t('Statistikquelle','Statistics source')};
@@ -705,6 +747,10 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     historyBox.append(historyRun,historyOutput);qualityBox.append(historyBox);
     stats.append(qualityBox);
     const outcomeLabels={success:t('Verarbeitet','Processed'),unresolved:t('Nicht zugeordnet','Unresolved'),policy_rejected:t('Sicherheitsgrenze','Policy rejected'),data_unavailable:t('Daten nicht verfügbar','Data unavailable'),invalid_output:t('Ungültige Modellantwort','Invalid model output'),timeout:t('Zeitüberschreitung','Timeout'),connection_error:t('Verbindungsfehler','Connection error'),execution_error:t('Ausführungsfehler','Execution error'),confirmation_required:t('Bestätigung erforderlich','Confirmation required'),cancelled:t('Abgebrochen','Cancelled'),no_pending_confirmation:t('Keine offene Bestätigung','No pending confirmation'),unverified:t('Zielzustand unbestätigt','Unverified'),command_sent:t('Effektbefehl angenommen','Effect command accepted'),simulation:t('Simulation ohne Aktion','Simulation without action'),partial_success:t('Teilweise verarbeitet','Partially processed'),legacy_unknown:t('Alteintrag ohne Kategorie','Legacy uncategorized')};
+    for(const [phase,label] of [['queue',t('Warteschlange','Queue')],['headers',t('Bis zu den HTTP-Headern','Before HTTP headers')],['body',t('Beim Lesen der Antwort','Reading the response')]]){
+      const count=records.filter(r=>r.timeout_phase===phase).length;
+      if(count)stats.append(this.node('p',t('Modell-Zeitüberschreitung','Model timeout')+' · '+label+' · '+count));
+    }
     for(const [key,label] of Object.entries(outcomeLabels)){const count=records.filter(r=>(r.outcome||'legacy_unknown')===key).length;if(count)stats.append(this.node('p',label+': '+count));}
     const reviewLabels={correct:t('Korrekt','Correct'),incorrect:t('Falsch','Incorrect'),uncertain:t('Unklar','Uncertain'),clear:t('Bewertung entfernen','Clear review')};
     stats.append(this.node('p',t('Verarbeitet bedeutet nicht automatisch inhaltlich korrekt. Bewertungen bleiben lokal und ändern keine Regeln. Ohne gespeicherten Gesprächsinhalt nur bewerten, wenn die konkrete Anfrage bekannt ist.','Processed does not imply semantic correctness. Reviews stay local and never change rules. Without stored conversation text, review only if you know the original request.')));

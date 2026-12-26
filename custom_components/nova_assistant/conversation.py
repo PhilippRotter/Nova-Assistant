@@ -6,19 +6,20 @@ from homeassistant.components import conversation
 from homeassistant.components.conversation import ChatLog, ConversationEntity, ConversationInput, ConversationResult
 from homeassistant.components.conversation.chat_log import AssistantContent
 from .const import DEFAULTS
-from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_clauses, confirmation_answer, explicit_control, knowledge_safe
+from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_clauses, confirmation_answer, explicit_control, knowledge_safe, looks_like_read_command
 from .confirmation import question
 from .feedback import failure_outcome
-from .executor import eligible, execute, msg, quality_failure
+from .executor import eligible, execute, execute_native_device, msg, quality_failure
 from .core import module_aware_history
 from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
 from .knowledge import answer_knowledge
 from .approvals import ApprovalError, parse_catalog
-from .dynamic_query import parse_request
-from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolve_target
-from .dynamic_history import parse_dynamic_history
+from .dynamic_query import UNITS, parse_request
+from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolve_target, fixed_read_request
+from .dynamic_history import HistoricalMeasurement, parse_dynamic_history
+from .history_query import HistoryRequest
 from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
                         PeriodClarification, historical_followup, aggregation_reply, missing_room,
                         room_reply, is_room_reply, is_aggregation_reply, known_room_reply, is_topic_reply, is_period_reply)
@@ -27,7 +28,7 @@ from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
 from .light_settings import EffectUnavailable, effect_name, canonical
-from . import semantic_light
+from . import device_commands, semantic_light
 from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
 
@@ -55,9 +56,11 @@ def light_already_feedback(reviewed,language):
 
 def add_model_timings(timings,provider):
     metrics=provider.last_metrics
-    for field in ("load_duration","prompt_eval_duration","eval_duration","api_duration","total_duration","overhead_duration"):
+    for field in ("load_duration","prompt_eval_duration","eval_duration","api_duration","total_duration","overhead_duration","queue_duration"):
         if type(metrics.get(field)) is int and metrics[field]>=0:
             timings[field.replace("_duration","_seconds")]=metrics[field]/1e9
+    if metrics.get("timeout_phase") in ("queue","headers","body"):
+        timings["timeout_phase"]=metrics["timeout_phase"]
     if metrics.get("variant") in ("power","full","effect","compound","choice"):
         timings["model_variant"]=metrics["variant"]
 
@@ -109,6 +112,7 @@ class NovaConversation(ConversationEntity):
             legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
             timings["eligibility_seconds"]=time.monotonic()-start
             pending=self.provider.pending.pop(key)
+            device_candidates=device_commands.candidates(user_input.text,configured) if strict_catalog and not options["allow_control"] else ()
             # Recognized short replies never go through the general router.
             room_missing=missing_room(user_input.text) if strict_catalog and not legacy_exact and scoped_module is None else None
             continuation=strict_catalog and (is_followup(user_input.text)
@@ -142,20 +146,23 @@ class NovaConversation(ConversationEntity):
                                     followup=resolve_followup(user_input.text,anchor.request)
                 except ApprovalError:
                     pass
+            fixed_history=None
+            if history_followup is not None and anchor.route is not None:
+                fixed_history=HistoryRequest(anchor.route,history_followup.aggregation,history_followup.window)
             request=followup
             query=history_followup
             decision=confirmation_answer(user_input.text)
             if pilot_pending is not None and decision is not True:
                 # A cancel or unrelated owner turn discards the one-shot arm.
                 pilot.clear()
-            light_request=light_command(user_input.text) if strict_catalog else None
+            light_request=light_command(user_input.text) if strict_catalog and not device_candidates else None
             # The semantic route may recover a malformed exact target or an
             # unrecognized effect, but never a denied permission or a failed
             # service. Exact working commands and armed pilots take priority.
             semantic_target=None
             semantic_rejected=False
             light_mode=semantic_light.mode(options)
-            if (strict_catalog and light_mode!="off" and pilot_seq is None
+            if (strict_catalog and not device_candidates and light_mode!="off" and pilot_seq is None
                     and pilot_pending is None and not pilot.arm and not pilot.running
                     and decision is None and not legacy_exact and not exact_read(user_input.text,module_configured)
                     and key[0] and key[1]
@@ -210,7 +217,7 @@ class NovaConversation(ConversationEntity):
                         raise ApprovalError("Lighting context changed")
                     elif light_mode=="shadow":
                         reviewed=await review_light(self.hass,self.entry,key[0],semantic_target.entity,
-                            proposal.operation,proposal.value,proposal.transition,regular=True)
+                            proposal.operation,proposal.value,proposal.transition,regular=True,allow_absolute_wake=proposal.absolute_brightness)
                         outcome="simulation"
                         de,en=light_phrases(reviewed)
                         count=len(reviewed.members)
@@ -220,7 +227,7 @@ class NovaConversation(ConversationEntity):
                         answer=msg(language,"Simulation – keine Aktion. Erkannt: ","Simulation – no action. Recognized: ")+msg(language,de,en)+members+"."+confirmation
                     else:
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,
-                            proposal.parsed,expected_entity=semantic_target.entity)
+                            proposal.parsed,expected_entity=semantic_target.entity,allow_absolute_wake=proposal.absolute_brightness)
                         if reviewed.already_satisfied:
                             success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
                             if options["history"]:
@@ -286,13 +293,47 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Abgebrochen.","Cancelled.")
                 else:
                     previous,value=pending
-                    if rules.get(previous.id)!=previous:
-                        raise Invalid("Confirmed target changed or is no longer allowed")
-                    plan=[(previous.id,value)]
-                    stage="execution"
-                    answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,confirmed=True,quality_details=quality_details)
+                    if isinstance(value,device_commands.Review):
+                        timings["source"]="device_command"
+                        plan=[(previous.id,value.value)]
+                        stage="execution"
+                        try:
+                            match=device_commands.Match(previous,value.value,value.template)
+                            if configured_enabled.get(previous.id)!=previous:
+                                raise ApprovalError("Command changed")
+                            current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
+                            if (current!=value or not self.provider.followups.is_current(key,token)
+                                    or self.entry.runtime_data is not self.provider):
+                                raise ApprovalError("Command confirmation changed")
+                        except ApprovalError:
+                            raise Invalid("Confirmed target changed or is no longer allowed") from None
+                        answer=await execute_native_device(self.hass,user_input.context,previous,value.value,language,
+                                                           already_satisfied=True)
+                    else:
+                        if rules.get(previous.id)!=previous:
+                            raise Invalid("Confirmed target changed or is no longer allowed")
+                        plan=[(previous.id,value)]
+                        stage="execution"
+                        answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,
+                                             confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
+            elif device_candidates:
+                timings.update(source="device_command",routing_seconds=0)
+                try:
+                    if len(device_candidates)!=1 or legacy_exact or pilot.arm or pilot.running:
+                        raise ApprovalError("Ambiguous command")
+                    match=device_candidates[0]
+                    reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
+                    if not self.provider.followups.is_current(key,token) or self.entry.runtime_data is not self.provider:
+                        raise ApprovalError("Command turn changed")
+                    answer=question(self.hass,match.rule,match.value,language)
+                    plan=[(match.rule.id,match.value)]
+                    self.provider.pending.set(key,match.rule,reviewed,device_command=True)
+                    outcome="confirmation_required"
+                except ApprovalError:
+                    outcome="policy_rejected"
+                    answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")
             elif room_missing is not None:
                 timings["source"]="clarification"
                 if options["history"] and token is not None:
@@ -302,14 +343,15 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Bitte nenne die Messgröße und den Raum in einer vollständigen Frage.","Please name the measurement and room in one complete question.")
             elif period_question is not None:
                 timings["source"]="clarification"
-                self.provider.followups.remember(key,token,anchor.request,anchor.entity_id,fingerprint,period=period_question.window)
+                self.provider.followups.remember(key,token,anchor.request,anchor.entity_id,fingerprint,period=period_question.window,route=anchor.route)
                 answer=msg(language,"Möchtest du den Mittelwert, das Minimum oder das Maximum?","Would you like the mean, minimum or maximum?")
             elif continuation and followup is None and history_followup is None:
                 timings["source"]="followup_unresolved"
                 answer=msg(language,"Bitte nenne die Messgröße, den Raum und gegebenenfalls den Zeitraum vollständig. Es gibt keinen eindeutigen passenden Gesprächskontext.","Please name the measurement, room and, if needed, time period explicitly. There is no matching unambiguous conversation context.")
-            elif not continuation and (historical:=module_aware_history(user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now())) is not None:
+            elif (historical:=fixed_history or (not continuation and module_aware_history(
+                    user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now()))):
                 stage="execution"
-                timings["source"]="history"
+                timings["source"]="followup_history" if continuation else "history"
                 timings["routing_seconds"]=0
                 if historical.window is None:
                     answer=msg(language,"Bitte nenne einen eindeutigen historischen Zeitraum von höchstens 1.830 Tagen.","Please specify an unambiguous historical period of at most 1,830 days.")
@@ -320,7 +362,14 @@ class NovaConversation(ConversationEntity):
                     rule=rules[historical.route]
                     plan=[(rule.id,None)]
                     try:
+                        if fixed_history and (rule.entities!=(anchor.entity_id,) or historical.aggregation not in
+                                {item.aggregation for item in rule.history_phrases}):
+                            raise Invalid("Historical aggregation not approved")
                         result=await read_history(self.hass,self.entry,user_input.context,rule,historical.window,historical.aggregation,options)
+                        if fixed_history and (result["unit"] not in UNITS[anchor.request.measurement]
+                                or resolve_target(self.hass,parse_catalog(options["approval_catalog"]),
+                                                  anchor.request)!=anchor.entity_id):
+                            raise Invalid("Historical source changed")
                         quality_details.append({"route":rule.id,"status":"history_"+result["status"],"coverage":result["coverage"],"missing_hour_count":result["missing_hour_count"],"covered_seconds":result["covered_seconds"],"requested_seconds":result["requested_seconds"],"sources":[{"entity":eid,"status":"history_source"} for eid in result["sources"]]})
                         if result["value"] is None:
                             raise QualityError("statistics_unavailable")
@@ -333,9 +382,15 @@ class NovaConversation(ConversationEntity):
                         answer=f'{rule.label}, {kind}, {a} – {b}: {number} {result["unit"]}.'
                         if result["status"]!="complete":
                             answer+=" "+msg(language,f'Teilwert: {result["covered_seconds"]/3600:.0f} von {result["requested_seconds"]/3600:.1f} Stunden ({result["coverage"]*100:.1f} Prozent Statistikabdeckung); nicht hochgerechnet.',f'Partial value: {result["covered_seconds"]/3600:.0f} of {result["requested_seconds"]/3600:.1f} hours ({result["coverage"]*100:.1f} percent statistics coverage); not extrapolated.')
+                        if strict_catalog and options["history"] and historical.aggregation in {"mean","min","max"}:
+                            historical_request=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
+                            if historical_request is not None and result["unit"] in UNITS[historical_request.measurement]:
+                                self.provider.followups.remember(key,token,historical_request,rule.entities[0],fingerprint,
+                                    history=HistoricalMeasurement(historical_request,historical.aggregation,historical.window),
+                                    route=rule.id)
                         success=True
                         outcome="success"
-                    except (Invalid,QualityError):
+                    except (ApprovalError,Invalid,QualityError):
                         outcome="data_unavailable"
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
             elif not continuation and legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
@@ -384,6 +439,7 @@ class NovaConversation(ConversationEntity):
                         finally:
                             timings["routing_seconds"]=time.monotonic()-started
                             timings["source"]="semantic_measurement"
+                            add_model_timings(timings,self.provider)
                         stage="execution"
                     result=await read_dynamic(self.hass,self.entry,user_input.context,request,options,configured,language)
                     plan=[(result.route,None)]
@@ -403,6 +459,10 @@ class NovaConversation(ConversationEntity):
                 except Invalid as err:
                     outcome=failure_outcome(err,"execution")
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
+            elif strict_catalog and looks_like_read_command(user_input.text):
+                timings.update(source="device_command",routing_seconds=0)
+                outcome="policy_rejected"
+                answer=msg(language,"Bitte nenne ein eindeutiges freigegebenes Ziel und einen passenden Befehl.","Specify an unambiguous approved target and a matching command.")
             else:
                 history=[]
                 if options["history"]:
@@ -418,7 +478,14 @@ class NovaConversation(ConversationEntity):
                     add_model_timings(timings,self.provider)
                 stage="execution"
                 if plan[0][0]=="knowledge" and options["allow_knowledge"] and knowledge_safe(user_input.text):
-                    answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
+                    if options["knowledge_agent"]:
+                        answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
+                    else:
+                        stage="routing"
+                        try:
+                            answer=await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
+                        finally:
+                            add_model_timings(timings,self.provider)
                     success=True
                     outcome="success"
                 elif plan[0][0]=="knowledge":
@@ -462,6 +529,13 @@ class NovaConversation(ConversationEntity):
                         if completed and not success:
                             outcome="partial_success"
                         answer=" ".join(answers)
+                        if (success and strict_catalog and options["history"] and len(plan)==1
+                                and timings["source"]=="exact_read"):
+                            rule=rules[plan[0][0]]
+                            fixed=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
+                            if fixed is not None:
+                                self.provider.followups.remember(key,token,fixed,rule.entities[0],fingerprint,
+                                    route=rule.id if rule.history_phrases else None)
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
         except ApprovalError:
             outcome="unresolved"
@@ -470,7 +544,14 @@ class NovaConversation(ConversationEntity):
         except TimeoutError:
             outcome="timeout"
             success=False
-            answer=msg(language,"Das Sprachmodell hat nicht rechtzeitig geantwortet. Bitte versuche die Anfrage erneut.","The language model did not respond in time. Please try the request again.")
+            if stage=="routing" and timings.get("timeout_phase")=="queue":
+                answer=msg(language,"Die lokale KI ist noch beschäftigt. Bitte versuche es gleich erneut.","The local language model is busy. Please try again shortly.")
+            elif stage=="routing":
+                answer=msg(language,"Die lokale KI hat nicht rechtzeitig geantwortet. Bitte versuche es erneut.","The local language model did not respond in time. Please try again.")
+            elif timings.get("source") in {"device_command","light_pilot","semantic_light","confirmation"}:
+                answer=msg(language,"Die Aktion hat zu lange gedauert. Bitte prüfe vor einer Wiederholung den aktuellen Zustand.","The action took too long. Check the current state before repeating it.")
+            else:
+                answer=msg(language,"Die Anfrage hat zu lange gedauert. Bitte versuche es erneut.","The request took too long. Please try again.")
         except Exception as err:
             outcome=failure_outcome(err,stage)
             success=False

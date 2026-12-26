@@ -277,7 +277,7 @@ def resolve_label(hass,label):
     return next(iter(found)) if len(found)==1 else None
 
 
-async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity=None):
+async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity=None,*,allow_absolute_wake=True):
     options=options_for(entry)
     policy=active_policy(options,key[0])
     if (policy is None or not key[0] or not key[1] or key[0]!=policy["owner"]
@@ -293,7 +293,8 @@ async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity
     value=canonical_value(op,value)
     if not permitted(options,key[0],eid,op,value,transition):
         raise ApprovalError("Regular light operation not enabled")
-    reviewed=await review(hass,entry,key[0],eid,op,value,transition,regular=True)
+    reviewed=await review(hass,entry,key[0],eid,op,value,transition,regular=True,
+                          allow_absolute_wake=allow_absolute_wake)
     if (generation!=pilot.seq or pilot.arm is not None or pilot.running
             or getattr(entry.runtime_data,"light_pilot",None) is not pilot
             or policy!=active_policy(options_for(entry),key[0])

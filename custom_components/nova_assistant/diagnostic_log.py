@@ -33,11 +33,13 @@ class DiagnosticLog:
         row={"id":uuid4().hex,"outcome":outcome if outcome in OUTCOMES else ("success" if success else "legacy_unknown"),"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":bool(success)}
         if timings:
             source=timings.get("source")
-            if source in {"exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","clarification","followup_unresolved","unknown"}:
+            if source in {"exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","device_command","clarification","followup_unresolved","unknown"}:
                 row["source"]=source
             if timings.get("model_variant") in ("power","full","effect","compound","choice"):
                 row["model_variant"]=timings["model_variant"]
-            for key in ("eligibility_seconds","routing_seconds","response_seconds","load_seconds","prompt_eval_seconds","eval_seconds","api_seconds","total_seconds","overhead_seconds"):
+            if timings.get("timeout_phase") in ("queue","headers","body"):
+                row["timeout_phase"]=timings["timeout_phase"]
+            for key in ("queue_seconds","eligibility_seconds","routing_seconds","response_seconds","load_seconds","prompt_eval_seconds","eval_seconds","api_seconds","total_seconds","overhead_seconds"):
                 value=timings.get(key)
                 if type(value) in {int,float} and math.isfinite(value) and value>=0:
                     row[key]=round(value,6)
@@ -68,7 +70,7 @@ class DiagnosticLog:
             return values[max(0,math.ceil(p*len(values))-1)] if values else None
         routing=sorted(r["routing_seconds"] for r in rows if "routing_seconds" in r)
         by_source={}
-        for source in ("exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","clarification","followup_unresolved","unknown"):
+        for source in ("exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","device_command","clarification","followup_unresolved","unknown"):
             values=sorted(r["routing_seconds"] for r in rows if r.get("source")==source and "routing_seconds" in r)
             if values:
                 by_source[source]={"count":len(values),"p50_seconds":percentile(values,.5),"p95_seconds":percentile(values,.95)}

@@ -1,4 +1,5 @@
 """Phase 2: cache is a performance hint, never a permission or value cache."""
+import asyncio
 import json
 import pathlib
 import sys
@@ -109,3 +110,42 @@ class CacheTests(unittest.IsolatedAsyncioTestCase):
             await self.p.classify(f"request {i}",self.rules)
         self.assertEqual(len(self.p._read_cache),CACHE_LIMIT)
         self.assertTrue(all(isinstance(key,bytes) and len(key)==32 for key in self.p._read_cache))
+
+class ProviderTimeoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_response_body_deadline_does_not_retry_and_releases_slot(self):
+        class Response:
+            def raise_for_status(self):
+                pass
+
+            async def json(self):
+                await asyncio.Event().wait()
+
+        class Request:
+            async def __aenter__(self):
+                return Response()
+
+            async def __aexit__(self, *exc):
+                pass
+
+        class Session:
+            calls = 0
+
+            def post(self, *args, **kwargs):
+                self.calls += 1
+                return Request()
+
+        session = Session()
+        provider = Ollama(session, {**DEFAULTS, "timeout": 0.01})
+        with self.assertRaises(TimeoutError):
+            await provider._chat("synthetic", [])
+        self.assertEqual(provider.last_metrics["timeout_phase"], "body")
+        self.assertEqual(session.calls, 1)
+        self.assertGreater(provider.last_metrics["api_duration"], 0)
+        self.assertFalse(provider.chat_lock.locked())
+
+    async def test_queue_deadline_does_not_issue_a_request(self):
+        provider = Ollama(None, {**DEFAULTS, "timeout": 0.01})
+        async with provider.chat_lock:
+            with self.assertRaises(TimeoutError):
+                await provider._chat("synthetic", [])
+            self.assertEqual(provider.last_metrics["timeout_phase"], "queue")

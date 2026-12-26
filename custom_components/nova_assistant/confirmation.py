@@ -1,6 +1,7 @@
 """One-shot confirmation of safe, user-bound ordinary controls."""
+from decimal import Decimal
 import time
-from .core import CONFIRMABLE_OPS, Invalid, explicit_control
+from .core import CONFIRMABLE_OPS, DEVICE_COMMAND_OPS, Invalid
 
 class Pending:
     def __init__(self):
@@ -8,9 +9,9 @@ class Pending:
     def _clean(self):
         now=time.monotonic()
         self.items={k:v for k,v in self.items.items() if v[0]>now}
-    def set(self,key,rule,value):
+    def set(self,key,rule,value,*,device_command=False):
         self._clean()
-        if not key[0] or not key[1] or rule.operation not in CONFIRMABLE_OPS:
+        if not key[0] or not key[1] or rule.operation not in (DEVICE_COMMAND_OPS if device_command else CONFIRMABLE_OPS):
             raise Invalid("Confirmation cannot be bound to a user/session")
         if len(self.items)>=100:
             self.items.pop(next(iter(self.items)))
@@ -33,6 +34,12 @@ def question(hass,rule,value,language):
            "volume":(f"auf {number} Prozent Lautstärke stellen",f"set volume to {number} percent"),
            "temperature":(f"auf {number} Grad einstellen",f"set target temperature to {number} degrees"),
            "media_play":("Wiedergabe starten","start playback"),"media_pause":("Wiedergabe pausieren","pause playback")}
+    verbs["switch_on"]=verbs["on"]
+    verbs["switch_off"]=verbs["off"]
+    verbs["timer_cancel"]=("Timer abbrechen","cancel the timer")
+    if rule.operation=="timer_start":
+        seconds=int(Decimal(str(value))*int(rule.factor))
+        verbs["timer_start"]=(f"Timer für {seconds} Sekunden starten",f"start the timer for {seconds} seconds")
     if rule.operation not in verbs:
         raise Invalid("Action cannot be confirmed")
     return f"Soll ich {name} ({rule.label}) {verbs[rule.operation][0]}?" if de else f"Should I {verbs[rule.operation][1]} for {name} ({rule.label})?"

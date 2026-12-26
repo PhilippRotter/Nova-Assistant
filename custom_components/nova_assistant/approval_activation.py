@@ -1,8 +1,8 @@
-"""Local activation boundary. The first active-catalog release is read-only."""
+"""Local activation boundary for catalog reads and explicit native device commands."""
 import hashlib
 import json
 
-from .approvals import ApprovalError, legacy_read_allowed, parse_catalog
+from .approvals import ApprovalError, DEVICE_COMMAND_GUARD, legacy_read_allowed, parse_catalog
 from .approval_drafts import canonical_draft, digest
 from .const import DOMAIN, DEFAULTS
 from .core import CONTROL_OPS, parse_rules
@@ -71,13 +71,16 @@ def registry_review(hass, draft, options):
                    "allow_control":options["allow_control"],"exposure":options["exposure"]})
 
 
-def build_active(hass, draft, options):
-    """Prepare an exact active snapshot; never enable a new service operation."""
+def build_active(hass, draft, options, *, enable_device_commands=False):
+    """Prepare a reviewed snapshot, with a separate opt-in for native commands."""
     if options["allow_control"]:
         raise ApprovalError("Disable global device control before first activation")
     canonical=canonical_draft(draft)
     active={**canonical,"status":"active"}
     catalog=parse_catalog(active)
+    guarded=any(a.guard==DEVICE_COMMAND_GUARD for a in catalog.entries.values())
+    if guarded!=enable_device_commands or (guarded and options["allow_routines"]):
+        raise ApprovalError("Explicit native device activation required")
     if not catalog.entries:
         raise ApprovalError("Empty catalog; use suspension instead")
     bindings={}
@@ -98,12 +101,13 @@ def build_active(hass, draft, options):
         if rule.enabled and rule.operation not in CONTROL_OPS:
             if not legacy_read_allowed(active,rule) or not registry_policy_matches(hass,catalog,bindings,rule):
                 raise ApprovalError("Existing read route would be lost")
-    return {**options,"approval_catalog":active,"approval_registry_bindings":bindings}
+    return {**options,"approval_catalog":active,"approval_registry_bindings":bindings,
+            "device_commands_enabled":enable_device_commands}
 
 
 def suspended(options):
     """Emergency stop remains an active default-deny policy, never legacy fallback."""
-    return {**options,"approval_catalog":{"schema":"nova.phase3.approval_draft.v1",
+    return {**options,"device_commands_enabled":False,"approval_catalog":{"schema":"nova.phase3.approval_draft.v1",
         "status":"active","default_permission":"none","entity_permissions":{}},
         "approval_registry_bindings":{}}
 
@@ -132,7 +136,7 @@ def current_policy_matches(hass, options, rule):
     current={**DEFAULTS,**entry.data,**entry.options}
     if "approval_catalog" not in current and "approval_catalog" not in options:
         return True
-    keys=("approval_catalog","approval_registry_bindings","allow_control","exposure","rules","frigate_url","frigate_username","frigate_password")
+    keys=("approval_catalog","approval_registry_bindings","allow_control","allow_routines","device_commands_enabled","exposure","rules","frigate_url","frigate_username","frigate_password")
     if any(current.get(k)!=options.get(k) for k in keys):
         return False
     if "approval_catalog" not in current or current["allow_control"]:

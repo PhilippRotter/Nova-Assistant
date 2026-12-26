@@ -1,6 +1,6 @@
 # Nova Assistant
 
-**0.1.38 – Phase 5.2: kombinierte Lichtaktionen, heterogene Gruppen, Lightener-Kennlinien und individuelle Benutzerprofile; lokale Abnahme ausstehend.** 0.1.37 veröffentlicht. 0.1.36 erweiterte Lichtparameter und reguläre Lichtprofile veröffentlicht. 0.1.35: realer Gruppenpilot mit 10/10 bestätigten Aktionen und Wiederherstellung technisch abgenommen. 0.1.34 lokal im Vorschau-/Sicherheitsumfang geprüft. 0.1.33 lokal für eine reale Ein-/Aus-Aktion technisch geprüft. 0.1.32 lokal im Textumfang geprüft. Phase 3 und 4 auf 0.1.30 im vereinbarten Leseumfang technisch abgenommen. [Phase 5](docs/PHASE5_INTERACTION_DE.md).
+**0.1.48 – Phase 5.5** ergänzt historische Gesprächsfortsetzung, Modell-Timeout-Diagnose und bestätigte Steckdosen-, Sonos- und Timer-Befehle. Die praktische Abnahme steht aus. [Konfiguration und Testplan](docs/PHASE5_LANGUAGE_DE.md#55-gesprächskontext-und-gerätebefehle-0148).
 
 Nova ist ein lokaler, semantischer Intent-Router für Home Assistant. Das Sprachmodell ordnet frei formulierte Anfragen freigegebenen Regeln zu; Home Assistant liest Messwerte, berechnet Ergebnisse und führt erlaubte Aktionen deterministisch aus. Das LLM erhält keinen beliebigen Zugriff auf HA-Dienste. Native Assist-Intents können weiterhin bevorzugt werden.
 

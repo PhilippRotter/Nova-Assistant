@@ -7,7 +7,8 @@ from homeassistant.components.homeassistant.exposed_entities import async_should
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 from .const import DOMAIN, DEFAULTS
-from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS
+from .core import parse_rules, READ_DOMAINS, MODULE_EXTRA_DOMAINS, CONTROL_OPS, exact_read, confirmation_answer
+from .approvals import DEVICE_COMMAND_GUARD, device_command_granted
 from .prompt_profiles import catalog as profile_catalog, choices as profile_choices, create_revision, export_profile, import_profile, resolve, revision_heads, change_status
 from .core import Invalid
 from .feedback import rules_digest, propose_read_alias
@@ -24,6 +25,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
+    websocket_api.async_register_command(hass,ws_device_command_preview)
     websocket_api.async_register_command(hass,ws_light_pilot_status)
     websocket_api.async_register_command(hass,ws_light_pilot_preview)
     websocket_api.async_register_command(hass,ws_light_pilot_arm)
@@ -173,7 +175,7 @@ async def ws_test(hass,connection,message):
     start=time.monotonic()
     provider=None
     try:
-        provider=Ollama(async_get_clientsession(hass),options)
+        provider=Ollama(async_get_clientsession(hass),options,chat_lock=entry.runtime_data.chat_lock)
         if "model" in message:
             if message["model"] not in await provider.models():
                 raise ValueError("Model not installed")
@@ -241,6 +243,8 @@ async def ws_test(hass,connection,message):
             "Intent catalog exceeds the configured context budget":"context_budget",
         }
         detail=reasons.get(str(err),"other") if code=="invalid_output" else ""
+        if code=="timeout" and provider and provider.last_metrics.get("timeout_phase") in ("queue","headers","body"):
+            detail=provider.last_metrics["timeout_phase"]
         connection.send_error(message["id"],code,"Classification failed ("+code+(" / "+detail if detail else "")+"); no actions executed")
 
 @websocket_api.websocket_command({"type":"nova_assistant/models"})
@@ -574,6 +578,10 @@ async def ws_approval_preview(hass, connection, message):
         "catalog_status": catalog.status,
         "read": sum(a.permission == "read" for a in catalog.entries.values()),
         "control": sum(a.permission == "control" for a in catalog.entries.values()),
+        "native_device_commands": sum(a.guard == DEVICE_COMMAND_GUARD for a in catalog.entries.values()),
+        "native_device_routes": [{"route":r.id,"operation":r.operation,"target":r.entities[0]} for r in rules
+                                 if device_command_granted({**profile_options(entry),"approval_catalog":active,
+                                                            "device_commands_enabled":True},r)],
         "missing_registry": sorted(missing),
         "disabled": sorted(disabled),
         "unavailable": sorted(unavailable),
@@ -711,6 +719,53 @@ async def ws_dynamic_preview(hass, connection, message):
         connection.send_error(message["id"], "preview_unavailable", "Dynamic preview unavailable")
 
 
+@websocket_api.websocket_command({
+    "type":"nova_assistant/device_command_preview",
+    vol.Required("text"):vol.All(str,vol.Length(min=1,max=350)),
+})
+@websocket_api.async_response
+async def ws_device_command_preview(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry is None:
+        return
+    from homeassistant.core import Context
+    from . import device_commands
+    from .approvals import ApprovalError
+
+    options=profile_options(entry)
+    rules=parse_rules(options["rules"])
+    text=message["text"]
+    matches=device_commands.candidates(text,rules)
+    result={"simulation":True,"status":"unresolved"}
+    if confirmation_answer(text) is not None:
+        result["status"]="no_confirmation"
+    elif len(matches)>1 or (matches and exact_read(text,{r.id:r for r in rules if r.enabled})):
+        result["status"]="ambiguous"
+    elif matches:
+        match=matches[0]
+        try:
+            reviewed=await device_commands.review(hass,entry,Context(user_id=connection.user.id),options,match)
+        except ApprovalError:
+            result["status"]="rejected"
+        else:
+            result.update(status="confirmation_required",route=match.rule.id,operation=match.rule.operation,
+                          label=reviewed.label,value=match.value)
+    connection.send_result(message["id"],result)
+
+
+def catalog_status(options):
+    raw=options.get("approval_catalog")
+    if raw is None:
+        return "legacy"
+    rows=raw.get("entity_permissions")
+    if not rows:
+        return "suspended"
+    if options.get("device_commands_enabled") is True and any(
+            row.get("implementation_guard")==DEVICE_COMMAND_GUARD for row in rows.values()):
+        return "active_device_commands"
+    return "active_read_only"
+
+
 @websocket_api.websocket_command({"type":"nova_assistant/approval_active_get"})
 @websocket_api.async_response
 async def ws_approval_active_get(hass,connection,message):
@@ -719,9 +774,8 @@ async def ws_approval_active_get(hass,connection,message):
         return
     from .approval_activation import active_digest
     options=profile_options(entry)
-    raw=options.get("approval_catalog")
     connection.send_result(message["id"],{"sha256":active_digest(options),
-        "status":"legacy" if raw is None else "suspended" if not raw.get("entity_permissions") else "active_read_only",
+        "status":catalog_status(options),
         "allow_control":options["allow_control"]})
 
 
@@ -731,11 +785,11 @@ async def ws_approval_active_get(hass,connection,message):
     vol.Required("sha256"):vol.All(str,vol.Length(min=64,max=64)),
     vol.Required("registry_sha256"):vol.All(str,vol.Length(min=64,max=64)),
     vol.Required("expected_active"):vol.Any(None,str),
-    vol.Required("confirm"):vol.In(["ACTIVATE_READ_ONLY"]),
+    vol.Required("confirm"):vol.In(["ACTIVATE_READ_ONLY","ACTIVATE_DEVICE_COMMANDS"]),
 })
 @websocket_api.async_response
 async def ws_approval_activate(hass,connection,message):
-    """Explicit admin activation. Never grants executable writes."""
+    """Require the confirmation matching the reviewed catalog scope."""
     entry=profile_entry(hass,connection,message)
     if not entry:
         return
@@ -752,9 +806,10 @@ async def ws_approval_activate(hass,connection,message):
                     or active_digest(options)!=message["expected_active"]
                     or registry_review(hass,saved["catalog"],options)!=message["registry_sha256"]):
                 raise DraftConflict("Catalog changed")
-            active=build_active(hass,saved["catalog"],options)
+            active=build_active(hass,saved["catalog"],options,
+                                enable_device_commands=message["confirm"]=="ACTIVATE_DEVICE_COMMANDS")
             commit_active(hass,entry,active)
-        connection.send_result(message["id"],{"status":"active_read_only","sha256":active_digest(active)})
+        connection.send_result(message["id"],{"status":catalog_status(active),"sha256":active_digest(active)})
     except DraftConflict:
         connection.send_error(message["id"],"conflict","Catalog changed; reload and review")
     except (ApprovalError,Invalid):
@@ -804,7 +859,7 @@ async def ws_approval_suggestions(hass,connection,message):
     query=message["query"].casefold()
     rows=[]
     for row in er.async_get(hass).entities.values():
-        if row.domain not in SCALAR_DOMAINS|{"weather","calendar","todo","camera","button"} or row.disabled_by is not None:
+        if row.domain not in SCALAR_DOMAINS|{"weather","calendar","todo","camera","button","timer"} or row.disabled_by is not None:
             continue
         if not connection.user.permissions.check_entity(row.entity_id,"read"):
             continue
@@ -845,7 +900,7 @@ async def ws_approval_revoke(hass,connection,message):
                 return
             updated=revoke(options,message["entity_id"])
             commit_active(hass,entry,updated)
-        connection.send_result(message["id"],{"status":"active_read_only" if updated["approval_catalog"]["entity_permissions"] else "suspended",
+        connection.send_result(message["id"],{"status":catalog_status(updated),
                                                "sha256":active_digest(updated)})
     except ApprovalError:
         connection.send_error(message["id"],"invalid_revoke","No matching active entitlement")

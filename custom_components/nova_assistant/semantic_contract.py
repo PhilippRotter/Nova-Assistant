@@ -85,7 +85,7 @@ def _token_alignment(parts,window,ignored):
     return ordered(0,0)
 
 
-def identify_target(text, names, *, ignored=frozenset()):
+def identify_target(text, names, *, ignored=frozenset(), exact_only=False):
     """Find one exact span or one conservative spelling/word-order candidate.
 
     No fuzzy target can cause confirmation-free execution. Contained exact
@@ -102,7 +102,7 @@ def identify_target(text, names, *, ignored=frozenset()):
             for i in range(len(tokens)-n+1):
                 if tokens[i:i+n] == parts:
                     exact.append((eid, alias, i, i+n))
-            if n > 6 or not any(len(p)>=4 for p in set(parts)-ignored):
+            if exact_only or n > 6 or not any(len(p)>=4 for p in set(parts)-ignored):
                 continue
             for width in range(max(1,n-1),min(n+4,len(tokens)+1)):
                 for i in range(len(tokens)-width+1):

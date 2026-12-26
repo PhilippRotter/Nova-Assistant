@@ -97,6 +97,9 @@ conversation:
 recorder:
 http:
   server_host: 127.0.0.1
+timer:
+  nova_ci_timer:
+    name: Nova CI Timer
 input_boolean:
   nova_ci_light:
     initial: false
@@ -242,7 +245,11 @@ template:
                             humidity="sensor.nova_ci_room_humidity"
                             assigned=await raw_command("config/entity_registry/update",entity_id=humidity,area_id=area_id)
                             assert assigned["success"],assigned
-                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],target:{"area":area_id,"permission":"read"},humidity:{"area":area_id,"permission":"read"}}}
+                            timer="timer.nova_ci_timer"
+                            dynamic_draft={**draft,"entity_permissions":{**draft["entity_permissions"],
+                                target:{"area":area_id,"permission":"read"},humidity:{"area":area_id,"permission":"read"},
+                                timer:{"area":"module:daily","permission":"control",
+                                       "implementation_guard":"nova_device_commands_v1"}}}
                             dynamic_preview=await command("approval_preview",catalog=dynamic_draft)
                             assert dynamic_preview["success"],dynamic_preview
                             stored_dynamic=await command("approval_draft_save",catalog=dynamic_draft,expected_revision=saved_draft["result"]["revision"],expected_sha256=dynamic_preview["result"]["sha256"])
@@ -439,7 +446,16 @@ template:
                         assert flow["type"]=="menu" and "general" in flow["menu_options"],flow
                         flow=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={"next_step_id":"general"})
                         assert flow["type"]=="form" and flow["step_id"]=="general",flow
-                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,json={**options,"history":1,"allow_control":False,"rules":[{"id":"legacy_temp","label":"Legacy test temperature","entities":[target],"operation":"read"}]})
+                        control_rules=[
+                            {"id":"legacy_temp","label":"Legacy test temperature","fast_aliases":["Fixed room temperature"],
+                             "entities":[target],"operation":"read"},
+                            {"id":"start_timer","label":"Start fixture timer","entities":[timer],"operation":"timer_start",
+                             "commands":["Start Nova CI Timer for {value} minutes"],"factor":60},
+                            {"id":"cancel_timer","label":"Cancel fixture timer","entities":[timer],"operation":"timer_cancel",
+                             "commands":["Cancel Nova CI Timer"]},
+                        ]
+                        result=await req("POST","/api/config/config_entries/options/flow/"+flow["flow_id"],headers=headers,
+                                         json={**options,"history":1,"allow_control":False,"rules":control_rules})
                         assert result["type"]=="create_entry",result
                         for _ in range(20):
                             entries=await req("GET","/api/config/config_entries/entry?domain=nova_assistant",headers=headers)
@@ -467,9 +483,48 @@ template:
                                            "registry_sha256":review["result"]["registry_sha256"],"expected_active":None,"confirm":"ACTIVATE_READ_ONLY"}
                             bad=await command("nova_assistant/approval_activate",**{**activate_args,"registry_sha256":"0"*64})
                             assert not bad["success"],bad
+                            read_only=await command("nova_assistant/approval_activate",**activate_args)
+                            assert not read_only["success"],read_only
+                            activate_args["confirm"]="ACTIVATE_DEVICE_COMMANDS"
                             active=await command("nova_assistant/approval_activate",**activate_args)
-                            assert active["success"],active
+                            assert active["success"] and active["result"]["status"]=="active_device_commands",active
                             n_calls=len(CALLS)
+
+                            async def timer_state():
+                                return (await req("GET","/api/states/"+timer,headers=headers))["state"]
+
+                            phrase="Start Nova CI Timer for five minutes"
+                            preview=await command("nova_assistant/device_command_preview",text=phrase)
+                            assert preview["success"] and preview["result"]["status"]=="confirmation_required",preview
+                            assert preview["result"]["value"]==5 and await timer_state()=="idle",preview
+                            negative=await command("nova_assistant/device_command_preview",text="Start it for five minutes")
+                            assert negative["success"] and negative["result"]["status"]=="unresolved",negative
+                            negative=await command("nova_assistant/device_command_preview",text="Start Nova CI Timer for 9000 minutes")
+                            assert negative["success"] and negative["result"]["status"]=="rejected",negative
+                            asked=await say(phrase)
+                            assert asked["response"]["speech"]["plain"]["speech"].endswith("?"),asked
+                            assert await timer_state()=="idle"
+                            stranger=await say("Yes")
+                            assert "no pending" in stranger["response"]["speech"]["plain"]["speech"],stranger
+                            assert await timer_state()=="idle"
+                            confirmed=await say("Yes",asked["conversation_id"])
+                            assert "verified" in confirmed["response"]["speech"]["plain"]["speech"],confirmed
+                            assert await timer_state()=="active"
+                            replay=await say("Yes",asked["conversation_id"])
+                            assert "no pending" in replay["response"]["speech"]["plain"]["speech"],replay
+                            conflict=await say(phrase)
+                            assert "unavailable" in conflict["response"]["speech"]["plain"]["speech"],conflict
+                            cancel=await say("Cancel Nova CI Timer")
+                            assert cancel["response"]["speech"]["plain"]["speech"].endswith("?"),cancel
+                            cancelled=await say("Yes",cancel["conversation_id"])
+                            assert "verified" in cancelled["response"]["speech"]["plain"]["speech"],cancelled
+                            assert await timer_state()=="idle" and len(CALLS)==n_calls
+
+                            fixed=await say("Fixed room temperature")
+                            assert "21.4" in fixed["response"]["speech"]["plain"]["speech"],fixed
+                            historical_fixed=await say("And yesterday on average?",fixed["conversation_id"])
+                            assert "historical values" in historical_fixed["response"]["speech"]["plain"]["speech"],historical_fixed
+                            assert len(CALLS)==n_calls
                             dynamic=await say("How warm is it in CI Room?")
                             speech=dynamic["response"]["speech"]["plain"]["speech"]
                             assert "21.4 °C" in speech and "HA report time" in speech,dynamic

@@ -75,7 +75,12 @@ def _short(text):
 
 
 def missing_room(text):
-    return _ROOM_QUESTIONS.get(fragment(text)) if _short(text) else None
+    if not _short(text):
+        return None
+    phrase=fragment(text)
+    if re.fullmatch(r"wie (?:hoch )?ist (?:(?:aktuell|gerade) )?der (?:aktuelle |atmosphärische )?luftdruck",phrase):
+        return "pressure"
+    return _ROOM_QUESTIONS.get(phrase)
 
 
 def room_reply(text, measurement):
@@ -182,6 +187,7 @@ class Anchor:
     fingerprint: bytes
     history: HistoricalMeasurement | None = None
     period: Window | None = None
+    route: str | None = None
 
 
 class Followups:
@@ -208,13 +214,17 @@ class Followups:
         self.items[key] = (self.clock()+TTL, token, None)
         return token, anchor
 
-    def remember(self, key, token, request, entity_id, fingerprint, *, history=None, period=None):
+    def is_current(self, key, token):
+        item=self.items.get(key)
+        return token is not None and item is not None and item[1] is token and item[0]>self.clock()
+
+    def remember(self, key, token, request, entity_id, fingerprint, *, history=None, period=None, route=None):
         self._clean()
         item = self.items.get(key)
         if (token is None or item is None or item[1] is not token
                 or request.device is not None or request.measurement not in ROOM_MEASUREMENTS):
             return
-        self.items[key] = (self.clock()+TTL, token, Anchor(request, entity_id, fingerprint, history, period))
+        self.items[key] = (self.clock()+TTL, token, Anchor(request, entity_id, fingerprint, history, period, route))
 
     def clarify_room(self,key,token,measurement,fingerprint):
         self._clean()
