@@ -1,5 +1,7 @@
 # Nova Assistant
 
+**0.1.52 – Phase 5.8** erweitert die natürliche Sprachinterpretation für freigegebene Geräte und Abfragen. [Funktionsweise und Abnahme](docs/PHASE5_HYBRID_INTENTS_DE.md).
+
 **0.1.51 – Phase 5.7** ergänzt ein kataloggebundenes Gerätepaket mit Geräteabnahme und geprüfter Raumbindung für bestehende Leserechte. [Geräteumfang und Abnahmekatalog](docs/PHASE5_DEVICE_ACCEPTANCE_DE.md).
 
 **0.1.50 – Phase 5.6** ergänzt Steckdosen- und Sonos-Lesevorlagen, höfliche Gerätebefehle und die Auflösung raumqualifizierter Lichtnamen. **0.1.49** ergänzt höfliche Helligkeitswünsche, die Haushaltstimer-Bedienung, Sonos-Status und die Thermostat-Isttemperatur. Neue Titel- und Sollwertvorlagen lassen sich simulieren. [Abnahme und Haushaltstimer-Vorschlag](docs/PHASE5_LANGUAGE_DE.md#56-geräteabläufe-und-haushaltstimer-0149).

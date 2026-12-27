@@ -28,7 +28,7 @@ from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
 from .light_settings import EffectUnavailable, effect_name, canonical
-from . import device_commands, semantic_light
+from . import device_commands, intent_router, semantic_light
 from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
 
@@ -80,12 +80,28 @@ class NovaConversation(ConversationEntity):
     @property
     def supported_languages(self):
         return ["de","en"]
+    async def _scoped_device(self, user_input, options, key, token, match, language):
+        if self.provider.light_pilot.arm or self.provider.light_pilot.running:
+            raise device_commands.AmbiguousCommand("Another action is armed")
+        reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
+        if not self.provider.followups.is_current(key,token) or self.entry.runtime_data is not self.provider:
+            raise ApprovalError("Command turn changed")
+        if reviewed.reading is not None:
+            answer=reviewed.label+": "+msg(language,*reviewed.reading)
+            if match.rule.operation in device_commands.DEVICE_PREVIEW_OPS:
+                return msg(language,"Simulation. ","Simulation. ")+answer,False,"simulation"
+            return answer,True,"success"
+        answer=question(self.hass,match.rule,match.value,language)
+        self.provider.pending.set(key,match.rule,reviewed,device_command=True)
+        return answer,False,"confirmation_required"
+
     async def _async_handle_message(self,user_input:ConversationInput,chat_log:ChatLog)->ConversationResult:
         options={**DEFAULTS,**self.entry.data,**self.entry.options}
         language=user_input.language or "de"
         start=time.monotonic()
         answer=msg(language,"Ich konnte die Anfrage nicht sicher zuordnen. Was genau möchtest du wissen?","I could not identify the request safely. What do you mean?")
         plan=[]
+        self.provider.last_metrics={}
         success=False
         timings={}
         quality_details=[]
@@ -155,14 +171,21 @@ class NovaConversation(ConversationEntity):
             if pilot_pending is not None and decision is not True:
                 # A cancel or unrelated owner turn discards the one-shot arm.
                 pilot.clear()
-            light_request=light_command(user_input.text) if strict_catalog and not device_candidates else None
+            reporting=intent_router.reporting_shape(user_input.text)
+            light_request=(light_command(user_input.text)
+                           if strict_catalog and not device_candidates and not reporting else None)
+            non_light=bool(strict_catalog and not device_candidates
+                           and (light_request or intent_router.write_shape(user_input.text))
+                           and intent_router.names_non_light(self.hass,user_input.text))
+            if non_light:
+                light_request=None
             # The semantic route may recover a malformed exact target or an
             # unrecognized effect, but never a denied permission or a failed
             # service. Exact working commands and armed pilots take priority.
             semantic_target=None
             semantic_rejected=False
             light_mode=semantic_light.mode(options)
-            if (strict_catalog and not device_candidates and light_mode!="off" and pilot_seq is None
+            if (strict_catalog and not device_candidates and not non_light and not reporting and light_mode!="off" and pilot_seq is None
                     and pilot_pending is None and not pilot.arm and not pilot.running
                     and decision is None and not legacy_exact and not exact_read(user_input.text,module_configured)
                     and key[0] and key[1]
@@ -337,21 +360,8 @@ class NovaConversation(ConversationEntity):
                     if len(device_candidates)!=1 or legacy_exact or pilot.arm or pilot.running:
                         raise device_commands.AmbiguousCommand("Ambiguous command")
                     match=device_candidates[0]
-                    reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
-                    if not self.provider.followups.is_current(key,token) or self.entry.runtime_data is not self.provider:
-                        raise ApprovalError("Command turn changed")
                     plan=[(match.rule.id,match.value)]
-                    if reviewed.reading is not None:
-                        answer=reviewed.label+": "+msg(language,*reviewed.reading)
-                        if match.rule.operation in device_commands.DEVICE_PREVIEW_OPS:
-                            answer=msg(language,"Simulation. ","Simulation. ")+answer
-                            outcome="simulation"
-                        else:
-                            success,outcome=True,"success"
-                    else:
-                        answer=question(self.hass,match.rule,match.value,language)
-                        self.provider.pending.set(key,match.rule,reviewed,device_command=True)
-                        outcome="confirmation_required"
+                    answer,success,outcome=await self._scoped_device(user_input,options,key,token,match,language)
                 except device_commands.AmbiguousCommand:
                     outcome="policy_rejected"
                     answer=msg(language,"Welches einzelne Gerät meinst du? Bitte nenne einen eindeutigen Namen.",
@@ -484,10 +494,61 @@ class NovaConversation(ConversationEntity):
                 except Invalid as err:
                     outcome=failure_outcome(err,"execution")
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
-            elif strict_catalog and looks_like_read_command(user_input.text):
-                timings.update(source="device_command",routing_seconds=0)
-                outcome="policy_rejected"
-                answer=msg(language,"Bitte nenne ein eindeutiges freigegebenes Ziel und einen passenden Befehl.","Specify an unambiguous approved target and a matching command.")
+            elif strict_catalog and not legacy_exact and scoped_module is None:
+                timings["source"]="hybrid_intent"
+                started=time.monotonic()
+                try:
+                    choices,scoped=await intent_router.candidates(self.hass,user_input.context,options,
+                        configured,rules,user_input.text)
+                    stage="routing"
+                    started=time.monotonic()
+                    self.provider.last_metrics={"source":"hybrid_intent"}
+                    proposal=await intent_router.select(self.provider,user_input.text,choices)
+                    timings["source"]=self.provider.last_metrics.get("source","hybrid_intent") if choices else "hybrid_intent"
+                    if proposal is not None:
+                        timings["routing_seconds"]=time.monotonic()-started
+                    if proposal is None:
+                        if not scoped and options["allow_knowledge"] and knowledge_safe(user_input.text):
+                            # Preserve general knowledge behind its independent policy.
+                            plan=await self.provider.classify(user_input.text,{},configured_rules={})
+                            if plan==[("knowledge",None)]:
+                                answer=(await answer_knowledge(self.hass,self.provider,user_input,language,self.entity_id)
+                                        if options["knowledge_agent"] else
+                                        await self.provider.knowledge(user_input.text,language))
+                                success,outcome=True,"success"
+                        elif scoped:
+                            answer=msg(language,"Bitte nenne das freigegebene Gerät und den gewünschten Zustand oder Vorgang genauer.",
+                                       "Please specify the approved device and the requested state or action.")
+                    else:
+                        stage="execution"
+                        fresh,_=await intent_router.candidates(self.hass,user_input.context,options,
+                            configured,rules,user_input.text)
+                        if (proposal not in fresh or not self.provider.followups.is_current(key,token)
+                                or self.entry.runtime_data is not self.provider):
+                            raise ApprovalError("Intent changed during review")
+                        rule=proposal.rule
+                        plan=[(rule.id,proposal.match.value if proposal.match else None)]
+                        if proposal.match:
+                            answer,success,outcome=await self._scoped_device(user_input,options,key,token,proposal.match,language)
+                        else:
+                            answer=(await intent_router.read_status(self.hass,user_input.context,options,proposal,language)
+                                    if proposal.status else
+                                    await execute(self.hass,user_input.context,rule,None,options,user_input.text,language,
+                                                  quality_details=quality_details))
+                            success,outcome=True,"success"
+                            if options["history"] and not proposal.status:
+                                fixed=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
+                                if fixed is not None:
+                                    self.provider.followups.remember(key,token,fixed,rule.entities[0],fingerprint,
+                                        route=rule.id if rule.history_phrases else None)
+                except (ApprovalError, Invalid):
+                    outcome="policy_rejected"
+                    answer=msg(
+                        language,"Das Gerät oder der gewünschte Vorgang ist nicht eindeutig, freigegeben oder verfügbar.",
+                        "The device or requested operation is ambiguous, unapproved or unavailable.")
+                finally:
+                    timings.setdefault("routing_seconds",time.monotonic()-started)
+                    add_model_timings(timings,self.provider)
             else:
                 history=[]
                 if options["history"]:

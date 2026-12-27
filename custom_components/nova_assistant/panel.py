@@ -734,12 +734,14 @@ async def ws_device_command_preview(hass,connection,message):
     if entry is None:
         return
     from homeassistant.core import Context
-    from . import device_commands
+    from . import device_commands, intent_router
 
     options=profile_options(entry)
     rules=parse_rules(options["rules"])
-    result=await device_commands.preview(
-        hass,entry,Context(user_id=connection.user.id),options,rules,message["text"])
+    context=Context(user_id=connection.user.id)
+    result=await device_commands.preview(hass,entry,context,options,rules,message["text"])
+    if result["status"]=="unresolved" and "approval_catalog" in options:
+        result=await intent_router.preview(hass,entry,context,options,rules,message["text"])
     connection.send_result(message["id"],result)
 
 

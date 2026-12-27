@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.52 – Hybride Sprachinterpretation
+
+- Freie Varianten erreichen freigegebene Einzelgeräte, gerätebezogene Statusabfragen und bestehende Leseprofile über eine begrenzte lokale Kandidatenauswahl. Indirekte und ziel-vorangestellte Lesefragen sind eingeschlossen. Das Modell wählt typisierte Vorschläge per Kennziffer.
+- Gerätespezifische Ausführung und Einmalbestätigung bleiben an vorhandene Freigaben und Live-Prüfungen gebunden. Das Testlabor kann die neue Auswahl ohne Bestätigung oder Schreibaktion prüfen.
+- [Architektur, Grenzen und kurze Abnahme](docs/PHASE5_HYBRID_INTENTS_DE.md).
+
 ## 0.1.51 – Gerätepaket, Abnahmekatalog und lesende Raumkorrektur
 
 - Einzelne bereits freigegebene Lichtrelais erhalten einen eigenen Registry- und Raum-gebundenen Vorlagenpfad. Roboterreinigung, Pause und Rückkehr sowie gezieltes Hinzufügen und Abhaken auf der lokalen Einkaufsliste brauchen jeweils eine eigene Regel und eine Einmalbestätigung.

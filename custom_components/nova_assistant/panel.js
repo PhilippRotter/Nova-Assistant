@@ -655,7 +655,9 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
           ?t('Bestätigung erforderlich. Simuliert','Confirmation required. Simulated')+' · '+result.label+' · '+result.operation+(result.value==null?'':' · '+result.value)
           :result.reading
             ?(result.status==='simulation_only'?t('Simulation · ','Simulation · '):'')+result.label+' · '+t(result.reading.de,result.reading.en)
-            :labels[result.status]||t('Prüfung fehlgeschlagen','Check failed');
+            :result.status==='read_only'
+              ?t('Lesepfad erkannt. Simuliert','Read path recognized. Simulated')+' · '+result.label
+              :labels[result.status]||t('Prüfung fehlgeschlagen','Check failed');
       }catch{deviceOutput.textContent=t('Prüfung fehlgeschlagen','Check failed');}
       finally{devicePreview.disabled=false;}
     });

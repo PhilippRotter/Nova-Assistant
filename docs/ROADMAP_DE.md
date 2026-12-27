@@ -49,3 +49,7 @@ Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappe
 
 
 - Phase 5.7: Paket 0.1.51 – kataloggebundene Einzelrelais, Saugroboter, lokale Einkaufsliste, weitere Gerätezustände, geprüfte Typsimulationen und gezielte Raumbindung für bestehende Leserechte. [Gerätematrix und Abnahmekatalog](PHASE5_DEVICE_ACCEPTANCE_DE.md).
+
+### Phase 5.8 – Hybride Sprachinterpretation (0.1.52)
+
+Freie Einzelgerätebefehle und freigegebene Leseprofile teilen sich eine kleine geprüfte Kandidatenauswahl im Konversationseinstieg. [Architektur und Abnahme](PHASE5_HYBRID_INTENTS_DE.md)

@@ -85,7 +85,7 @@ def _token_alignment(parts,window,ignored):
     return ordered(0,0)
 
 
-def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=()):
+def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=(), preferred=()):
     """Find one exact span or one conservative spelling/word-order candidate.
 
     No fuzzy target can cause confirmation-free execution. Contained exact
@@ -126,6 +126,13 @@ def identify_target(text, names, *, ignored=frozenset(), exact_only=False, quali
                                  and all(x==y or inflected(x,y) for x,y in zip(parts,window)))
                     if grammatical or ((same_parts or close) and _token_alignment(parts,window,ignored)):
                         near.append((eid,alias,i,i+width))
+    if preferred:
+        # A room can distinguish names at the same spoken span. Matches
+        # elsewhere in the sentence still take part in the ambiguity check.
+        exact_spans={(start,end) for eid,_,start,end in exact if eid in preferred}
+        near_spans={(start,end) for eid,_,start,end in near if eid in preferred}
+        exact=[x for x in exact if x[0] in preferred or x[2:] not in exact_spans]
+        near=[x for x in near if x[0] in preferred or x[2:] not in near_spans]
     strong=exact+list(qualified)
     if strong:
         # Distinct uncontained spans are multiple mentions, including denied targets.

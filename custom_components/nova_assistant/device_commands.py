@@ -50,6 +50,7 @@ class Match:
     value: int | float | str | None
     template: str = ""
     spoken: str = field(default="",compare=False)
+    semantic_read: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,7 +368,8 @@ async def review(hass, entry, context, options, match):
         label_template=re.sub(r"\{(?:value|text|time)\}","",match.template)
         target=identify_target(label_template,names,
                                ignored=_GENERIC_NAMES,exact_only=True)
-        spoken_target=identify_target(match.spoken,names,ignored=_GENERIC_NAMES,exact_only=True) if match.spoken else target
+        spoken_target=identify_target(match.spoken,names,ignored=_GENERIC_NAMES,
+                                      exact_only=not match.semantic_read) if match.spoken else target
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
     if target is None or spoken_target is None or target.entity!=eid or spoken_target.entity!=eid:
