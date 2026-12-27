@@ -177,7 +177,11 @@ class NovaConversation(ConversationEntity):
             non_light=bool(strict_catalog and not device_candidates
                            and (light_request or intent_router.write_shape(user_input.text))
                            and intent_router.names_non_light(self.hass,user_input.text))
-            if non_light:
+            # An exact light label can also name a helper, such as the
+            # backing input_boolean of a template light. Keep the light
+            # rejection boundary instead of reinterpreting the command.
+            light_conflict=bool(non_light and light_request and resolve_label(self.hass,light_request[0]))
+            if non_light and not light_conflict:
                 light_request=None
             # The semantic route may recover a malformed exact target or an
             # unrecognized effect, but never a denied permission or a failed
@@ -275,6 +279,8 @@ class NovaConversation(ConversationEntity):
                 timings["source"]="light_pilot"
                 timings["routing_seconds"]=0
                 try:
+                    if light_conflict:
+                        raise ApprovalError("Light command matches another device")
                     if pilot_seq is None:
                         reviewed=await prepare_regular(self.hass,self.entry,pilot,key,pilot_generation,light_request)
                     else:

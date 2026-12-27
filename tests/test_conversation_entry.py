@@ -182,8 +182,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         if action=="volume_set":
             state.attributes["volume_level"]=data["volume_level"]
 
-    async def say(self,text,session="dialog",*,device="fixture-device"):
-        user=NS(text=text,context=NS(user_id="fixture-user"),language="de",device_id=device,
+    async def say(self,text,session="dialog",*,device="fixture-device",language="de"):
+        user=NS(text=text,context=NS(user_id="fixture-user"),language=language,device_id=device,
                 agent_id="conversation.fixture")
         response=[]
         log=NS(conversation_id=session,content=[],response=response,
@@ -1201,4 +1201,48 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.semantic_choice("tv_status")
         self.assertNotIn("Spielt.",await self.say(text))
         self.provider._chat.assert_awaited_once()
+        self.native.assert_not_called()
+
+    async def test_template_light_with_homonymous_helper_stays_in_pilot_denial(self):
+        eid="light.fixture_template"
+        self.add_scoped_fixture(eid,"Fixture Lamp","template","off",{},guard="")
+        # A template light and the input boolean it wraps can share a name.
+        helper="input_boolean.fixture_helper"
+        self.add_scoped_fixture(helper,"Fixture Lamp","input_boolean","off",{},permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop(helper)
+        self.options["semantic_lighting"]="shadow"
+        phrases=("Turn Fixture Lamp on","Set Fixture Lamp to 40 percent brightness",
+                 "Set Fixture Lamp to 3000 kelvin","Set Fixture Lamp to red",
+                 "Set Fixture Lamp to RGB 128,64,0","Set Fixture Lamp to 40 percent and 2700 kelvin",
+                 "Set Fixture Lamp to RGBW 12,34,56,78","Brighten Fixture Lamp by 10 percent",
+                 "Set Fixture Lamp to effect bloom","Set Fixture Lamp to the effect Color Loop",
+                 "Set Fixture Lamp to effect Pulsieren","Toggle Fixture Lamp","Flash Fixture Lamp short")
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                self.assertIn("not approved for the single-action pilot",await self.say(phrase,language="en"))
+                self.assertIn("no pending confirmation",await self.say("Yes",language="en"))
+        self.assertEqual(self.states[eid].state,"off")
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
+    async def test_collision_also_rejects_independently_approved_light(self):
+        regular=import_module(package.__name__+".light_regular")
+        eid="light.fixture"
+        self.options["semantic_lighting"]="active"
+        self.add_scoped_fixture("input_boolean.fixture_twinned",self.states[eid].name,
+                                "input_boolean","off",{},permission="read",guard="")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,{eid:["on"]})
+        self.assertIsNotNone(regular.active_policy(self.options,self.user.id))
+        text=f"Turn {self.states[eid].name} on"
+        self.assertIn("not approved for the single-action pilot",await self.say(text,language="en"))
+        self.assertIn("no pending confirmation",await self.say("Yes",language="en"))
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
+    async def test_hybrid_indirect_timer_status_has_single_read_proposal(self):
+        self.semantic_choice("timer_remaining")
+        text="Could you tell me how much time is left on Beispieltimer?"
+        self.assertIn("The timer is idle.",await self.say(text,language="en"))
+        self.provider._chat.assert_awaited_once()
+        self.assertIn("no pending confirmation",await self.say("Yes",language="en"))
         self.native.assert_not_called()

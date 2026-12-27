@@ -536,6 +536,17 @@ template:
                             cancelled=await say("Yes",cancel["conversation_id"])
                             assert "verified" in cancelled["response"]["speech"]["plain"]["speech"],cancelled
                             assert await timer_state()=="idle" and len(CALLS)==n_calls
+                            # The same authenticated conversation entry selects a
+                            # bounded read-only proposal for an indirect timer question.
+                            indirect=await say("Could you tell me how much time is left on Nova CI Timer?")
+                            assert "The timer is idle." in indirect["response"]["speech"]["plain"]["speech"],indirect
+                            assert len(CALLS)==n_calls+1 and await timer_state()=="idle"
+                            model_call=CALLS[-1]
+                            assert model_call["format"]["properties"]["choice"]["enum"]==["unknown","1"],model_call
+                            shortlist=json.loads(model_call["messages"][0]["content"].split("Candidates: ",1)[1])
+                            assert shortlist["1"]["intent"]=="timer_remaining",shortlist
+                            assert "timer.nova_ci_timer" not in json.dumps(model_call),model_call
+                            n_calls=len(CALLS)
 
                             fixed=await say("Fixed room temperature")
                             assert "21.4" in fixed["response"]["speech"]["plain"]["speech"],fixed
