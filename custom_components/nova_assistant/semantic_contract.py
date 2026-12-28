@@ -85,7 +85,7 @@ def _token_alignment(parts,window,ignored):
     return ordered(0,0)
 
 
-def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=(), preferred=(), read_primary=(), read_ancillary=()):
+def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=(), preferred=(), read_primary=(), read_ancillary=(), qualifiers=()):
     """Find one exact span or one conservative spelling/word-order candidate.
 
     No fuzzy target can cause confirmation-free execution. Contained exact
@@ -126,13 +126,19 @@ def identify_target(text, names, *, ignored=frozenset(), exact_only=False, quali
                                  and all(x==y or inflected(x,y) for x,y in zip(parts,window)))
                     if grammatical or ((same_parts or close) and _token_alignment(parts,window,ignored)):
                         near.append((eid,alias,i,i+width))
-    strong=exact+list(qualified)
+    def outside_qualifiers(hit):
+        return not any(a<=hit[2] and hit[3]<=b for a,b in qualifiers)
+
+    strong=[hit for hit in (*exact,*qualified) if outside_qualifiers(hit)]
+    near=[hit for hit in near if outside_qualifiers(hit)]
     if read_primary:
         # A device and its telemetry can share a label. Suppress ancillary
         # duplicates at the same spoken span only, never a second mention.
         spans={hit[2:] for hit in strong if hit[0] in read_primary}
-        strong=[hit for hit in strong if hit[0] not in read_ancillary or hit[2:] not in spans]
-        near=[hit for hit in near if hit[0] not in read_ancillary or hit[2:] not in spans]
+        def independent(hit):
+            return hit[0] not in read_ancillary or not any(a<=hit[2] and hit[3]<=b for a,b in spans)
+        strong=[hit for hit in strong if independent(hit)]
+        near=[hit for hit in near if independent(hit)]
     if preferred:
         # A room distinguishes names at the same spoken span only.
         exact_spans={hit[2:] for hit in strong if hit[0] in preferred}

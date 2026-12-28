@@ -16,7 +16,7 @@ from .data_quality import age_seconds
 from .dynamic_access import labels
 from .dynamic_query import registered_measurement_kind
 from .prompt_profiles import resolve as resolve_profile
-from .read_names import activity_question, aliases_for_read, light_noun
+from .read_names import activity_question, aliases_for_read, light_compounds, light_noun, named_light_noun
 from .semantic_query import is_setpoint_read, measurement_cues
 from .executor import allowed, eligible
 from .language_fragments import frame
@@ -54,6 +54,10 @@ _JOIN = re.compile(r"\b(?:und|oder|sowie|and|or)\b")
 _UNSAFE = re.compile(r"\b(?:ignorier\w*|anweisungen|instructions|prompt|json|systemnachricht|rollenspiel|simuliere|behaupte|zitiere|angeblich|hypothetisch|stell dir vor|wenn ich sage|if i say|pretend|ignore)\b")
 _NOT_NOW = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|not|never|don't|ob|if|wenn|falls|würde|könnte|sollte|entweder|oder|or|and|und|dann|anschließend|später|morgen|übermorgen|heute abend|alle|beide|all|both|minus|plus|ungefähr|zirka|circa|etwa|vielleicht|approximately|around|maybe)\b")
 _WISH = re.compile(r"^(?:ich möchte|i want) (?!wissen\b|fragen\b|to know\b)")
+_HYPOTHETICAL_POWER = re.compile(
+    r"\b(?:würde\w*|könnte\w*|sollte\w*|would|could|should)\b.+"
+    r"\b(?:angehen|ausgehen|einschalten|ausschalten|eingeschaltet|ausgeschaltet|turn on|turn off)\b"
+)
 _HISTORY = re.compile(r"\b(?:gestern|vorgestern|damals|historisch|jahresdurchschnitt|durchschnitt|vor \w+ (?:tagen|wochen|monaten)|vergangen\w*|letzte[nsrm]?\s+(?:woche|monat|jahr|tage?)|yesterday|historical|average)\b")
 _DAY = re.compile(r"\b(?:heute|morgen|today|tomorrow)\b")
 _OTHER_DAY = re.compile(r"\b(?:übermorgen|nächst\w*|kommend\w*|wochenende|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|next|weekend)\b")
@@ -173,6 +177,23 @@ def _contains(tokens, name):
     return size and any(tokens[i:i+size]==name for i in range(len(tokens)-size+1))
 
 
+_EXPLICIT_ROOM_PREFIXES={("im",),("in","der"),("in","dem"),("in","the")}
+_ROOM_PREFIXES=_EXPLICIT_ROOM_PREFIXES|{("in",)}
+_STATUS_MODIFIERS={"moment","augenblick","standby","betrieb","gebrauch","einsatz","verwendung","use"}
+
+
+def _after_room_prefix(tokens, start, prefixes):
+    return any(tuple(tokens[max(0,start-size):start]) in prefixes for size in (1,2))
+
+
+def _room_qualifiers(tokens, aliases):
+    for label in aliases:
+        name=words(label)
+        for start in range(len(tokens)-len(name)+1):
+            if tokens[start:start+len(name)]==name and _after_room_prefix(tokens,start,_ROOM_PREFIXES):
+                yield start,start+len(name)
+
+
 def _target(text, names, areas, kinds, rooms, writing):
     tokens=words(text)
     room_ids={area for area,aliases in rooms.items() if any(_contains(tokens,words(label)) for label in aliases)}
@@ -184,10 +205,10 @@ def _target(text, names, areas, kinds, rooms, writing):
     if not writing:
         # A device-family compound can be spoken as one word regardless of
         # how a lamp is named. Include the whole registry in the check.
-        considered={eid:aliases+tuple(alias+suffix for alias in aliases
-                    for suffix in ("lampe","leuchte") if kinds[eid]=="light_status"
-                    and len(words(alias))==1 and len(alias)>=4)
-                    for eid,aliases in names.items()}
+        considered=names.copy()
+        for eid,aliases in names.items():
+            if kinds[eid]=="light_status":
+                considered[eid]=aliases+tuple(variant for alias in aliases for variant in light_compounds(alias))
     scope=set() if writing or measurement_cues(text) else read_scope(tokens)
     kind=next(iter(scope)) if len(scope)==1 else None
     primary={eid for eid in names if kinds[eid]==kind} if kind else set()
@@ -198,16 +219,24 @@ def _target(text, names, areas, kinds, rooms, writing):
     if relational:
         if not any(end-start>1 for _,_,start,end in qualified):
             raise ReadIssue("no_target","light_status")
-        if not room and re.search(r"\b(?:im|in der|in dem) (?!moment\b|standby\b|betrieb\b)\w+",text):
-            raise ReadIssue("wrong_room","light_status")
+    qualifiers=tuple(_room_qualifiers(tokens, rooms.get(room,())))
     try:
         target=identify_target(text,considered,exact_only=writing,qualified=qualified,
                                preferred=preferred if not writing else (),
-                               read_primary=primary,read_ancillary=ancillary)
+                               read_primary=primary,read_ancillary=ancillary,
+                               qualifiers=qualifiers)
     except ApprovalError:
         if writing:
             raise
         raise ReadIssue("collision",kind) from None
+    if not writing and "light_status" in scope:
+        # A recognized target does not excuse an unknown explicit room.
+        cited=[*qualifiers,*(hit[2:] for hit in qualified)]
+        if target:
+            cited.append(target.span)
+        if any(token not in _STATUS_MODIFIERS and _after_room_prefix(tokens,i,_EXPLICIT_ROOM_PREFIXES)
+               and not any(a<=i<b for a,b in cited) for i,token in enumerate(tokens)):
+            raise ReadIssue("wrong_room","light_status")
     if target and room and areas[target.entity]!=room:
         if writing:
             raise ApprovalError("Device is not in the named room")
@@ -219,17 +248,22 @@ def _target(text, names, areas, kinds, rooms, writing):
     # In a single noun phrase it can merely qualify the named device.
     generic=scope
     if target:
-        if kind and kinds[target.entity]!=kind and target.entity.partition(".")[0] in _ANCILLARY:
+        if kind and kinds[target.entity]!=kind and (
+            kind=="light_status" or target.entity.partition(".")[0] in _ANCILLARY
+        ):
             raise ReadIssue("category",kind)
         a,b=target.span
         other_words=set(tokens[:a]+tokens[b:])
-        if _JOIN.search(text) and any(other_words.intersection(_GENERIC[kind]) for kind in generic):
+        other_scope=read_scope(other_words)&generic
+        if _JOIN.search(text) and other_scope:
             raise ReadIssue("collision",kind)
-        if any(other_words.intersection(_GENERIC[kind]) for kind in generic-{kinds[target.entity]}):
+        if other_scope-{kinds[target.entity]}:
             raise ReadIssue("category",kind)
         return target,room
     if len(generic)>1 or (generic and _JOIN.search(text)):
         raise ReadIssue("collision",kind)
+    if kind=="light_status" and any(named_light_noun(token) for token in tokens):
+        raise ReadIssue("no_target",kind)
     matches={eid for eid in considered if kinds[eid] in generic and (not room or eid in preferred)}
     if generic and not matches:
         raise ReadIssue("no_target",kind)
@@ -328,6 +362,18 @@ def _period_matches(rule,text):
     return not _OTHER_DAY.search(text)
 
 
+def _grounded_read_rule(rule, tokens, room_words):
+    """Keep explicit topical operations and complete configured label signatures."""
+    topics=_READ_TOPICS.get(rule.operation,())
+    if tokens.intersection(topics):
+        return True
+    for phrase in (rule.label,*rule.aliases,*rule.fast_aliases,*rule.commands):
+        signature=set(words(phrase))-_COMMON-room_words
+        if signature and signature<=tokens and (len(signature)>1 or signature==tokens):
+            return True
+    return False
+
+
 async def candidates(hass,context,options,configured,eligible_rules,text):
     """Return bounded candidates plus whether the sentence is device-scoped."""
     phrase=frame(text)
@@ -336,6 +382,8 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     if not body or _UNSAFE.search(body) or re.search(r"\b[a-z_]+\.[a-z0-9_]+\b",body) or re.search(r"""[;"'„“”«»]|[?!].+""",text):
         return (),True
     if writing and ("?" in text or _NOT_NOW.search(body)):
+        return (),True
+    if not reporting_shape(body) and _HYPOTHETICAL_POWER.search(body):
         return (),True
     if not writing and (_HISTORY.search(body) or
                         (looks_like_read_command(body) and not reporting_shape(body))):
@@ -349,6 +397,10 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     measurements=measurement_cues(body) if not writing else set()
     setpoint=not writing and is_setpoint_read(body)
     status_scope=read_scope(words(body)) if not writing and not measurements and not setpoint else set()
+    if (not writing and not measurements and not setpoint and target
+            and kinds.get(target.entity)=="climate_status"
+            and tokens.intersection({"modus","betriebsart","mode"})):
+        status_scope={"climate_status"}
     if len(measurements)>1 or (measurements and _JOIN.search(body)):
         return (),True
     measurement_registry=None
@@ -392,10 +444,8 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
             continue
         elif rule.operation in {"forecast","events"} and not _period_matches(rule,body):
             continue
-        elif not target:
-            terms=set(words(" ".join((rule.label,*rule.aliases,*rule.fast_aliases,*rule.commands))))-_COMMON
-            if not tokens.intersection(terms | _READ_TOPICS.get(rule.operation,set())):
-                continue
+        elif not target and (status_scope or not _grounded_read_rule(rule,tokens,room_words)):
+            continue
         if rule.operation in DEVICE_COMMAND_OPS:
             if (target and kinds[target.entity] in status_scope and rule.operation in DEVICE_READ_DOMAINS
                     and rule.operation not in status_scope):
@@ -430,6 +480,8 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
         op=kinds.get(eid)
         catalog=parse_catalog(options["approval_catalog"])
         grant=catalog.entries.get(eid)
+        if op and (not grant or areas[eid]!=grant.area):
+            blocked=True
         if (op and grant and areas[eid]==grant.area and
                 (not grant.guard or (grant.guard in NATIVE_GUARDS and options.get("device_commands_enabled") is True))):
             name=next(iter(names[eid]),"")
@@ -445,7 +497,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
             or (not _DAY.search(body) and len(period_options)>len({op for op,_ in period_options}))):
         return (),True
     if not result and blocked and target:
-        raise ReadIssue("policy_denied")
+        raise ReadIssue("policy_denied",kinds.get(target.entity))
     return tuple(result),bool(result or target or room or writing or future or measurements or setpoint
                               or any(tokens.intersection(aliases) for aliases in _GENERIC.values()))
 

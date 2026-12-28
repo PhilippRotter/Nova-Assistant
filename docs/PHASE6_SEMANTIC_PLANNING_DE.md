@@ -17,6 +17,14 @@ Eindeutige lokale Standardpfade bleiben bestehen. Die semantische Auswahl arbeit
 
 **Etappe 2** verwendet dieselbe Reihenfolge für Kontext-, Licht-, Standardgeräte-, exakte Lese-, Mess-, Verlaufs- und Hybrid-Routen im Konversationseinstieg und im Dry-Run. Auflösung, Aktionsparameter und Nutzungsrechte bleiben an typisierte und erneut geprüfte Kandidaten gebunden. Isttemperatur, ausdrücklich freigegebener Sollwert und Verlaufsaggregation bilden unterschiedliche Pläne. Eine bloße Sollwertfrage öffnet keine Änderung. Für semantisch unklare, lokal unbelegte Ziele bleibt das Ergebnis offen. Eine spätere weiter gefasste sprachliche Voranalyse darf allenfalls typisierte Hinweise ohne Ziel-ID liefern.
 
+### Zielbindung für die Kandidatenauswahl
+
+Der Hybridplaner unterscheidet ein Geräteziel, einen ausdrücklich genannten Raum und eine fest konfigurierte Fachabfrage. Ein Raumzusatz bildet kein zweites Geräteziel. Eine Beleuchtungsfrage über einen genannten Bezugspunkt erfordert einen zur Leuchtenart passenden Registry-Namen oder Alias. Ein ähnlich beschriebenes Gerät oder ein gemeinsames Wort in der Beschreibung einer Leseregel genügt nicht. Telemetrie mit überlappendem Namen fällt nur beim selben gesprochenen Ziel aus der Statusauswahl. Eigenständige Zielnennungen und gleichartige Kollisionen bleiben sichtbar, auch ohne Freigabe.
+
+Die Modellwahl bleibt auf lokal gebundene Kandidaten beschränkt. Ohne Zielnachweis fragt Nova nach oder enthält sich. Nicht hinterlegte Synonyme und Beschreibungen, die keinen eindeutigen Namen oder Alias ergeben, können daher eine Rückfrage auslösen. Befehle behalten exakte Zielauflösung, Policy- und Registry-Prüfung sowie die vorhandene Bestätigung. Ein echter gleichnamiger Schalter oder Helfer bleibt ein Konflikt.
+
+Die Grounding-Matrix spielt 38 synthetische Fälle über den Konversationsagenten und den Dry-Run ab. Sie prüft vier unabhängige Formen der Lampenzielangabe, die Abgrenzung fremder Spot-Regeln und Telemetrie, Raum- und Namenskonflikte sowie sichere Schaltvorschauen. Ein zusätzlicher Fall weist eine ungültige Modelloption zurück. Explizite unbekannte Raumzusätze werden auch bei einem erkannten Lichtziel zurückgewiesen. Eine Thermostat-Modusfrage bietet bei eindeutigem Ziel keinen Isttemperatur-Kandidaten an. Modellantworten stammen aus Fixtures.
+
 ## Lokal messen
 
 Der admin-gebundene WebSocket-Endpunkt **nova_assistant/planning_benchmark** nimmt je Aufruf 1–20 Fälle unter **cases** entgegen. Jeder Fall besteht aus **text** und **expected** mit den Feldern **decision**, **operation**, **targets**, **value** und **period**. Ein Treffer hat **decision: proposal**. Bei einem Negativfall enthält **decision** etwa **collision**, **policy_denied**, **unavailable**, **no_candidates** oder **no_match**. Dazu kommen eine leere Zielliste und drei Nullwerte für Operation, Wert und Zeitraum. Ziel-IDs werden ausschließlich in der lokalen Admin-Schnittstelle verglichen.

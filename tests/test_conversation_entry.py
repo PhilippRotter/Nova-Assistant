@@ -2,6 +2,7 @@
 from datetime import datetime, timedelta, timezone
 from enum import IntFlag
 from importlib import import_module
+import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace as NS
@@ -1269,6 +1270,252 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.add_scoped_fixture("light.fixture_unlisted","Essplatz Leuchte","shelly","off",{},permission="read",guard="")
         self.options["approval_catalog"]["entity_permissions"].pop("light.fixture_unlisted")
         self.assertNotIn("Essplatzlampe: An.",await self.say("Brennt die Lampe über dem Essplatz?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_relational_spots_ground_model_choices_to_the_named_fixture(self):
+        spot="light.fixture_workbench_spots"
+        other="light.fixture_screen_spots"
+        lamp="light.fixture_workbench_lamp"
+        battery="sensor.fixture_garden_charge"
+        self.add_scoped_fixture(spot,"Werkbank Deckenspots","shelly","on",{},permission="read",guard="")
+        self.add_scoped_fixture(other,"Projektor Deckenspots","shelly","off",{},permission="read",guard="")
+        self.add_scoped_fixture(lamp,"Werkbanklampe","shelly","off",{},permission="read",guard="")
+        self.add_scoped_fixture(battery,"Gartenreserve","mqtt","79",{},permission="read",guard="")
+        # Deliberately weak legacy descriptors must not enter the prompt.
+        self.options["rules"].extend([
+            {"id":"wrong_spot","label":"Projektor Deckenspots","entities":[other],
+             "operation":"read","aliases":["Projektor Deckenspots eingeschaltet"]},
+            {"id":"wrong_charge","label":"Gartenreserve","entities":[battery],
+             "operation":"read","aliases":["Gartenreserve Werkbank","Gartenreserve Speicher"]},
+        ])
+        self.semantic_choice("light_status")
+        for phrase in ("Sind die Deckenspots an der Werkbank an?",
+                       "Sag mir, ob die Spots über der Werkbank eingeschaltet sind.",
+                       "Strahler bei der Werkbank gerade aktiv?",
+                       "Läuft die Leuchte über der Werkbank gerade?"):
+            with self.subTest(phrase=phrase):
+                answer=await self.say(phrase)
+                name="Werkbanklampe: Aus." if "Leuchte" in phrase else "Werkbank Deckenspots: An."
+                self.assertIn(name,answer)
+                prompt=self.provider._chat.await_args.args[1][0]["content"]
+                self.assertNotIn("Gartenreserve",prompt)
+                self.assertNotIn("Projektor",prompt)
+        self.provider._chat.reset_mock()
+        for phrase in ("Sind die Spots am Rüstplatz an?",
+                       "Sind die Spots an der Werkbank Süd an?",
+                       "Sind Werkbank Deckenspots und Projektor Deckenspots an?",
+                       "Sind Gustatorlampen gerade an?",
+                       "Ist der Speicher der Rüstbank verfügbar?"):
+            with self.subTest(phrase=phrase):
+                answer=await self.say(phrase)
+                self.assertNotIn("Gartenreserve",answer)
+                self.assertNotIn("Projektor Deckenspots:",answer)
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+        self.assertIn("keine offene",await self.say("Ja"))
+
+        core=import_module(package.__name__+".core")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        provider=Ollama(None,self.options)
+        async def model(_name,_messages,schema,**_kwargs):
+            self.assertEqual(schema["properties"]["choice"]["enum"],["unknown","1"])
+            provider.last_metrics["api_duration"]=10
+            return '{"choice":"1"}'
+        provider._chat=AsyncMock(side_effect=model)
+        result=await benchmark.run(self.hass,provider,NS(user_id=self.user.id),self.options,
+            core.parse_rules(self.options["rules"]),[
+                {"text":"Sind die Werkbankspots gerade eingeschaltet?",
+                 "expected":dict(decision="proposal",operation="light_status",targets=[spot],value=None,period=None)},
+                {"text":"Sind die Spots an der Werkbank Süd an?",
+                 "expected":dict(decision="no_target",operation=None,targets=[],value=None,period=None)},
+            ])
+        self.assertEqual((result["correct"],result["model_api_calls"]),(2,1))
+        self.assertFalse(provider.pending.items)
+        self.native.assert_not_called()
+
+    async def test_grounding_matrix_matches_conversation_and_dry_run(self):
+        regular=import_module(package.__name__+".light_regular")
+        binding=import_module(package.__name__+".approval_activation").binding
+        core=import_module(package.__name__+".core")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        rooms=[NS(id="fixture",name="Beispielraum",aliases=("Modellatelier",)),
+               NS(id="annex",name="Nebenraum",aliases=()),
+               NS(id="gallery",name="Modellgalerie",aliases=())]
+        sys.modules["homeassistant.helpers"].area_registry.async_get=lambda _:NS(
+            async_list_areas=lambda:rooms,async_get_area=lambda k:next((r for r in rooms if r.id==k),None))
+
+        def add(eid,name,state,attrs=None,*,area="fixture",permission="read",aliases=()):
+            self.add_scoped_fixture(eid,name,"shelly" if eid.startswith("light.") else "demo",
+                                    state,attrs or {},permission=permission,guard="")
+            self.rows[eid].area_id=area
+            self.rows[eid].aliases=aliases
+            self.options["approval_catalog"]["entity_permissions"][eid]["area"]=area
+            self.options["approval_registry_bindings"][eid]=binding(self.hass,eid)
+            return eid
+
+        brightness={"supported_color_modes":["brightness"]}
+        lamp=add("light.fixture_pult","Modellpultlampe","off",brightness,
+                 permission="control",aliases=("Leselicht Modellpult",))
+        spots=add("light.fixture_pult_spots","Modellpult Deckenspots","on")
+        add("light.fixture_island","Insellicht","on",brightness,permission="control")
+        diorama=add("light.fixture_diorama","Dioramalicht","on",brightness,permission="control")
+        cabinet=add("light.fixture_cabinet","Musterkabinenlicht","off",brightness,permission="control",
+                    aliases=("Kabinenlampe",))
+        other=add("light.fixture_projection","Projektionsinsel Deckenspots","off",area="gallery")
+        unrelated_spots=add("light.fixture_off_scope_spots","Kulissen Deckenspots","off",area="gallery")
+        hidden=add("light.fixture_unlisted","Vitrinenleuchte","on")
+        self.options["approval_catalog"]["entity_permissions"].pop(hidden)
+        add("device_tracker.fixture_homonym","Modellpultlampe","home")
+        add("device_tracker.fixture_room","Modellatelier","home")
+        add("device_tracker.fixture_off_name","Insellicht Nordnetz","home")
+        add("media_player.fixture_shared","Insellicht","paused",{"group_members":[]})
+        television=add("media_player.fixture_display","Modellbildschirm","playing",{"device_class":"tv"},
+                       area="gallery")
+        add("light.fixture_repeated_1","Galerieleuchte","on",area="gallery")
+        add("light.fixture_repeated_2","Galerieleuchte","off",area="gallery")
+        remote_light=add("light.fixture_remote_name","Modellpultlampe","on",area="annex")
+        battery=add("sensor.fixture_reserve","Demo-Energiereserve","71",{"device_class":"battery"})
+        self.options["rules"].extend([
+            {"id":"wrong_spot_fixture","label":"Kulissen Deckenspots","entities":[unrelated_spots],
+             "operation":"read","aliases":["Kulissen Deckenspots eingeschaltet"]},
+            {"id":"wrong_reserve_fixture","label":"Demo-Energiereserve","entities":[battery],
+             "operation":"read","aliases":["Demo-Energiereserve Modellpult"]},
+        ])
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,{lamp:["on","off"],diorama:["off"],cabinet:["on"]})
+        self.options["semantic_lighting"]="active"
+
+        # Explicit expectations are shared by both entry points. Distinct contexts,
+        # aliases, word order and negative evidence are varied independently.
+        rows=[]
+        def case(text, fragment, decision, operation=None, eid=None, *, model=False):
+            rows.append((text,fragment,dict(decision=decision,operation=operation,targets=[eid] if eid else [],
+                                           value=None,period=None),model))
+
+        def read(text,eid,answer,op="light_status"):
+            case(text,answer,"proposal",op,eid,model=True)
+
+        read("Brennt die Lampe am Modellpult im Modellatelier?",lamp,"Modellpultlampe: Aus.")
+        read("Kannst du mir sagen, ob die Leuchte über dem Modellpult im Beispielraum an ist?",
+             lamp,"Modellpultlampe: Aus.")
+        read("Wie ist der Zustand der Lampe Modellpult im Modellatelier?",lamp,"Modellpultlampe: Aus.")
+        read("Modellpultleuchte im Modellatelier gerade eingeschaltet?",lamp,"Modellpultlampe: Aus.")
+        read("Sind die Deckenspots beim Modellpult an?",spots,"Modellpult Deckenspots: An.")
+        read("Ob die Strahler bei dem Modellpult in Betrieb sind?",spots,"Modellpult Deckenspots: An.")
+        read("Modellpultspots eingeschaltet?",spots,"Modellpult Deckenspots: An.")
+        read("Ist das Leselicht Modellpult aus?",lamp,"Modellpultlampe: Aus.")
+        read("Ich würde gern wissen, ob Modellpultspots eingeschaltet sind.",
+             spots,"Modellpult Deckenspots: An.")
+        read("Modellpultlampe im Nebenraum gerade an?",remote_light,"Modellpultlampe: An.")
+        read("Sind die Spots über der Projektionsinsel eingeschaltet?",other,"Projektionsinsel Deckenspots: Aus.")
+        read("Mich interessiert, ob der Modellbildschirm läuft.",television,"Spielt.","tv_status")
+        read("In welchem Modus läuft Beispielthermostat?",self.climate,"Heizmodus.","climate_status")
+        read("Ob die Beispielsteckdose momentan eingeschaltet ist?",self.outlet,"Ausgeschaltet","switch_status")
+        case("Wie warm ist es im Beispielraum?","21,4 °C","proposal","read",self.temp)
+        case("Schalte die Modellpultlampe im Modellatelier an","Einzeltest","collision")
+        case("Schalte die Kabinenlampe im Modellatelier ein","einschalten?","proposal","on",cabinet)
+        case("Schalte das Dioramalicht aus","ausschalten?","proposal","off",diorama)
+        case("Schalte das Insellicht aus","Einzeltest","collision")
+        case("Schalte die Modellpultlampe ohne weiteres ein",None,"no_candidates")
+        case("Schalte die Modellpultlampe nicht ein",None,"no_candidates")
+        case("Wenn ich sage schalte die Modellpultlampe ein",None,"no_candidates")
+        case("Würde die Modellpultlampe im Modellatelier angehen?",None,"no_candidates")
+        case("Leuchtet die Galerieleuchte in der Modellgalerie?","Welche Leuchte","collision")
+        case("Ist die Modellpultlampe an?","Welche Leuchte","collision")
+        case("Sind die Modellpultspots oder die Projektionsinselspots an?","Welche Leuchte","collision")
+        case("Ist das Insellicht eingeschaltet?","Welche Leuchte","collision")
+        case("Sind die Spots beim Modellpult West an?","Welche Leuchte","no_target")
+        case("Ist die Leuchte über dem Lesepodium an?","Welche Leuchte","no_target")
+        case("Sind die Wirbelspots an?","Welche Leuchte","no_target")
+        case("Sind die Projektionsinselspots im Modellatelier an?","Welche Leuchte","wrong_room")
+        case("Sind die Projektionsinselspots im Fremdlabor an?","Welche Leuchte","wrong_room")
+        case("Sind die Spots beim Modellpult im Modellatelier und im Probelabor an?",
+             "Welche Leuchte","wrong_room")
+        case("Brennt die Vitrinenleuchte?","Welche Leuchte","policy_denied")
+        case("Schalte die Vitrinenleuchte an","Einzeltest","policy_denied")
+        case("Ist das Licht im Nebenraum an?","Modellpultlampe: An.","proposal","light_status",remote_light,model=True)
+        case("Was meldet die Modellpult Reserve?",None,"no_candidates")
+
+        cases={text:(fragment,expected,model) for text,fragment,expected,model in rows}
+        self.assertEqual(len(cases),len(rows))
+        self.assertGreaterEqual(len(rows),20)
+        provider=Ollama(None,self.options)
+        def checked_model(current):
+            async def reply(_name,messages,schema,**_kwargs):
+                text=messages[-1]["content"]
+                _,expected,should_use_model=cases[text]
+                self.assertTrue(should_use_model,text)
+                wire=json.loads(messages[0]["content"].split("Candidates: ",1)[1])
+                self.assertEqual(set(wire),{"1"},text)
+                self.assertEqual(wire["1"]["intent"],expected["operation"],text)
+                self.assertEqual(wire["1"]["target_type"],expected["targets"][0].partition(".")[0],text)
+                self.assertNotIn("Demo-Energiereserve",messages[0]["content"])
+                self.assertEqual(schema["properties"]["choice"]["enum"],["unknown","1"])
+                current.last_metrics["api_duration"]=10
+                return '{"choice":"1"}'
+            return AsyncMock(side_effect=reply)
+
+        provider._chat=checked_model(provider)
+        self.provider._chat=checked_model(self.provider)
+        rules=core.parse_rules(self.options["rules"])
+        context=NS(user_id=self.user.id)
+        for start in range(0,len(rows),20):
+            batch=rows[start:start+20]
+            result=await benchmark.run(self.hass,provider,context,self.options,rules,
+                                       [dict(text=text,expected=expected) for text,_,expected,_ in batch])
+            for (text,_,expected,model),replay in zip(batch,result["cases"],strict=True):
+                with self.subTest(path="dry-run",text=text):
+                    self.assertEqual(replay["actual"],expected)
+                    self.assertEqual(replay["model_api"],model)
+        for i,(text,fragment,expected,model) in enumerate(rows):
+            with self.subTest(path="conversation",text=text):
+                session=f"fixture-matrix-{i}"
+                before=self.provider._chat.await_count
+                answer=await self.say(text,session)
+                if fragment is not None:
+                    self.assertIn(fragment,answer)
+                if expected["operation"] in {"on","off"}:
+                    self.assertIn("abgebrochen",await self.say("Nein",session))
+                else:
+                    self.assertIn("keine offene",await self.say("Ja",session))
+                self.assertEqual(self.provider._chat.await_count-before,int(model))
+        # A model that ignores the single-number schema cannot invent a target.
+        bad_text="Sind die Modellpultstrahler im Beispielraum gerade an?"
+        bad_result=dict(decision="invalid",operation=None,targets=[],value=None,period=None)
+        provider._chat=AsyncMock(return_value='{"choice":"2"}')
+        self.provider._chat=AsyncMock(return_value='{"choice":"2"}')
+        result=await benchmark.run(self.hass,provider,context,self.options,rules,
+                                   [dict(text=bad_text,expected=bad_result)])
+        self.assertEqual(result["correct"],1)
+        answer=await self.say(bad_text,"fixture-invalid-option")
+        self.assertNotIn("Modellpult Deckenspots:",answer)
+        self.assertIn("keine offene",await self.say("Ja","fixture-invalid-option"))
+        provider._chat.assert_awaited_once()
+        self.provider._chat.assert_awaited_once()
+        self.assertFalse(provider.pending.items)
+        self.native.assert_not_called()
+
+    async def test_room_qualifier_does_not_name_a_second_device_for_a_write(self):
+        regular=import_module(package.__name__+".light_regular")
+        lamp="light.fixture_workbench_lamp"
+        tracker="device_tracker.fixture_room_tracker"
+        self.add_scoped_fixture(lamp,"Werkbanklampe","shelly","off",{"supported_color_modes":["brightness"]},guard="")
+        self.add_scoped_fixture(tracker,"Beispielraum","demo","home",{},permission="read",guard="")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,{lamp:["on","off"]})
+        self.options["semantic_lighting"]="active"
+        for op,current in (("an","off"),("aus","on")):
+            self.states[lamp].state=current
+            phrase=f"Schalte die Werkbanklampe im Beispielraum {op}"
+            answer=await self.say(phrase)
+            self.assertTrue(answer.endswith("?"),answer)
+            self.native.assert_not_called()
+            self.assertIn("abgebrochen",await self.say("Nein"))
+        # The same exact target name in another domain still blocks switching.
+        self.rows[tracker].aliases=("Werkbanklampe",)
+        self.assertIn("nicht für den Einzeltest freigegeben",await self.say("Schalte die Werkbanklampe im Beispielraum an"))
+        self.assertIn("keine offene",await self.say("Ja"))
         self.provider._chat.assert_not_called()
         self.native.assert_not_called()
 

@@ -3,12 +3,19 @@ import re
 
 from .semantic_contract import words
 
-_LIGHT_HEAD = {"lampe", "leuchte", "licht", "light"}
+_LIGHT_HEAD = {"lampe", "lampen", "leuchte", "leuchten", "licht", "light",
+               "spot", "spots", "strahler", "deckenspot", "deckenspots", "deckenstrahler",
+               "spotlight", "spotlights"}
+_SPOT = re.compile(r"(?:spotlights?|deckenspots?|deckenstrahler|spots?|strahler)$")
+_LAMP = re.compile(r"(?:lampen?|leuchten?|licht|light)$")
 _LIGHT_RELATIONS = {("über", "dem"), ("über", "der"), ("am",), ("beim",),
-                    ("an", "der"), ("over", "the")}
-_LIGHT_SUFFIX = re.compile(r"(?:lampe|leuchte|licht|light)$")
+                    ("an", "der"), ("bei", "der"), ("bei", "dem"), ("over", "the")}
 _STATUS = re.compile(r"\b(?:macht|doing|tut|läuft|brennt|status|zustand|arbeitet|spielt|leuchtet|"
                      r"eingeschaltet|in betrieb|pausiert|bereit|aktiv)\b")
+_LOCATION_END = {"an", "aus", "ein", "eingeschaltet", "ausgeschaltet", "im", "in", "gerade",
+                 "heute", "morgen", "jetzt", "aktuell", "eigentlich", "momentan", "ist", "sind",
+                 "leuchtet", "brennt", "läuft", "aktiv", "noch", "auch", "und", "oder", "bitte",
+                 "on", "off", "now", "currently", "is", "are", "and", "or", "please"}
 _NEGATED_ACTION = re.compile(r"\b(?:schalt\w*|start\w*|stell\w*|stop\w*|switch|turn|start|stop)\b")
 
 
@@ -23,7 +30,22 @@ def activity_question(text):
 
 
 def light_noun(token):
-    return bool(_LIGHT_SUFFIX.search(token) and token not in {"tageslicht","sonnenlicht"})
+    return token not in {"tageslicht","sonnenlicht"} and bool(_light_head(token))
+
+
+def named_light_noun(token):
+    head=_light_head(token)
+    return bool(head and (head[0]=="spot" or head[1]>0))
+
+
+def _light_head(token):
+    spot=_SPOT.search(token)
+    if spot:
+        return "spot",spot.start()
+    lamp=_LAMP.search(token)
+    if lamp:
+        return "lamp",lamp.start()
+    return None
 
 
 def _light_references(tokens, *, adjacent=False):
@@ -35,21 +57,53 @@ def _light_references(tokens, *, adjacent=False):
             at=start+1+len(relation)
             if tuple(tokens[start+1:at])!=relation or at>=len(tokens):
                 continue
-            yield start,at+1,tokens[at]
-            if at+1<len(tokens):
-                first="es" if tokens[at]=="s" else tokens[at]
-                # The transcript can split a compound or spell out a letter.
-                yield start,at+2,first+tokens[at+1]
+            end=at
+            while end<len(tokens) and tokens[end] not in _LOCATION_END and end-at<=3:
+                end+=1
+            if end-at not in (1,2,3):
+                continue
+            name=tokens[at:end]
+            if len(name)>1 and name[0]=="s":
+                # A transcript may spell out the first syllable of a compound.
+                name[0]="es"
+            yield start,end,"".join(name),_light_head(token)[0]
 
 
 def has_light_location(text):
-    return next(_light_references(words(text)),None) is not None
+    tokens=words(text)
+    return any(tuple(tokens[i+1:i+1+len(relation)])==relation
+               for i,token in enumerate(tokens) if token in _LIGHT_HEAD
+               for relation in _LIGHT_RELATIONS)
+
+
+def _designations(parts):
+    if not 1<=len(parts)<=3:
+        return
+    last=_light_head(parts[-1])
+    if last:
+        family,offset=last
+        stem="".join(parts[:-1])+parts[-1][:offset]
+        if len(stem)>=4:
+            yield family,stem
+    first=_light_head(parts[0])
+    if first and first[1]==0 and len(parts)>1:
+        stem="".join(parts[1:])
+        if len(stem)>=4:
+            yield first[0],stem
+
+
+def light_compounds(alias):
+    """Canonical read-only variants of an already named fixture."""
+    suffixes={"lamp":("lampe","leuchte","licht"),"spot":("spots","deckenspots","strahler")}
+    parts=words(alias)
+    if len(parts)==1 and len(parts[0])>=4 and not light_noun(parts[0]):
+        return tuple(parts[0]+suffix for suffix in ("lampe","leuchte"))
+    return tuple(stem+suffix for family,stem in _designations(parts) for suffix in suffixes[family])
 
 
 def aliases_for_read(text,names,kinds):
     """Return phrase-level evidence and whether a light location was spoken."""
     tokens=words(text)
-    explicit=tuple(_light_references(tokens))
     relations=tuple(_light_references(tokens,adjacent=True))
     sounding=bool(_STATUS.search(text) and not _NEGATED_ACTION.search(text))
     hits=[]
@@ -61,9 +115,9 @@ def aliases_for_read(text,names,kinds):
                 sound=_sound(name)
                 hits.extend((eid,alias,i,i+1) for i,token in enumerate(tokens)
                             if token!=name and len(token)>=4 and _sound(token)==sound)
-            if kinds.get(eid)=="light_status" and 1<=len(parts)<=3:
-                compact="".join(parts)
-                stem=_LIGHT_SUFFIX.sub("",compact)
-                if 4<=len(stem)<len(compact):
-                    hits.extend((eid,alias,a,b) for a,b,spoken in relations if _sound(spoken)==_sound(stem))
-    return hits,bool(explicit)
+            if kinds.get(eid)=="light_status":
+                designations=tuple(_designations(parts))
+                hits.extend((eid,alias,a,b) for a,b,spoken,requested in relations
+                            if any(requested==family and _sound(spoken)==_sound(stem)
+                                   for family,stem in designations))
+    return hits,has_light_location(text)
