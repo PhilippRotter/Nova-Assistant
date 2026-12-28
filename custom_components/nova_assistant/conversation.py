@@ -6,29 +6,26 @@ from homeassistant.components import conversation
 from homeassistant.components.conversation import ChatLog, ConversationEntity, ConversationInput, ConversationResult
 from homeassistant.components.conversation.chat_log import AssistantContent
 from .const import DEFAULTS
-from .core import CONTROL_OPS, CONFIRMABLE_OPS, Invalid, parse_rules, approved_clauses, confirmation_answer, explicit_control, knowledge_safe, looks_like_read_command
+from .core import CONTROL_OPS, Invalid, parse_rules, confirmation_answer, knowledge_safe
 from .confirmation import question
+from .context_transition import MeasurementContext, TurnContext, legacy_history
 from .feedback import failure_outcome
 from .executor import eligible, execute, execute_native_device, msg, quality_failure
-from .core import module_aware_history
 from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
 from .knowledge import answer_knowledge
 from .approvals import ApprovalError, parse_catalog
-from .dynamic_query import UNITS, parse_request
-from .dynamic_access import read_dynamic, read_dynamic_history, profiles, resolve_target, fixed_read_request
-from .dynamic_history import HistoricalMeasurement, parse_dynamic_history
-from .history_query import HistoryRequest
-from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
-                        PeriodClarification, historical_followup, aggregation_reply, missing_room,
-                        room_reply, is_room_reply, is_aggregation_reply, known_room_reply, is_topic_reply, is_period_reply)
-from .semantic_query import candidate as semantic_candidate, measurement_cues
+from .dynamic_query import UNITS
+from .dynamic_access import read_dynamic, read_dynamic_history, resolve_target, fixed_read_request
+from .dynamic_history import HistoricalMeasurement
+from .followups import Clarification, ROOM_MEASUREMENTS, Anchor
+from .semantic_query import measurement_cues
+from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .read_names import has_light_location
-from .core import exact_read, module_scope
-from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
-from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
-from .light_settings import EffectUnavailable, effect_name, canonical
+from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
+from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
+from .light_settings import EffectUnavailable
 from . import device_commands, intent_router, semantic_light
 from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
@@ -115,103 +112,34 @@ class NovaConversation(ConversationEntity):
             fingerprint=hashlib.sha256(repr(options).encode()).digest()
             token,anchor=self.provider.followups.begin(key,fingerprint)
             light_token,light_anchor=self.provider.light_context.begin(key,fingerprint)
+            turn=TurnContext(self.provider.followups,self.provider.light_context,key,token,light_token,fingerprint)
             pilot=self.provider.light_pilot
             pilot_seq,pilot_pending=pilot.begin(key)
             pilot_generation=pilot.seq
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
-            # Recognize configured legacy targets even when permission filtering
-            # removed them. Never reinterpret a denied exact/historical request.
-            configured_enabled={r.id:r for r in configured if r.enabled}
-            strict_catalog="approval_catalog" in options
-            module_configured={r.id:r for r in configured if r.enabled or r.module}
-            scoped_module=module_scope(user_input.text,module_configured)
-            legacy_exact=exact_read(user_input.text,configured_enabled) if strict_catalog else None
+            now=dt_util.now()
+            routing=scope_turn(self.hass,user_input.text,options,configured,now,anchor)
+            strict_catalog=routing.strict_catalog
+            module_configured=routing.module_configured
+            legacy_exact=routing.legacy_exact
+            device_candidates=routing.device_candidates
+            continuation=routing.continuation
+            fixed_history=routing.fixed_history
             timings["eligibility_seconds"]=time.monotonic()-start
             pending=self.provider.pending.pop(key)
-            device_candidates=device_commands.candidates(user_input.text,configured) if strict_catalog and not options["allow_control"] else ()
-            # Recognized short replies never go through the general router.
-            room_missing=missing_room(user_input.text) if strict_catalog and not legacy_exact and scoped_module is None else None
-            continuation=strict_catalog and (is_followup(user_input.text)
-                or is_aggregation_reply(user_input.text)
-                or is_room_reply(user_input.text)
-                or (isinstance(anchor,Anchor) and not legacy_exact and scoped_module is None
-                    and (is_topic_reply(user_input.text) or is_period_reply(user_input.text,dt_util.now()))))
-            # Full questions beginning with "in" may be ordinary configured
-            # queries. Only reserve explicit room replies or recognized fragments.
-            if continuation and is_room_reply(user_input.text) and not isinstance(anchor,Clarification):
-                continuation=known_room_reply(user_input.text,profiles(self.hass)) and not legacy_exact and scoped_module is None
-            followup=None
-            history_followup=None
-            period_question=None
-            if continuation and options["history"] and anchor is not None:
-                try:
-                    if isinstance(anchor,Clarification):
-                        followup=room_reply(user_input.text,anchor.measurement)
-                    elif isinstance(anchor,Anchor):
-                        catalog=parse_catalog(options["approval_catalog"])
-                        if resolve_target(self.hass,catalog,anchor.request)==anchor.entity_id:
-                            if anchor.period is not None:
-                                history_followup=aggregation_reply(user_input.text,anchor.request,anchor.period)
-                            else:
-                                h=historical_followup(user_input.text,anchor.request,dt_util.now(),anchor.history)
-                                if isinstance(h,PeriodClarification):
-                                    period_question=h
-                                elif h is not None:
-                                    history_followup=h
-                                elif anchor.history is None:
-                                    followup=resolve_followup(user_input.text,anchor.request)
-                except ApprovalError:
-                    pass
-            fixed_history=None
-            if history_followup is not None and anchor.route is not None:
-                fixed_history=HistoryRequest(anchor.route,history_followup.aggregation,history_followup.window)
-            request=followup
-            query=history_followup
             decision=confirmation_answer(user_input.text)
             if pilot_pending is not None and decision is not True:
                 # A cancel or unrelated owner turn discards the one-shot arm.
                 pilot.clear()
-            reporting=intent_router.reporting_shape(user_input.text)
-            light_request=(light_command(user_input.text)
-                           if strict_catalog and not device_candidates and not reporting else None)
-            non_light=bool(strict_catalog and not device_candidates
-                           and (light_request or intent_router.write_shape(user_input.text))
-                           and intent_router.names_non_light(self.hass,user_input.text))
-            # An exact light label can also name a helper, such as the
-            # backing input_boolean of a template light. Keep the light
-            # rejection boundary instead of reinterpreting the command.
-            light_conflict=bool(non_light and light_request and resolve_label(self.hass,light_request[0]))
-            if non_light and not light_conflict:
-                light_request=None
-            # The semantic route may recover a malformed exact target or an
-            # unrecognized effect, but never a denied permission or a failed
-            # service. Exact working commands and armed pilots take priority.
-            semantic_target=None
-            semantic_rejected=False
-            light_mode=semantic_light.mode(options)
-            if (strict_catalog and not device_candidates and not non_light and not reporting and light_mode!="off" and pilot_seq is None
-                    and pilot_pending is None and not pilot.arm and not pilot.running
-                    and decision is None and not legacy_exact and not exact_read(user_input.text,module_configured)
-                    and key[0] and key[1]
-                    and (light_request is None or active_policy(options,key[0]) is not None)):
-                exact_eid=resolve_label(self.hass,light_request[0]) if light_request else None
-                unknown_effect=False
-                if exact_eid and light_request[1]=="effect":
-                    try:
-                        grant=parse_catalog(options["approval_catalog"]).entries.get(exact_eid)
-                        ids=grant.members if grant and grant.members else (exact_eid,)
-                        value=canonical("effect",light_request[2])
-                        unknown_effect=any(not (st:=self.hass.states.get(eid)) or
-                            effect_name(st,value) is None for eid in ids)
-                    except ApprovalError:
-                        pass
-                if not light_request or not exact_eid or unknown_effect:
-                    try:
-                        semantic_target=semantic_light.candidate(self.hass,options,key[0],user_input.text,
-                            light_anchor if options["history"] else None)
-                    except ApprovalError:
-                        semantic_rejected=True
+            lighting=route_lighting(self.hass,options,user_input.text,routing,user_id=key[0],
+                session_id=key[1],light_anchor=light_anchor,pilot_seq=pilot_seq,pilot_pending=pilot_pending,
+                pilot_armed=bool(pilot.arm),pilot_running=pilot.running)
+            light_request,light_conflict=lighting.request,lighting.conflict
+            semantic_target,semantic_rejected,light_mode=lighting.target,lighting.rejected,lighting.mode
+            local=None
+            if decision is None and not (semantic_rejected or semantic_target is not None or light_request is not None):
+                local=plan_local(self.hass,user_input.text,routing,rules,now)
             if pilot_pending is not None and decision is not None:
                 timings["source"]="light_pilot"
                 if not decision:
@@ -223,7 +151,7 @@ class NovaConversation(ConversationEntity):
                         result=await execute_light(self.hass,self.entry,pilot,key,pilot_seq,pilot_pending,user_input.context)
                         success,outcome,answer=light_feedback(result,pilot_pending[2],language)
                         if success and options["history"]:
-                            self.provider.light_context.remember(key,light_token,fingerprint,pilot_pending[2])
+                            turn.light(pilot_pending[2])
                     except ApprovalError:
                         outcome="policy_rejected"
                         answer=msg(language,"Lichtaktion nicht mehr freigegeben. Keine Aktion ausgeführt.","Light action no longer approved. No action executed.")
@@ -259,7 +187,7 @@ class NovaConversation(ConversationEntity):
                         if reviewed.already_satisfied:
                             success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
                             if options["history"]:
-                                self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
+                                turn.light(reviewed)
                         elif not proposal.grounded or requires_confirmation(light_options(self.entry),key[0],reviewed):
                             answer=light_question(reviewed,language)
                             outcome="confirmation_required"
@@ -269,7 +197,7 @@ class NovaConversation(ConversationEntity):
                             result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
                             success,outcome,answer=light_feedback(result,reviewed,language)
                             if success and options["history"]:
-                                self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
+                                turn.light(reviewed)
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Die Lichtaktion konnte nicht eindeutig und sicher zugeordnet werden. Bitte nenne Leuchte und gewünschten Wert oder Effekt.","The light action could not be resolved safely. Please name the light and desired value or effect.")
@@ -289,7 +217,7 @@ class NovaConversation(ConversationEntity):
                     if reviewed.already_satisfied:
                         success,outcome,answer=True,"success",light_already_feedback(reviewed,language)
                         if options["history"]:
-                            self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
+                            turn.light(reviewed)
                     elif requires_confirmation(light_options(self.entry),key[0],reviewed):
                         answer=light_question(reviewed,language)
                         outcome="confirmation_required"
@@ -301,7 +229,7 @@ class NovaConversation(ConversationEntity):
                         result=await execute_light(self.hass,self.entry,pilot,key,seq,immediate,user_input.context)
                         success,outcome,answer=light_feedback(result,reviewed,language)
                         if success and options["history"]:
-                            self.provider.light_context.remember(key,light_token,fingerprint,reviewed)
+                            turn.light(reviewed)
                 except EffectUnavailable:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Lichteffekt ist nicht verfügbar oder wurde falsch erkannt. Keine Aktion ausgeführt.","The light effect is unavailable or was not recognized correctly. No action executed.")
@@ -336,7 +264,7 @@ class NovaConversation(ConversationEntity):
                             try:
                                 match=device_commands.Match(previous,value.value,value.template,value.spoken)
                                 if (previous.operation in device_commands.DEVICE_PREVIEW_OPS
-                                        or configured_enabled.get(previous.id)!=previous):
+                                        or routing.configured_enabled.get(previous.id)!=previous):
                                     raise ApprovalError("Command changed")
                                 current=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
                                 if (current!=value or not self.provider.followups.is_current(key,token)
@@ -361,7 +289,7 @@ class NovaConversation(ConversationEntity):
                                              confirmed=True,quality_details=quality_details)
                     success="nicht bestätigt" not in answer and "not verified" not in answer
                     outcome="success" if success else "unverified"
-            elif device_candidates:
+            elif local.kind=="device":
                 timings.update(source="device_command",routing_seconds=0)
                 try:
                     if len(device_candidates)!=1 or legacy_exact or pilot.arm or pilot.running:
@@ -376,22 +304,22 @@ class NovaConversation(ConversationEntity):
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")
-            elif room_missing is not None:
+            elif local.kind=="clarify_room":
                 timings["source"]="clarification"
                 if options["history"] and token is not None:
-                    self.provider.followups.clarify_room(key,token,room_missing,fingerprint)
+                    self.provider.followups.clarify_room(key,token,routing.room_missing,fingerprint)
                     answer=msg(language,"In welchem Raum?","Which room?")
                 else:
                     answer=msg(language,"Bitte nenne die Messgröße und den Raum in einer vollständigen Frage.","Please name the measurement and room in one complete question.")
-            elif period_question is not None:
+            elif local.kind=="clarify_aggregation":
                 timings["source"]="clarification"
-                self.provider.followups.remember(key,token,anchor.request,anchor.entity_id,fingerprint,period=period_question.window,route=anchor.route)
+                turn.measurement(MeasurementContext(anchor.request,anchor.entity_id,period=routing.period_question.window,route=anchor.route))
                 answer=msg(language,"Möchtest du den Mittelwert, das Minimum oder das Maximum?","Would you like the mean, minimum or maximum?")
-            elif continuation and followup is None and history_followup is None:
+            elif local.kind=="orphaned_followup":
                 timings["source"]="followup_unresolved"
                 answer=msg(language,"Bitte nenne die Messgröße, den Raum und gegebenenfalls den Zeitraum vollständig. Es gibt keinen eindeutigen passenden Gesprächskontext.","Please name the measurement, room and, if needed, time period explicitly. There is no matching unambiguous conversation context.")
-            elif (historical:=fixed_history or (not continuation and module_aware_history(
-                    user_input.text,module_configured,configured_enabled if strict_catalog else rules,dt_util.now()))):
+            elif local.kind=="rule_history":
+                historical=local.history
                 stage="execution"
                 timings["source"]="followup_history" if continuation else "history"
                 timings["routing_seconds"]=0
@@ -427,19 +355,19 @@ class NovaConversation(ConversationEntity):
                         if strict_catalog and options["history"] and historical.aggregation in {"mean","min","max"}:
                             historical_request=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
                             if historical_request is not None and result["unit"] in UNITS[historical_request.measurement]:
-                                self.provider.followups.remember(key,token,historical_request,rule.entities[0],fingerprint,
+                                turn.measurement(MeasurementContext(historical_request,rule.entities[0],
                                     history=HistoricalMeasurement(historical_request,historical.aggregation,historical.window),
-                                    route=rule.id)
+                                    route=rule.id))
                         success=True
                         outcome="success"
                     except (ApprovalError,Invalid,QualityError):
                         outcome="data_unavailable"
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
-            elif not continuation and legacy_exact and any(rid not in rules for rid,_ in legacy_exact):
+            elif local.kind=="denied":
                 outcome="policy_rejected"
                 answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
-            elif (history_followup is not None or (not continuation and strict_catalog and not legacy_exact
-                    and scoped_module is None and (query:=parse_dynamic_history(user_input.text,dt_util.now())) is not None)):
+            elif local.kind=="dynamic_history":
+                query=local.history
                 stage="execution"
                 timings["source"]="followup_history" if continuation else "dynamic_history"
                 timings["routing_seconds"]=0
@@ -459,20 +387,19 @@ class NovaConversation(ConversationEntity):
                         answer+=" "+msg(language,f'Teilwert: {result["coverage"]*100:.1f} Prozent Statistikabdeckung; nicht hochgerechnet.',f'Partial value: {result["coverage"]*100:.1f} percent statistical coverage; not extrapolated.')
                     if options["history"] and query.request.device is None and query.request.measurement in ROOM_MEASUREMENTS:
                         eid=resolve_target(self.hass,parse_catalog(options["approval_catalog"]),query.request)
-                        self.provider.followups.remember(key,token,query.request,eid,fingerprint,history=query)
+                        turn.measurement(MeasurementContext(query.request,eid,history=query))
                     success=True
                     outcome="success"
                 except (ApprovalError, Invalid, QualityError):
                     outcome="data_unavailable"
                     answer=msg(language,"Keine eindeutigen freigegebenen und belastbaren historischen Werte.","No unique approved reliable historical values.")
-            elif (followup is not None or (strict_catalog and not legacy_exact and scoped_module is None
-                  and ((request:=parse_request(user_input.text)) is not None
-                       or (request:=semantic_candidate(user_input.text,profiles(self.hass))) is not None))):
+            elif local.kind=="measurement":
+                request=local.measurement
                 stage="execution"
                 timings["source"]="followup_read" if continuation else "dynamic_read"
                 timings["routing_seconds"]=0
                 try:
-                    if not continuation and parse_request(user_input.text) is None:
+                    if local.semantic_measurement:
                         stage="routing"
                         started=time.monotonic()
                         try:
@@ -490,8 +417,8 @@ class NovaConversation(ConversationEntity):
                         value=value.replace(".",",")
                     answer=result.answer or f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
                     if options["history"] and request.device is None and request.measurement in ROOM_MEASUREMENTS:
-                        self.provider.followups.remember(key,token,request,result.entity_id,fingerprint,
-                            route=result.history_route)
+                        turn.measurement(MeasurementContext(request,result.entity_id,
+                            route=result.history_route))
                     success=True
                     outcome="success"
                 except ApprovalError:
@@ -500,19 +427,17 @@ class NovaConversation(ConversationEntity):
                 except Invalid as err:
                     outcome=failure_outcome(err,"execution")
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
-            elif strict_catalog and not legacy_exact and scoped_module is None:
+            elif local.kind=="hybrid":
                 timings["source"]="hybrid_local"
                 started=time.monotonic()
                 try:
-                    choices,scoped=await intent_router.candidates(self.hass,user_input.context,options,
-                        configured,rules,user_input.text)
                     stage="routing"
-                    started=time.monotonic()
-                    proposal=await intent_router.select(self.provider,user_input.text,choices)
-                    if proposal is not None:
-                        timings["routing_seconds"]=time.monotonic()-started
+                    hybrid=await intent_router.plan_hybrid(self.hass,self.provider,user_input.context,options,
+                        configured,rules,user_input.text)
+                    proposal,scoped=hybrid.proposal,hybrid.scoped
+                    timings["routing_seconds"]=time.monotonic()-started
                     if proposal is None:
-                        timings["routing_reason"]="no_match" if choices else "no_candidates"
+                        timings["routing_reason"]=hybrid.reason
                         if not scoped and options["allow_knowledge"] and knowledge_safe(user_input.text):
                             # Preserve general knowledge behind its independent policy.
                             plan=await self.provider.classify(user_input.text,{},configured_rules={})
@@ -529,9 +454,7 @@ class NovaConversation(ConversationEntity):
                                        "Please specify the approved device and the requested state or action.")
                     else:
                         stage="execution"
-                        fresh,_=await intent_router.candidates(self.hass,user_input.context,options,
-                            configured,rules,user_input.text)
-                        if (proposal not in fresh or not self.provider.followups.is_current(key,token)
+                        if (not self.provider.followups.is_current(key,token)
                                 or self.entry.runtime_data is not self.provider):
                             raise ApprovalError("Intent changed during review")
                         rule=proposal.rule
@@ -547,8 +470,8 @@ class NovaConversation(ConversationEntity):
                             if options["history"] and not proposal.status:
                                 fixed=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
                                 if fixed is not None:
-                                    self.provider.followups.remember(key,token,fixed,rule.entities[0],fingerprint,
-                                        route=rule.id if rule.history_phrases else None)
+                                    turn.measurement(MeasurementContext(fixed,rule.entities[0],
+                                        route=rule.id if rule.history_phrases else None))
                 except intent_router.ReadIssue as issue:
                     timings["routing_reason"]=issue.reason
                     outcome="data_unavailable" if issue.reason=="unavailable" else "policy_rejected"
@@ -577,9 +500,8 @@ class NovaConversation(ConversationEntity):
                     timings.setdefault("routing_seconds",time.monotonic()-started)
                     add_model_timings(timings,self.provider)
             else:
-                history=[]
-                if options["history"]:
-                    history=[{"role":"user","content":c.content[:400]} for c in chat_log.content[:-1] if c.role=="user" and isinstance(c.content,str)][-options["history"]:]
+                history=legacy_history((c.content for c in chat_log.content[:-1] if c.role=="user"),
+                                       options["history"])
                 stage="routing"
                 route_start=time.monotonic()
                 try:
@@ -605,20 +527,14 @@ class NovaConversation(ConversationEntity):
                     outcome="policy_rejected"
                 elif plan[0][0] not in {"unknown","knowledge"}:
                     writing=any(rules[rid].operation in CONTROL_OPS for rid,_ in plan)
-                    confirm=False
-                    try:
-                        clauses=approved_clauses(user_input.text,plan,rules) if writing else [user_input.text]*len(plan)
-                    except Invalid:
+                    clauses=legacy_clauses(user_input.text,plan,rules,options)
+                    if clauses is None:
                         rid,value=plan[0]
                         rule=rules[rid]
-                        if (len(plan)==1 and options["confirm_semantic_writes"] and rule.operation in CONFIRMABLE_OPS and explicit_control(user_input.text)):
-                            answer=question(self.hass,rule,value,language)
-                            self.provider.pending.set(key,rule,value)
-                            confirm=True
-                            outcome="confirmation_required"
-                        else:
-                            raise
-                    if not confirm:
+                        answer=question(self.hass,rule,value,language)
+                        self.provider.pending.set(key,rule,value)
+                        outcome="confirmation_required"
+                    else:
                         answers=[]
                         success=True
                         outcome="success"
@@ -647,8 +563,8 @@ class NovaConversation(ConversationEntity):
                             rule=rules[plan[0][0]]
                             fixed=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
                             if fixed is not None:
-                                self.provider.followups.remember(key,token,fixed,rule.entities[0],fingerprint,
-                                    route=rule.id if rule.history_phrases else None)
+                                turn.measurement(MeasurementContext(fixed,rule.entities[0],
+                                    route=rule.id if rule.history_phrases else None))
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))
         except ApprovalError:
             outcome="unresolved"

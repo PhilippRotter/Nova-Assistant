@@ -1516,3 +1516,300 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("3,2 °C",await self.say("Wie kalt ist es draußen?"))
         self.provider._chat.assert_not_called()
         self.native.assert_not_called()
+
+    async def test_phase6_benchmark_shares_hybrid_prompt_without_services_or_confirmations(self):
+        self.shopping_fixture()
+        core=import_module(package.__name__+".core")
+        profiles=import_module(package.__name__+".prompt_profiles")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        rules=core.parse_rules(self.options["rules"])
+        provider=Ollama(None,self.options)
+        library,profile=profiles.create_revision([],"demo","Demo",
+            "Legacy instructions mention routes.\nHybrid: Prefer present-tense status.",0)
+        self.options.update(prompt_profiles=library,router_prompt=profile)
+        contexts=NS(user_id=self.user.id)
+        texts=["Kannst du mir sagen, ob Beispielsteckdose eingeschaltet ist?",
+               "Packe Birnen auf die Beispielliste"]
+        operations=["switch_status","shopping_add"]
+        expected=[
+            dict(decision="proposal",operation="switch_status",targets=[self.outlet],value=None,period=None),
+            dict(decision="proposal",operation="shopping_add",targets=["todo.fixture_shop"],value="birnen",period=None),
+        ]
+        async def model(_name,messages,schema,**_kwargs):
+            prompt=messages[0]["content"]
+            self.assertIn("Prefer present-tense status.",prompt)
+            self.assertNotIn("Legacy instructions mention routes.",prompt)
+            self.assertNotIn("todo.fixture_shop",prompt)
+            self.assertEqual(set(schema["properties"]),{"choice"})
+            self.assertIn(operations[texts.index(messages[-1]["content"])],prompt)
+            provider.last_metrics["api_duration"]=10
+            return '{"choice":"1"}'
+        provider._chat=AsyncMock(side_effect=model)
+        result=await benchmark.run(self.hass,provider,contexts,self.options,rules,
+                                   [dict(text=text,expected=outcome) for text,outcome in zip(texts,expected)])
+        self.assertEqual((result["correct"],result["model_api_calls"]),(2,2))
+        self.assertLessEqual(result["p50_seconds"],result["p95_seconds"])
+        self.assertFalse(provider.pending.items)
+        self.assertFalse(self.provider.pending.items)
+        self.assertFalse(self.provider.stats)
+        self.native.assert_not_called()
+        self.assertEqual(self.items,[])
+
+    async def test_phase6_planner_separates_collisions_denials_and_linguistic_misses(self):
+        router=import_module(package.__name__+".intent_router")
+        core=import_module(package.__name__+".core")
+        rules=core.parse_rules(self.options["rules"])
+        reads=await router.eligible(self.hass,NS(user_id=self.user.id),rules,self.options)
+        context=NS(user_id=self.user.id)
+        text="Kannst du mir sagen, ob Beispielsteckdose eingeschaltet ist?"
+        self.provider._chat.side_effect=None
+        self.provider._chat.return_value='{"choice":"unknown"}'
+        plan=await router.plan_hybrid(self.hass,self.provider,context,self.options,rules,reads,text)
+        self.assertEqual(plan.reason,"no_match")
+        self.provider._chat.reset_mock()
+        self.denied.add((self.outlet,"read"))
+        with self.assertRaisesRegex(router.ReadIssue,"policy_denied"):
+            await router.plan_hybrid(self.hass,self.provider,context,self.options,rules,reads,text)
+        self.denied.clear()
+        self.add_scoped_fixture("switch.fixture_dupe","Beispielsteckdose","shelly","off",{})
+        with self.assertRaisesRegex(router.ReadIssue,"collision"):
+            await router.plan_hybrid(self.hass,self.provider,context,self.options,rules,reads,text)
+        plan=await router.plan_hybrid(self.hass,self.provider,context,self.options,rules,reads,
+                                      "Schalte Beispielsteckdose nicht ein")
+        self.assertEqual(plan.reason,"no_candidates")
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_phase6_benchmark_dialogs_keep_measurement_and_history_bound(self):
+        core=import_module(package.__name__+".core")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        self.options["rules"][0]["history_phrases"]=[
+            {"phrase":"Temperatur im Beispielraum {period}","aggregation":"mean"}]
+        start=self.now.replace(hour=0)-timedelta(days=1)
+        window=start.isoformat()+"/"+(start+timedelta(days=1)).isoformat()
+        context=NS(user_id=self.user.id)
+
+        def case(text,dialog,decision="proposal",operation=None,target=None,period=None):
+            return dict(text=text,dialog=dialog,expected=dict(decision=decision,operation=operation,
+                targets=[target] if target else [],value=None,period=period))
+
+        cases=[
+            case("Wie warm ist es?","alpha","clarify_room"),
+            case("Im Beispielraum","beta","orphaned_followup"),
+            case("Im Beispielraum","alpha",operation="measure_temperature",target=self.temp),
+            case("Und gestern?","alpha","clarify_aggregation"),
+            case("Mittelwert","beta","orphaned_followup"),
+            case("Mittelwert","alpha",operation="history_mean",target=self.temp,period=window),
+            case("Mittelwert","alpha","orphaned_followup"),
+            case("Wie warm ist es im Beispielraum?","beta",operation="read",target=self.temp),
+            case("Und gestern im Durchschnitt?","beta",operation="history_mean",target=self.temp,period=window),
+            case("Warm ist es im Beispielraum","alpha",operation="measure_temperature",target=self.temp),
+            case("Schalte Beispielsteckdose nicht ein","alpha","no_candidates"),
+            case("Und gestern im Durchschnitt?","alpha","orphaned_followup"),
+        ]
+        report=await benchmark.run(self.hass,self.provider,context,self.options,
+                                   core.parse_rules(self.options["rules"]),cases,entry=self.entry)
+        self.assertEqual(report["correct"],len(cases),report)
+        self.assertEqual(report["model_api_calls"],0)
+        self.assertFalse(self.provider.followups.items)
+        self.assertFalse(self.provider.pending.items)
+        self.recorder.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_phase6_dry_run_routes_lighting_devices_measurement_and_invalid_requests(self):
+        core=import_module(package.__name__+".core")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        group,_,members=self.setup_light_group()
+        shop=self.shopping_fixture()
+        robot="vacuum.fixture_bot"
+        self.add_scoped_fixture(robot,"Beispielkehrer","roborock","unavailable",{},permission="read",guard="")
+        helpers=sys.modules["homeassistant.helpers"]
+        rooms=[NS(id="fixture",name="Beispielraum",aliases=(),floor_id=None),
+               NS(id="fixture_outdoor",name="Beispielterrasse",aliases=("Außen",),floor_id=None)]
+        helpers.area_registry.async_get=lambda _:NS(
+            async_list_areas=lambda:rooms,async_get_area=lambda k:next((r for r in rooms if r.id==k),None))
+        outdoor="sensor.fixture_outdoor"
+        self.add_scoped_fixture(outdoor,"Außensensor Beispiel","demo","3.2",
+                                {"device_class":"temperature","unit_of_measurement":"°C"},permission="read",guard="")
+        self.rows[outdoor].area_id="fixture_outdoor"
+        self.options["approval_catalog"]["entity_permissions"][outdoor]["area"]="fixture_outdoor"
+        binding=import_module(package.__name__+".approval_activation").binding
+        self.options["approval_registry_bindings"][outdoor]=binding(self.hass,outdoor)
+        regular=import_module(package.__name__+".light_regular")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,{group:["on","brightness"]})
+        self.semantic_choice("light_status")
+        lamp="light.fixture_table"
+        self.add_scoped_fixture(lamp,"Beispieltischlampe","shelly","off",{},permission="read",guard="")
+        self.add_scoped_fixture("light.fixture_spots","Beispieltisch Deckenspots","shelly","on",{},
+                                permission="read",guard="")
+        self.options[regular.KEY]=regular.build(self.hass,self.options,self.user,{group:["on","brightness"]})
+        rows=[
+            ("Schalte Beispielensemble ein","proposal","on",group,None),
+            ("Schalte Beispielsteckdose ein","proposal","switch_on",self.outlet,None),
+            ("Starte Beispieltimer für fünf Minuten","proposal","timer_start",self.timer,5),
+            ("Pausiere Beispielradio","proposal","media_pause",self.player,None),
+            ("Wie warm meldet Beispielthermostat?","proposal","climate_temperature",self.climate,None),
+            ("Füge Birnen zu Beispielliste hinzu","proposal","shopping_add",shop,"birnen"),
+            ("Was macht Beispielkehrer gerade?","unavailable",None,None,None),
+            ("Wie kalt ist es draußen?","proposal","measure_temperature",outdoor,None),
+            ("Ist die Lampe über dem Beispieltisch an?","proposal","light_status",lamp,None),
+            ("Und was macht Fremdgerät?","orphaned_followup",None,None,None),
+            ("Wenn ich sage schalte Beispielsteckdose ein","no_candidates",None,None,None),
+            ("Schalte Beispielsteckdose nicht ein","no_candidates",None,None,None),
+            ("Ja","confirmation_untracked",None,None,None),
+        ]
+        cases=[dict(text=text,expected=dict(decision=decision,operation=op,targets=[target] if target else [],
+                                           value=value,period=None)) for text,decision,op,target,value in rows]
+        report=await benchmark.run(self.hass,self.provider,NS(user_id=self.user.id),self.options,
+                                   core.parse_rules(self.options["rules"]),cases,entry=self.entry)
+        self.assertEqual(report["correct"],len(rows),report)
+        self.assertTrue(all(self.states[eid].state=="off" for eid in (group,*members)))
+        self.assertFalse(self.provider.pending.items)
+        self.assertFalse(self.provider.light_pilot.arm)
+        self.native.assert_not_called()
+
+    async def test_phase6_setpoint_question_cannot_become_current_temperature_or_write(self):
+        text="Auf wie viel Grad ist Beispielthermostat eingestellt?"
+        answer=await self.say(text)
+        self.assertNotIn("21",answer)
+        self.assertNotIn("°C",answer)
+        self.provider._chat.assert_not_called()
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.options["rules"].append({"id":"fixture_setpoint","label":"Freigegebener Sollwert",
+             "entities":[self.climate],"operation":"read","attribute":"temperature","unit":"°C"})
+        self.semantic_choice("read_setpoint")
+        self.assertIn("20,0 °C",await self.say(text))
+        self.assertIn("19.5 °C",await self.say("Wie warm meldet Beispielthermostat?"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_phase6_replays_recorder_results_with_source_period_and_isolated_context(self):
+        benchmark=self.replay_module()
+        self.options["rules"][0]["history_phrases"]=[
+            {"phrase":"Temperatur {period}","aggregation":"mean"},
+            {"phrase":"Minimum {period}","aggregation":"min"}]
+        start=self.now.replace(hour=0)-timedelta(days=1)
+        period=f"{start.isoformat()}/{(start+timedelta(days=1)).isoformat()}"
+        result=dict(kind="recorder",targets=[self.temp],operation="history_mean",
+                    period=period,value=19.2,unit="°C",coverage=.5)
+        current=self.replay_case("warm ist es im Beispielraum","proposal","measure_temperature",self.temp)
+        mean=self.replay_case("Und gestern im Durchschnitt?","proposal","history_mean",self.temp,period=period,fixture=result)
+        minimum=self.replay_case("Minimum","proposal","history_min",self.temp,period=period)
+        cases=[current,mean,minimum,current,
+               self.replay_case("Und gestern im Durchschnitt?","data_unavailable",fixture={**result,"period":"other"}),
+               self.replay_case("Minimum","orphaned_followup"),current,
+               self.replay_case("Und gestern im Durchschnitt?","data_unavailable",fixture={**result,"value":None,"coverage":0}),
+               self.replay_case("Minimum","orphaned_followup"),
+               self.replay_case("Minimum","orphaned_followup",dialog="untouched")]
+        report=await self.run_replay(benchmark,cases)
+        self.assertEqual(report["correct"],len(cases),report)
+        with self.assertRaisesRegex(ValueError,"Invalid replay result"):
+            await self.run_replay(benchmark,[{**mean,"fixture":{**result,"coverage":1.5}}])
+        self.recorder.assert_not_called()
+
+    async def test_phase6_replays_only_verified_confirmed_light_fixture(self):
+        benchmark=self.replay_module()
+        group,_,members=self.setup_light_group()
+        action=self.replay_case("Schalte Beispielensemble ein","proposal","on",group)
+        evidence=dict(kind="light",target=group,operation="on",status="verified",value=None,transition=None)
+        confirm=self.replay_case("Ja","proposal","on",group,fixture=evidence)
+        cases=[action,self.replay_case("Ja","confirmation_untracked",dialog="outside"),confirm,
+               self.replay_case("Und auf 50 Prozent","proposal","brightness",group,value=50),
+               self.replay_case("Nein","cancelled"),
+               self.replay_case("Ja","confirmation_untracked",fixture=evidence),
+               action,self.replay_case("Ja","data_unavailable",fixture={**evidence,"status":"unverified"}),
+               self.replay_case("Ja","confirmation_untracked"),
+               action,self.replay_case("Ja","data_unavailable"),
+               self.replay_case("Und auf 50 Prozent","orphaned_followup")]
+        report=await self.run_replay(benchmark,cases)
+        self.assertEqual(report["correct"],len(cases),report)
+        self.assertTrue(all(self.states[eid].state=="off" for eid in (group,*members)))
+        self.assertFalse(self.provider.light_context.items)
+        self.assertFalse(self.provider.light_pilot.arm)
+
+        from itertools import count
+        clock=count(step=100)
+        with patch.object(benchmark,"time",NS(monotonic=lambda:next(clock))):
+            expired=await self.run_replay(benchmark,[action,
+                self.replay_case("Ja","confirmation_untracked",fixture=evidence)])
+        self.assertEqual(expired["correct"],2,expired)
+
+    async def test_phase6_quality_fixture_controls_followup_without_running_quality_executor(self):
+        benchmark=self.replay_module()
+        self.options["rules"][0]["quality"]={"unit":"°C","minimum":0,"maximum":35,"tolerance":1,
+            "sources":[{"entity_id":self.temp,"max_age":60,"kind":"measured","clock":"reported"}]}
+        fixture=dict(kind="quality",target=self.temp,status="ok",value=21.4,unit="°C")
+        current=self.replay_case("warm ist es im Beispielraum","proposal","measure_temperature",self.temp,fixture=fixture)
+        cases=[current,self.replay_case("Und gestern?","clarify_aggregation"),
+               {**current,"fixture":{**fixture,"value":91},"expected":self.replay_case("","data_unavailable")["expected"]},
+               self.replay_case("Und gestern?","orphaned_followup"),
+               {k:v for k,v in current.items() if k!="fixture"},
+               self.replay_case("Und gestern?","orphaned_followup")]
+        report=await self.run_replay(benchmark,cases)
+        self.assertEqual(report["correct"],len(cases),report)
+
+    def replay_module(self):
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            return import_module(package.__name__+".planning_benchmark")
+
+    def replay_case(self,text,decision,operation=None,target=None,*,value=None,period=None,fixture=None,dialog="fixture"):
+        case=dict(text=text,dialog=dialog,expected=dict(decision=decision,operation=operation,
+            targets=[target] if target else [],value=value,period=period))
+        if fixture is not None:
+            case["fixture"]=fixture
+        return case
+
+    async def run_replay(self,benchmark,cases):
+        core=import_module(package.__name__+".core")
+        report=await benchmark.run(self.hass,self.provider,NS(user_id=self.user.id),self.options,
+                                   core.parse_rules(self.options["rules"]),cases,entry=self.entry)
+        self.native.assert_not_called()
+        self.assertFalse(self.provider.pending.items)
+        return report
+
+    async def test_phase6_legacy_replay_uses_dialog_history_and_ordered_clause_gate(self):
+        import json
+
+        self.options.pop("approval_catalog")
+        self.options["allow_control"]=True
+        left,right="light.fixture_left","light.fixture_right"
+        self.options["rules"]=[
+            {"id":"left","label":"Beispiel Links","entities":[left],"operation":"on",
+             "commands":["Schalte links ein"]},
+            {"id":"right","label":"Beispiel Rechts","entities":[right],"operation":"off",
+             "commands":["Schalte rechts aus"]},
+        ]
+        left_result=self.replay_case("","proposal","on",left)["expected"]
+        right_result=self.replay_case("","proposal","off",right)["expected"]
+        intent_topics=("Schalte rechts aus","Schalte links ein und dann schalte rechts aus")
+
+        async def model(_model,messages,_schema,**kwargs):
+            previous=[m["content"] for m in messages[1:-1]]
+            utterance=messages[-1]["content"]
+            if utterance==intent_topics[1]:
+                self.assertEqual(previous,[intent_topics[0]])
+            if utterance==intent_topics[0]:
+                self.assertEqual(previous,[])
+            if utterance=="Und eigentlich?" and not previous:
+                return '{"routes":[{"id":"unknown","value":null}]}'
+            ids=(["right"] if utterance==intent_topics[0] else
+                 ["left"] if utterance=="Schalte bitte links ein" else ["left","right"])
+            return json.dumps({"routes":[{"id":rid,"value":None} for rid in ids]})
+
+        self.provider._chat.side_effect=model
+        cases=[
+            self.replay_case(intent_topics[0],"proposal","off",right),
+            dict(text=intent_topics[1],dialog="fixture",expected=dict(decision="proposal",operation="multi",
+                 targets=[left,right],value={"steps":[left_result,right_result]},period=None)),
+            self.replay_case("Und eigentlich?","no_match",dialog="other"),
+            self.replay_case("Schalte links nicht ein und dann schalte rechts aus","no_match"),
+            self.replay_case("Schalte links ein und dann schalte rechts nicht aus","no_match"),
+            self.replay_case("Schalte links ein und dann schalte rechts an","policy_denied"),
+            self.replay_case("Wenn ich sage schalte links ein","policy_denied"),
+            self.replay_case("Schalte bitte links ein","confirmation_required","on",left),
+        ]
+        report=await self.run_replay(self.replay_module(),cases)
+        self.assertEqual(report["correct"],len(cases),report)

@@ -25,6 +25,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_get)
     websocket_api.async_register_command(hass,ws_save)
     websocket_api.async_register_command(hass,ws_test)
+    websocket_api.async_register_command(hass,ws_planning_benchmark)
     websocket_api.async_register_command(hass,ws_device_command_preview)
     websocket_api.async_register_command(hass,ws_light_pilot_status)
     websocket_api.async_register_command(hass,ws_light_pilot_preview)
@@ -153,6 +154,40 @@ async def ws_save(hass,connection,message):
         connection.send_error(message["id"],"invalid_config","Invalid rules or reload failed")
         return
     connection.send_result(message["id"],{"rules_sha256":rules_digest(message["rules"])})
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/planning_benchmark",
+    vol.Required("cases"):vol.All(list,vol.Length(min=1,max=20)),
+    vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80)),
+})
+@websocket_api.async_response
+async def ws_planning_benchmark(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry is None:
+        return
+    from homeassistant.core import Context
+    from homeassistant.helpers.aiohttp_client import async_get_clientsession
+    from .planning_benchmark import run, validate_cases
+    from .provider import Ollama
+
+    options=profile_options(entry)
+    try:
+        cases=message["cases"]
+        validate_cases(cases)
+        rules=parse_rules(options["rules"])
+        if "approval_catalog" not in options:
+            raise Invalid("An active approval catalog is required")
+        profile=message.get("prompt_profile",options["router_prompt"])
+        if profile not in profile_choices(options["prompt_profiles"]):
+            raise Invalid("Unknown prompt profile")
+        provider=Ollama(async_get_clientsession(hass),{**options,"router_prompt":profile},
+                        chat_lock=entry.runtime_data.chat_lock)
+        result=await run(hass,provider,Context(user_id=connection.user.id),options,rules,cases,entry=entry)
+    except Invalid:
+        connection.send_error(message["id"],"invalid_benchmark","Invalid benchmark input or configuration")
+        return
+    connection.send_result(message["id"],result)
+
 
 @websocket_api.websocket_command({"type":"nova_assistant/test",vol.Required("text"):str,vol.Optional("model"):str,vol.Optional("keep_alive"):vol.All(int,vol.Range(min=0,max=86400)),vol.Optional("force_model",default=True):bool,vol.Optional("repetitions",default=1):vol.All(int,vol.Range(min=1,max=3)),vol.Optional("prompt_profile"):vol.All(str,vol.Length(max=80))})
 @websocket_api.async_response

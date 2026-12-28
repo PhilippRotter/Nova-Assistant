@@ -35,6 +35,16 @@ def maximal_hits(text, aliases):
     return [h for h in hits if not any(k[0]<=h[0] and k[1]>=h[1] and k[:2]!=h[:2] for k in hits)]
 
 
+_SETPOINT_READ = re.compile(
+    r"\b(?:solltemperatur|sollwert|zieltemperatur|target temperature|setpoint)\b"
+    r"|\bauf wie viel(?: grad)?\b.{0,90}\b(?:eingestellt|gesetzt)\b"
+)
+
+
+def is_setpoint_read(text):
+    return bool(_SETPOINT_READ.search(text.casefold()))
+
+
 def measurement_cues(text):
     """Collect explicit measurement vocabulary; ambiguous measures stay ambiguous."""
     return {kind for kind,cues in CUES.items() if any(occurrences(text,cue) for cue in cues)}

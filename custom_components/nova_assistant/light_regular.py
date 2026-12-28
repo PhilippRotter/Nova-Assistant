@@ -277,12 +277,8 @@ def resolve_label(hass,label):
     return next(iter(found)) if len(found)==1 else None
 
 
-async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity=None,*,allow_absolute_wake=True):
+async def review_regular_request(hass,entry,user_id,parsed,expected_entity=None,*,allow_absolute_wake=True):
     options=options_for(entry)
-    policy=active_policy(options,key[0])
-    if (policy is None or not key[0] or not key[1] or key[0]!=policy["owner"]
-            or generation!=pilot.seq or pilot.arm is not None or pilot.running):
-        raise ApprovalError("Regular light control not enabled")
     label,op=parsed[:2]
     value=parsed[2] if len(parsed)>=3 else None
     transition=parsed[3] if len(parsed)==4 else None
@@ -291,15 +287,27 @@ async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity
     if not eid or (expected_entity is not None and eid!=expected_entity):
         raise ApprovalError("Ambiguous light target")
     value=canonical_value(op,value)
-    if not permitted(options,key[0],eid,op,value,transition):
+    if not permitted(options,user_id,eid,op,value,transition):
         raise ApprovalError("Regular light operation not enabled")
-    reviewed=await review(hass,entry,key[0],eid,op,value,transition,regular=True,
+    reviewed=await review(hass,entry,user_id,eid,op,value,transition,regular=True,
                           allow_absolute_wake=allow_absolute_wake)
+    if resolve_label(hass,label)!=eid or request_key(label,op,value,transition)[1:]!=request_key(
+            label,reviewed.operation,reviewed.value,reviewed.transition)[1:]:
+        raise ApprovalError("Regular light review changed")
+    return reviewed
+
+
+async def prepare_regular(hass,entry,pilot,key,generation,parsed,expected_entity=None,*,allow_absolute_wake=True):
+    options=options_for(entry)
+    policy=active_policy(options,key[0])
+    if (policy is None or not key[0] or not key[1] or key[0]!=policy["owner"]
+            or generation!=pilot.seq or pilot.arm is not None or pilot.running):
+        raise ApprovalError("Regular light control not enabled")
+    reviewed=await review_regular_request(hass,entry,key[0],parsed,expected_entity,
+                                           allow_absolute_wake=allow_absolute_wake)
     if (generation!=pilot.seq or pilot.arm is not None or pilot.running
             or getattr(entry.runtime_data,"light_pilot",None) is not pilot
-            or policy!=active_policy(options_for(entry),key[0])
-            or resolve_label(hass,label)!=eid
-            or request_key(label,op,value,transition)[1:]!=request_key(label,reviewed.operation,reviewed.value,reviewed.transition)[1:]):
+            or policy!=active_policy(options_for(entry),key[0])):
         raise ApprovalError("Regular light review changed")
     if reviewed.already_satisfied:
         return reviewed  # fully authorized and already matched; no arm or service

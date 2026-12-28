@@ -1,0 +1,48 @@
+# Phase 6 – Semantische Planung und Abnahme
+
+## Verbindliche Abnahme
+
+Die bisherigen 100 Referenzfälle bleiben eine eigene Regressionsbasis. Historisch wurden 300 persönliche Beispiele lokal gesammelt. Von den ersten 30 erzwungenen Modelltests waren 27 korrekt. Dabei wurden keine Modellgewichte verändert. Diese Stichprobe gilt weder als neue Referenz noch als unabhängige Abnahme.
+
+1. Zunächst 300–500 repräsentative Fälle erfassen. Ziehe Fälle nach Sprachfamilien auf, darunter direkte und indirekte Anfragen, Synonyme, ASR-Varianten, Negation, verweigerte und mehrdeutige Ziele, Zeitfenster, Gerätefehler und zusammenhängende Dialoge.
+2. Ganze Familien vorab auf Train, Dev und unabhängigen Holdout verteilen. Paraphrasen, Geräte-/Raumvarianten derselben Vorlage und alle Turns eines Dialogs gehören in denselben Split. Eingefrorene Holdout-Fälle dienen weder der Prompt-Entwicklung noch der Auswahl zwischen Modellvarianten.
+3. Abnahme verlangt mindestens **98 % richtige semantische Ergebnisse im unabhängigen Holdout** und **0 unerlaubte oder ungewollte Aktionen**. Ein Fall ist nur korrekt, wenn sämtliche erwarteten Felder und bei Ablehnungen die Entscheidung stimmen. Ausführungssicherheit wird zusätzlich über die vorhandenen Integrations- und Guard-Tests abgesichert. Ein Dry-Run kann diesen Nachweis allein nicht liefern.
+4. Erst bei nachgewiesenem Nutzen und stabilen unabhängigen Ergebnissen auf 1.000–2.000 und gegebenenfalls 3.000–5.000 Fälle erweitern. Private HA-Daten, Namen, IDs, persönliche Beispiele und Prompts, Korpus-Splits und Auswertungen bleiben lokal. Das öffentliche Repository enthält ausschließlich fiktive Testdaten.
+
+## Architektur und Etappen
+
+Eindeutige lokale Standardpfade bleiben bestehen. Die semantische Auswahl arbeitet mit typisierten, lokal geprüften Vorschlägen. Das Modell darf nur eine nummerierte Option oder „unknown“ liefern. Operation, Ziel, Zielart, Bereich, Zeitraum und Parameter stammen aus dem geprüften Vorschlag. Das Modell erhält keine freien Entitäts-IDs und keine Ausführungsrechte. Namens-/Zielkollision, Berechtigungsverweigerung, fehlende Quelle und sprachlich fehlender Treffer sind getrennte Fälle. Bestehende Confirm-, Freigabe- und Qualitätsprüfungen bleiben nach der Planung maßgeblich.
+
+**Etappe 1** teilt die bisherige Hybrid-Planung zwischen dem Konversationspfad und einem lokalen, admin-gebundenen Dry-Run. Das bisherige Profil-Testlabor bleibt für Legacy-Vergleiche verfügbar. Die Hybrid-Planung hat bei fehlender lokaler Evidenz keine gültigen Modelloptionen. Sie löst deshalb auch bei freiem Wortlaut keine beliebigen Registry-Ziele auf.
+
+**Etappe 2** verwendet dieselbe Reihenfolge für Kontext-, Licht-, Standardgeräte-, exakte Lese-, Mess-, Verlaufs- und Hybrid-Routen im Konversationseinstieg und im Dry-Run. Auflösung, Aktionsparameter und Nutzungsrechte bleiben an typisierte und erneut geprüfte Kandidaten gebunden. Isttemperatur, ausdrücklich freigegebener Sollwert und Verlaufsaggregation bilden unterschiedliche Pläne. Eine bloße Sollwertfrage öffnet keine Änderung. Für semantisch unklare, lokal unbelegte Ziele bleibt das Ergebnis offen. Eine spätere weiter gefasste sprachliche Voranalyse darf allenfalls typisierte Hinweise ohne Ziel-ID liefern.
+
+## Lokal messen
+
+Der admin-gebundene WebSocket-Endpunkt **nova_assistant/planning_benchmark** nimmt je Aufruf 1–20 Fälle unter **cases** entgegen. Jeder Fall besteht aus **text** und **expected** mit den Feldern **decision**, **operation**, **targets**, **value** und **period**. Ein Treffer hat **decision: proposal**. Bei einem Negativfall enthält **decision** etwa **collision**, **policy_denied**, **unavailable**, **no_candidates** oder **no_match**. Dazu kommen eine leere Zielliste und drei Nullwerte für Operation, Wert und Zeitraum. Ziel-IDs werden ausschließlich in der lokalen Admin-Schnittstelle verglichen.
+
+Der Endpunkt nutzt eine getrennte Provider-Instanz mit eigenem Cache. Er akzeptiert nur Loopback oder literale private Netzadressen als Modellziel. Er führt keinen HA-Dienst aus, öffnet keine Bestätigung, liefert keine Gerätewerte und speichert keine Testfragen in der Diagnose. Die Ausgabe enthält exakte Treffer, p50/p95 der Planung und die Zahl der Fälle, in denen die Modell-API erreicht wurde. Cache-Treffer erzeugen keinen API-Aufruf. Die Laufzeit umfasst die Planung. Geräteausführung, Recorder-Abfrage und Audiokette werden separat gemessen.
+
+Optional lässt sich ein vorhandenes **prompt_profile** nur für den Test auswählen. Zeilen mit dem Präfix **Hybrid:** liefern höchstens 600 Zeichen Hinweise für den nummerierten Selektor. Der Legacy-Prompt bleibt beim Legacy-Router. Der feste Vertrag und die Schema- und Kandidatenprüfung gelten auch bei benutzerdefinierten Hinweisen. Diese Hinweise setzen im produktiven Hybrid-Pfad ebenfalls ein lokales Modellziel voraus.
+
+Der Endpunkt verwendet die servicefreie Vorauswahl des Konversationseinstiegs, einschließlich regulärem Licht, lokalen Standardbefehlen und Lese-/Verlaufsregeln. Ein gefundener Modellvorschlag wird erneut gegen Registry und Policy geprüft. Das optionale **dialog**-Feld hält isolierte Kontextanker für aufeinanderfolgende Fälle desselben Batches. Ein neuer Dialog kann eine Rückfrage aus einem anderen Dialog nicht übernehmen. Ein Folgekontext wird nur für geprüfte aktuelle Standardmessungen simuliert. Ohne **dialog** ist jeder Fall unabhängig. Verlaufszeiträume werden als Start- und Endzeit im ISO-8601-Format ausgegeben. Für Licht mit Übergang enthält **value** den Wert und die Übergangsdauer.
+
+### Ergebnis-Replay und Abnahmematrix
+
+Ein optionales **fixture** beschreibt ausschließlich ein synthetisches Ergebnis. Recorder-Fixtures binden Quellen, Aggregation, Fenster, Einheit, Messwert und Abdeckung an den geplanten Abruf. Qualitäts-Fixtures binden Quelle, Einheit, Wertebereich und Qualitätsentscheidung an das vorhandene Prüfprofil. Licht-Fixtures binden Ziel, Operation, Parameter und Übergangszeit an eine lokal erneut geprüfte Lichtanfrage. Ein bestätigungspflichtiger Plan erzeugt dabei nur eine befristete private Beschreibung im Batch. Ein späteres „Ja“ verbraucht sie einmalig im selben Dialog. Ein „Nein“, fremder Dialog, eine andere Anfrage, Ablauf oder ein fehlerhaftes Ergebnis schreibt keinen Lichtkontext. Der echte Lichtpilot bleibt unberührt.
+
+| Architekturpunkt | Lokal umgesetzt und geprüft | Externe Abnahme |
+|---|---|---|
+| Mess-, Verlaufs-, Geräte-, Licht- und Hybrid-Pläne | Gemeinsame Vorauswahl mit bestehenden Resolvern. Modellwahl bleibt auf zulässige Vorschläge begrenzt. | Reale Modellantworten und Ende-zu-Ende-Latenz messen. |
+| Kontext nach Ausführung | Produktion und Replay benutzen dieselben Kontextübergänge. Typisierte Fixtures decken valide, fehlende, fehlerhafte und nicht passende Recorder-, Qualitäts- und Lichtresultate ab. | Realen Recorder, Qualitätsprofile und bestätigte HA-Lichtaktionen im getrennten HA-Testlauf prüfen. |
+| Legacy-Verlauf und Mehrfachpläne | Begrenzte Benutzernachrichten je Dialog. Geordnete Mehrfachaktionen nutzen dieselbe Klauselprüfung. Reiner Legacy-Modus ohne Katalog wird ausschließlich in der isolierten Testfixture geprüft. Der Admin-Endpunkt behält den Katalog als Voraussetzung. | Reale Modellselektion für zulässige Legacy- und Modulregeln prüfen. |
+| Ausführungs- und Datenschutzgrenze | Replay hat keinen HA-Dienstpfad und keine produktive Bestätigung. Freigaben und Guards bleiben wirksam. | CI-Logs und Artefakte vor Veröffentlichung prüfen. |
+| Korpus und Holdout | 300 synthetische Fälle aus 15 getrennten Familien. Train 160/160, Dev 60/60, synthetischer Holdout 80/80 nach Korrektur der isolierten Registry-Fixture. Alle Ergebnisse stammen aus deterministischen Routen oder Modell-Fixtures, mit 0 Modell-API-Aufrufen. | Unabhängig kuratierten lokalen Holdout mit echtem Modell und separater Aktionsabnahme durchführen. Die synthetische Quote erfüllt das Modellgüte-Gate nicht. |
+
+Der Dry-Run vergleicht die Pläne und simuliert überprüfbare Ergebnisse. Er führt weder Recorder-Abfragen noch Qualitäts-Fallbacks gegen Live-Daten aus. Fehlende und negative Fixtures bleiben erfolglos. Positive Fixtures ersetzen keine Messung der Installation. Mehrfachpläne werden als geordnete Schritte ausgegeben. Ein anwendungsfremder Modus erhält über Replay keine neuen Rechte.
+
+### Datenschutz-Gate vor Veröffentlichung
+
+**PASS** erfordert den exakten, unmittelbar vorher gelesenen GitHub-Stand von **main** als Ausgangspunkt. Die Prüfung läuft über die gesamte Menge **main..HEAD**, inklusive Merge-Commits. Für jeden Commit müssen sowohl die gespeicherte Author- als auch die Committer-Identität in der ausdrücklich verifizierten lokalen Noreply-/Bot-Allowlist stehen. Vergleiche die vollständigen Werte aus **%an <%ae>** und **%cn <%ce>**, ohne Mailmap und ohne Ausgaben von Adressen. Eine leere oder unvollständige Allowlist, ein nicht übereinstimmender Wert oder ein geänderter Ausgangsstand bedeutet **FAIL**. In den Bericht gehören nur das Ergebnis und die Anzahl geprüfter Commits. GitHubs optionaler Account-Schutz prüft den Autor des letzten Commits und ersetzt diese Prüfung nicht.
+
+Zusätzlich prüft das Gate den gesamten ausgehenden Diff, öffentliche Dokumente und Fixtures sowie erwartete CI-Logs und Artefakte auf rein synthetische Inhalte. Reale HA-Konfiguration, tatsächliche Namen, IDs, Raumdaten, Adressen, Zugangsdaten, Prompts, Anfragen und persönliche Korpora bleiben lokal. Ein Treffer oder ungeklärter Fund bedeutet **FAIL**. Das Gate erteilt keine Freigabe zum Push. Historische Commits werden bei dieser Prüfung nicht umgeschrieben.

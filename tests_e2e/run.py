@@ -552,6 +552,17 @@ template:
                             last=diagnostic["result"]["stats"][-1]
                             assert last["source"]=="hybrid_intent" and "api_seconds" in last,last
                             assert "utterance" not in last and "reply" not in last,last
+                            pending_before=await command("nova_assistant/light_pilot_status")
+                            bench=await command("nova_assistant/planning_benchmark",cases=[{
+                                "text":"Could you tell me how much time is left on Nova CI Timer?",
+                                "expected":{"decision":"proposal","operation":"timer_remaining","targets":[timer],
+                                            "value":None,"period":None}}])
+                            assert bench["success"] and bench["result"]["correct"]==1,bench
+                            assert bench["result"]["model_api_calls"]==1 and await timer_state()=="idle",bench
+                            pending_after=await command("nova_assistant/light_pilot_status")
+                            assert pending_after["success"] and pending_before["result"]==pending_after["result"],pending_after
+                            unchanged=await command("nova_assistant/get")
+                            assert unchanged["success"] and unchanged["result"]["stats"][-1]==last,unchanged
                             n_calls=len(CALLS)
 
                             async def assert_unavailable_room_history(response):
@@ -588,6 +599,34 @@ template:
                             assert "21.4 °C" in clipped["response"]["speech"]["plain"]["speech"],clipped
                             clipped_history=await say("And yesterday on average?",clipped["conversation_id"])
                             await assert_unavailable_room_history(clipped_history)
+                            dry_dialog=await command("nova_assistant/planning_benchmark",cases=[
+                                {"text":"warm ist es im CI Room","dialog":"fixture",
+                                 "expected":{"decision":"proposal","operation":"measure_temperature","targets":[target],
+                                             "value":None,"period":None}},
+                                {"text":"And yesterday on average?","dialog":"fixture",
+                                 "expected":{"decision":"proposal","operation":"history_mean","targets":[target],
+                                             "value":None,"period":None}},
+                            ])
+                            assert dry_dialog["success"] and dry_dialog["result"]["model_api_calls"]==0,dry_dialog
+                            prior,following=dry_dialog["result"]["cases"]
+                            assert prior["correct"],prior
+                            from datetime import datetime
+                            start,end=map(datetime.fromisoformat,following["actual"]["period"].split("/"))
+                            assert (end-start).total_seconds() in (23*3600,24*3600,25*3600),following
+                            expect_history={"decision":"proposal","operation":"history_mean",
+                                "targets":[target],"value":None,"period":f"{start.isoformat()}/{end.isoformat()}"}
+                            assert following["actual"]==expect_history,following
+                            replay=await command("nova_assistant/planning_benchmark",cases=[
+                                {"text":"warm ist es im CI Room","dialog":"replay",
+                                 "expected":{"decision":"proposal","operation":"measure_temperature","targets":[target],
+                                             "value":None,"period":None}},
+                                {"text":"And yesterday on average?","dialog":"replay","expected":expect_history,
+                                 "fixture":{"kind":"recorder","targets":[target],"operation":"history_mean",
+                                            "period":expect_history["period"],"value":19.2,"unit":"°C","coverage":1}},
+                                {"text":"And yesterday?","dialog":"replay","expected":expect_history},
+                            ])
+                            assert replay["success"] and replay["result"]["correct"]==3,replay
+                            assert replay["result"]["model_api_calls"]==0,replay
                             assert len(CALLS)==n_calls
                             # Follow-ups use only a successful same-session dynamic
                             # read; do not invoke the router or execute services.

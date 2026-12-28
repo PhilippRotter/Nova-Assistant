@@ -6,16 +6,9 @@ from .executor import allowed
 from .data_quality import UNITS, QualityError
 from .history_quality import aggregate_hours, aggregate_energy_balance, split_window, merge_chunks
 
-async def read_history(hass,entry,context,rule,window,op,options):
-    from homeassistant.components.recorder import get_instance
-    from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
-    def current():
-        return {**DEFAULTS,**entry.data,**entry.options}
-    if not rule or current()!=options or not rule.enabled or not await allowed(hass,context,rule,options):
-        raise Invalid("Permission denied")
+def history_sources(rule,op):
     if not rule or rule.attribute or rule.operation not in {"read","balance"}:
         raise Invalid("History requires an approved numeric read or balance")
-    recorder=get_instance(hass)
     if rule.operation=="balance":
         if op!="energy" or len(rule.history_sources)!=3:
             raise Invalid("Historical balance requires three approved energy counters")
@@ -26,6 +19,18 @@ async def read_history(hass,entry,context,rule,window,op,options):
         ids=rule.entities
     if any(not eid.startswith("sensor.") for eid in ids):
         raise Invalid("History requires approved sensors")
+    return ids
+
+
+async def read_history(hass,entry,context,rule,window,op,options):
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.statistics import list_statistic_ids, statistics_during_period
+    def current():
+        return {**DEFAULTS,**entry.data,**entry.options}
+    if not rule or current()!=options or not rule.enabled or not await allowed(hass,context,rule,options):
+        raise Invalid("Permission denied")
+    ids=history_sources(rule,op)
+    recorder=get_instance(hass)
     def fetch():
         by_id={m["statistic_id"]:m for m in list_statistic_ids(hass,set(ids))}
         series=[]

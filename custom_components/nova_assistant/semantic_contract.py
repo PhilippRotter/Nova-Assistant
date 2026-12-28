@@ -198,6 +198,10 @@ def choice_schema(choices):
             "required":["choice"],"additionalProperties":False}
 
 
+class ModelSelectionError(ApprovalError):
+    """Malformed or out-of-contract model selection."""
+
+
 def decode_choice(raw,choices):
     choice_schema(choices)
     try:
@@ -213,4 +217,4 @@ def decode_choice(raw,choices):
             raise ValueError()
         return choices[int(value)-1]
     except (ValueError,TypeError) as err:
-        raise ApprovalError("Invalid proposal selection") from err
+        raise ModelSelectionError("Invalid proposal selection") from err

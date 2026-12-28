@@ -113,31 +113,31 @@ class DynamicRead:
     history_route: str | None = None
 
 
-async def read_dynamic(hass, entry, context, request, options, rules, language):
-    """Check permissions, current configuration and fresh registry target.
-
-    The scalar response is built without calling a service or sending a value
-    to the model. The HA report time is not asserted to be the measurement time.
-    """
+async def authorize_dynamic(hass,entry,context,request,options,rules,*,history=False):
+    """Bind and authorize a source before state or Recorder evaluation."""
     from .const import DEFAULTS
 
-    catalog = parse_catalog(options.get("approval_catalog"))
-    eid = resolve_target(hass, catalog, request)
-    dependencies = legacy_dependencies(rules, eid)
-    histories=[rule.id for rule in dependencies if rule.history_phrases
-               and set(rule.history_sources)<={eid}]
-    history_route=histories[0] if len(histories)==1 else None
-    route = "dynamic_" + hashlib.sha256(eid.encode()).hexdigest()[:20]
-    check = Rule(route, "Dynamic measurement", (), "read", (eid,))
-    for rule in (*dependencies, check):
-        if not await allowed(hass, context, rule, options):
+    catalog=parse_catalog(options.get("approval_catalog"))
+    eid=resolve_target(hass,catalog,request)
+    dependencies=legacy_dependencies(rules,eid)
+    if history and any(r.history_phrases or r.history_topics or r.history_sources for r in dependencies):
+        raise ApprovalError("Target requires a dedicated verified profile")
+    route="dynamic_"+hashlib.sha256(eid.encode()).hexdigest()[:20]
+    check=Rule(route,"Dynamic history" if history else "Dynamic measurement",(),"read",(eid,))
+    for rule in (*dependencies,check):
+        if not await allowed(hass,context,rule,options):
             raise Invalid("Permission denied")
-    if {**DEFAULTS, **entry.data, **entry.options} != options:
+    if {**DEFAULTS,**entry.data,**entry.options}!=options or resolve_target(hass,catalog,request)!=eid:
         raise Invalid("Permission denied")
-    # No await from here until returning the result. Recheck profile and row
-    # after asynchronous user authorization, including changes in ambiguity.
-    if resolve_target(hass, catalog, request) != eid:
-        raise Invalid("Permission denied")
+    return catalog,check,dependencies
+
+
+async def plan_measurement(hass,entry,context,request,options,rules):
+    """Validate a live scalar without executing a rule or reading Recorder."""
+    catalog,check,dependencies=await authorize_dynamic(hass,entry,context,request,options,rules)
+    eid=check.entities[0]
+    histories=[rule.id for rule in dependencies if rule.history_phrases and set(rule.history_sources)<={eid}]
+    history_route=histories[0] if len(histories)==1 else None
     state = hass.states.get(eid)
     if state is None or state.state in ("unknown", "unavailable"):
         raise Invalid("Unavailable entity")
@@ -148,13 +148,7 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
         raise Invalid("Source units differ")
     quality_rule=next((r for r in dependencies if r.quality),None)
     if quality_rule:
-        # Use the existing quality executor, including its validated unit,
-        # range and freshness policy, rather than weakening a legacy rule.
-        answer=await execute(hass,context,quality_rule,None,options,"",language)
-        if ({**DEFAULTS, **entry.data, **entry.options} != options
-                or resolve_target(hass,catalog,request)!=eid):
-            raise Invalid("Permission denied")
-        return DynamicRead(quality_rule.id,eid,"",0.0,unit,"",answer,history_route)
+        return catalog,check,history_route,state,unit,quality_rule,None,None
     number = finite(state.state)
     if request.measurement in ("humidity", "battery") and not 0 <= number <= 100:
         raise Invalid("Unavailable data")
@@ -170,6 +164,24 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     max_age = 7 * 86400 if request.measurement == "battery" else 86400
     if age < -60 or age > max_age:
         raise Invalid("State is too old")
+    return catalog,check,history_route,state,unit,None,number,stamp
+
+
+async def read_dynamic(hass,entry,context,request,options,rules,language):
+    from .const import DEFAULTS
+
+    catalog,check,history_route,state,unit,quality_rule,number,stamp=await plan_measurement(
+        hass,entry,context,request,options,rules)
+    eid=check.entities[0]
+    route=check.id
+    if quality_rule:
+        # Use the existing quality executor, including its validated unit,
+        # range and freshness policy, rather than weakening a legacy rule.
+        answer=await execute(hass,context,quality_rule,None,options,"",language)
+        if ({**DEFAULTS, **entry.data, **entry.options} != options
+                or resolve_target(hass,catalog,request)!=eid):
+            raise Invalid("Permission denied")
+        return DynamicRead(quality_rule.id,eid,"",0.0,unit,"",answer,history_route)
     label = LABELS[request.measurement][0 if language.startswith("de") else 1]
     # Use the trusted registry name in the response, not a model guess.
     label = f"{label} – {state.name[:100]}"
@@ -181,20 +193,8 @@ async def read_dynamic_history(hass, entry, context, query, options, rules):
     """Use exactly one approved sensor and the existing Recorder access layer."""
     from .const import DEFAULTS
     from .history_access import read_history
-    catalog = parse_catalog(options.get("approval_catalog"))
-    eid = resolve_target(hass, catalog, query.request)
-    dependencies = legacy_dependencies(rules, eid)
-    # Honor any explicit legacy historical restrictions. Generic history is
-    # not a way to add aggregations to a dedicated existing history rule.
-    if any(r.history_phrases or r.history_topics or r.history_sources for r in dependencies):
-        raise ApprovalError("Target requires a dedicated verified profile")
-    route = "dynamic_" + hashlib.sha256(eid.encode()).hexdigest()[:20]
-    check = Rule(route, "Dynamic history", (), "read", (eid,))
-    for rule in (*dependencies, check):
-        if not await allowed(hass, context, rule, options):
-            raise Invalid("Permission denied")
-    if {**DEFAULTS, **entry.data, **entry.options} != options or resolve_target(hass, catalog, query.request) != eid:
-        raise Invalid("Permission denied")
+    catalog,check,dependencies=await authorize_dynamic(hass,entry,context,query.request,options,rules,history=True)
+    eid=check.entities[0]
     result = await read_history(hass,entry,context,check,query.window,query.aggregation,options)
     for rule in dependencies:
         if not await allowed(hass,context,rule,options):

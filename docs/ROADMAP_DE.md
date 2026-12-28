@@ -53,3 +53,7 @@ Vor dem Übergang zu Phase 5 werden die begrenzten Sprachgrammatiken, überlappe
 ### Phase 5.8 – Hybride Sprachinterpretation (0.1.52)
 
 Freie Einzelgerätebefehle und freigegebene Leseprofile teilen sich eine kleine geprüfte Kandidatenauswahl im Konversationseinstieg. [Architektur und Abnahme](PHASE5_HYBRID_INTENTS_DE.md)
+
+### Phase 6 – Semantische Planung
+
+Die Freigabe betrifft die lokale Architektur- und Benchmark-Etappe. Die [verbindliche Phase-6-Abnahme](PHASE6_SEMANTIC_PLANNING_DE.md) definiert die Korpus-Splits, Sicherheitsgrenzen und Abnahmeschwellen.
