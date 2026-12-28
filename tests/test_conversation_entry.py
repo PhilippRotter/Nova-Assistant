@@ -1421,25 +1421,81 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.native.assert_not_called()
 
     async def test_dynamic_measurement_uses_its_bound_history_rule(self):
+        from unittest.mock import Mock
+
         self.options["rules"][0]["history_phrases"]=[
             {"phrase":"Temperatur im Beispielraum {period}","aggregation":"mean"}]
-        handler=import_module(package.__name__+".conversation")
-        result={"value":19.2,"status":"complete","unit":"°C","coverage":1,
-            "missing_hour_count":0,"covered_seconds":86400,"requested_seconds":86400,"sources":[self.temp]}
-        with patch.object(handler,"read_history",AsyncMock(return_value=result)) as read:
+        start=self.now.replace(hour=0)-timedelta(days=1)
+        end=start+timedelta(days=1)
+        rows=[{"start":(start+timedelta(hours=i)).timestamp(),
+               "end":(start+timedelta(hours=i+1)).timestamp(),"mean":18.0 if i<12 else 20.4}
+              for i in range(24)]
+        def get_rows(hass, from_time, until_time, ids, period, units, fields):
+            self.assertIs(hass,self.hass)
+            self.assertEqual((from_time,until_time),(start-timedelta(hours=1),end))
+            self.assertEqual((ids,period,units,fields),({self.temp},"hour",None,{"mean"}))
+            return {self.temp:list(rows)}
+        statistics=Mock(side_effect=get_rows)
+        metadata=Mock(return_value=[{"statistic_id":self.temp,"source":"recorder",
+                                    "display_unit_of_measurement":"°C","mean_type":1}])
+
+        async def executor(job):
+            return job()
+
+        recorder=NS(get_instance=lambda _:NS(async_add_executor_job=executor))
+        modules={"homeassistant.components.recorder":recorder,
+                 "homeassistant.components.recorder.statistics":NS(
+                     list_statistic_ids=metadata,statistics_during_period=statistics)}
+        self.provider.record=Mock(wraps=self.provider.record)
+
+        with patch.dict(sys.modules,modules):
+            for current in ("Wie warm ist es im Beispielraum?", "warm ist es im Beispielraum"):
+                self.assertIn("21,4 °C",await self.say(current))
+                self.assertIn("19,2 °C",await self.say("Und gestern im Durchschnitt?"))
+                call=self.provider.record.call_args
+                self.assertEqual(call.args[1],["fixed"])
+                self.assertEqual(call.kwargs["outcome"],"success")
+                result,=call.kwargs["quality_details"]
+                self.assertEqual(result["status"],"history_complete")
+                self.assertEqual((result["coverage"],result["covered_seconds"],result["requested_seconds"]),
+                                 (1,86400,86400))
+                self.assertEqual(result["sources"],[{"entity":self.temp,"status":"history_source"}])
+            self.assertEqual(statistics.call_count,2)
+            metadata.assert_called_with(self.hass,{self.temp})
+
+            del rows[12:]
             self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
-            self.assertIn("19,2 °C",await self.say("Und gestern im Durchschnitt?"))
-            rule=read.await_args.args[3]
-            self.assertEqual(rule.id,"fixed")
-            self.assertEqual(rule.entities,(self.temp,))
-            self.assertEqual(read.await_args.args[5],"mean")
-            read.reset_mock()
+            speech=await self.say("Und gestern im Durchschnitt?")
+            self.assertIn("18,0 °C",speech)
+            self.assertIn("50.0 Prozent Statistikabdeckung",speech)
+            result,=self.provider.record.call_args.kwargs["quality_details"]
+            self.assertEqual((result["status"],result["coverage"],result["covered_seconds"],result["missing_hour_count"]),
+                             ("history_partial",0.5,43200,12))
+
+            rows.clear()
+            self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
+            speech=await self.say("Und gestern im Durchschnitt?")
+            self.assertIn("keine ausreichend belastbaren historischen Statistikwerte",speech)
+            self.assertNotIn("°C",speech)
+            call=self.provider.record.call_args
+            self.assertEqual(call.args[1],["fixed"])
+            self.assertEqual(call.kwargs["outcome"],"data_unavailable")
+            result,=call.kwargs["quality_details"]
+            self.assertEqual((result["status"],result["coverage"],result["missing_hour_count"]),
+                             ("history_unavailable",0,24))
+
+            statistics.reset_mock()
+            self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
+            self.assertIn("Mittelwert",await self.say("Und gestern?"))
+            self.assertIn("keine ausreichend belastbaren historischen Statistikwerte",await self.say("Maximum"))
+            statistics.assert_not_called()
             self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
             self.rows[self.temp].area_id="moved-fixture"
             self.assertNotIn("19,2",await self.say("Und gestern im Durchschnitt?"))
-            read.assert_not_called()
+            statistics.assert_not_called()
         self.recorder.assert_not_called()
         self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
 
     async def test_ambient_temperature_resolves_explicit_outdoor_area_alias(self):
         helpers=sys.modules["homeassistant.helpers"]

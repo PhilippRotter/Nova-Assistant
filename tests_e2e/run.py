@@ -554,10 +554,32 @@ template:
                             assert "utterance" not in last and "reply" not in last,last
                             n_calls=len(CALLS)
 
+                            async def assert_unavailable_room_history(response):
+                                # Either the disposable recorder has no metadata yet or
+                                # it has metadata with zero coverage for yesterday.
+                                result=response["response"]
+                                speech=result["speech"]["plain"]["speech"]
+                                assert speech=="No reliable historical statistics are available for this period.",response
+                                data=result.get("data") or {}
+                                assert not (data.get("targets") or data.get("success") or data.get("failed")),response
+                                diagnostic=await command("nova_assistant/get")
+                                assert diagnostic["success"],diagnostic
+                                last=diagnostic["result"]["stats"][-1]
+                                assert last["source"]=="followup_history" and last["routes"]==["legacy_temp"],last
+                                assert last["outcome"]=="data_unavailable" and last["success"] is False,last
+                                assert "api_seconds" not in last,last
+                                rule=next(r for r in diagnostic["result"]["options"]["rules"] if r["id"]=="legacy_temp")
+                                assert rule["entities"]==[target],rule
+                                for row in last.get("data_quality",[]):
+                                    assert row["route"]=="legacy_temp" and row["status"]=="history_unavailable",row
+                                    assert row["coverage"]==0 and row["covered_seconds"]==0,row
+                                    assert row["requested_seconds"]>0 and row["missing_hour_count"]>0,row
+                                    assert row["sources"]==[{"entity":target,"status":"history_source"}],row
+
                             fixed=await say("Fixed room temperature")
                             assert "21.4" in fixed["response"]["speech"]["plain"]["speech"],fixed
                             historical_fixed=await say("And yesterday on average?",fixed["conversation_id"])
-                            assert "historical values" in historical_fixed["response"]["speech"]["plain"]["speech"],historical_fixed
+                            await assert_unavailable_room_history(historical_fixed)
                             assert len(CALLS)==n_calls
                             dynamic=await say("How warm is it in CI Room?")
                             speech=dynamic["response"]["speech"]["plain"]["speech"]
@@ -565,11 +587,7 @@ template:
                             clipped=await say("warm ist es im CI Room")
                             assert "21.4 °C" in clipped["response"]["speech"]["plain"]["speech"],clipped
                             clipped_history=await say("And yesterday on average?",clipped["conversation_id"])
-                            assert "historical values" in clipped_history["response"]["speech"]["plain"]["speech"],clipped_history
-                            history_diagnostic=await command("nova_assistant/get")
-                            assert history_diagnostic["success"],history_diagnostic
-                            last_history=history_diagnostic["result"]["stats"][-1]
-                            assert last_history["source"]=="followup_history" and last_history["routes"]==["legacy_temp"],last_history
+                            await assert_unavailable_room_history(clipped_history)
                             assert len(CALLS)==n_calls
                             # Follow-ups use only a successful same-session dynamic
                             # read; do not invoke the router or execute services.
@@ -594,10 +612,11 @@ template:
                             assert "21.4 °C" in clarified["response"]["speech"]["plain"]["speech"],clarified
                             period=await say("And yesterday?",clarified["conversation_id"])
                             assert "mean, minimum or maximum" in period["response"]["speech"]["plain"]["speech"],period
-                            # No yesterday statistics in this fresh disposable HA.
+                            # Maximum is outside this dedicated mean-only rule.
                             historical_reply=await say("Maximum",period["conversation_id"])
-                            assert "historical values" in historical_reply["response"]["speech"]["plain"]["speech"],historical_reply
-                            assert "21.4" not in historical_reply["response"]["speech"]["plain"]["speech"],historical_reply
+                            await assert_unavailable_room_history(historical_reply)
+                            diagnostic=await command("nova_assistant/get")
+                            assert diagnostic["success"] and not diagnostic["result"]["stats"][-1].get("data_quality"),diagnostic
                             no_period=await say("Maximum",period["conversation_id"])
                             assert "no matching unambiguous" in no_period["response"]["speech"]["plain"]["speech"],no_period
                             assert len(CALLS)==n_calls
