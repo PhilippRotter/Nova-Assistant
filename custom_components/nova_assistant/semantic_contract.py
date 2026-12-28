@@ -85,7 +85,7 @@ def _token_alignment(parts,window,ignored):
     return ordered(0,0)
 
 
-def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=(), preferred=()):
+def identify_target(text, names, *, ignored=frozenset(), exact_only=False, qualified=(), preferred=(), read_primary=(), read_ancillary=()):
     """Find one exact span or one conservative spelling/word-order candidate.
 
     No fuzzy target can cause confirmation-free execution. Contained exact
@@ -127,6 +127,12 @@ def identify_target(text, names, *, ignored=frozenset(), exact_only=False, quali
                     if grammatical or ((same_parts or close) and _token_alignment(parts,window,ignored)):
                         near.append((eid,alias,i,i+width))
     strong=exact+list(qualified)
+    if read_primary:
+        # A device and its telemetry can share a label. Suppress ancillary
+        # duplicates at the same spoken span only, never a second mention.
+        spans={hit[2:] for hit in strong if hit[0] in read_primary}
+        strong=[hit for hit in strong if hit[0] not in read_ancillary or hit[2:] not in spans]
+        near=[hit for hit in near if hit[0] not in read_ancillary or hit[2:] not in spans]
     if preferred:
         # A room distinguishes names at the same spoken span only.
         exact_spans={hit[2:] for hit in strong if hit[0] in preferred}

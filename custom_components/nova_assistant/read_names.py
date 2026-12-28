@@ -3,10 +3,10 @@ import re
 
 from .semantic_contract import words
 
-_LIGHT_HEAD = {"lampe", "leuchte", "light"}
+_LIGHT_HEAD = {"lampe", "leuchte", "licht", "light"}
 _LIGHT_RELATIONS = {("über", "dem"), ("über", "der"), ("am",), ("beim",),
                     ("an", "der"), ("over", "the")}
-_LIGHT_SUFFIX = re.compile(r"(?:lampe|leuchte|light)$")
+_LIGHT_SUFFIX = re.compile(r"(?:lampe|leuchte|licht|light)$")
 _STATUS = re.compile(r"\b(?:macht|doing|tut|läuft|brennt|status|zustand|arbeitet|spielt|leuchtet|"
                      r"eingeschaltet|in betrieb|pausiert|bereit|aktiv)\b")
 _NEGATED_ACTION = re.compile(r"\b(?:schalt\w*|start\w*|stell\w*|stop\w*|switch|turn|start|stop)\b")
@@ -18,11 +18,20 @@ def _sound(token):
     return re.sub(r"([a-z])\1+",r"\1",re.sub(r"sch|sh","š",token))
 
 
-def _light_references(tokens):
+def activity_question(text):
+    return bool(re.search(r"\b(?:macht|doing|tut|arbeitet)\b",text))
+
+
+def light_noun(token):
+    return bool(_LIGHT_SUFFIX.search(token) and token not in {"tageslicht","sonnenlicht"})
+
+
+def _light_references(tokens, *, adjacent=False):
     for start,token in enumerate(tokens):
         if token not in _LIGHT_HEAD:
             continue
-        for relation in _LIGHT_RELATIONS:
+        relations=(*_LIGHT_RELATIONS,()) if adjacent else _LIGHT_RELATIONS
+        for relation in relations:
             at=start+1+len(relation)
             if tuple(tokens[start+1:at])!=relation or at>=len(tokens):
                 continue
@@ -40,7 +49,8 @@ def has_light_location(text):
 def aliases_for_read(text,names,kinds):
     """Return phrase-level evidence and whether a light location was spoken."""
     tokens=words(text)
-    relations=tuple(_light_references(tokens))
+    explicit=tuple(_light_references(tokens))
+    relations=tuple(_light_references(tokens,adjacent=True))
     sounding=bool(_STATUS.search(text) and not _NEGATED_ACTION.search(text))
     hits=[]
     for eid,aliases in names.items():
@@ -56,4 +66,4 @@ def aliases_for_read(text,names,kinds):
                 stem=_LIGHT_SUFFIX.sub("",compact)
                 if 4<=len(stem)<len(compact):
                     hits.extend((eid,alias,a,b) for a,b,spoken in relations if _sound(spoken)==_sound(stem))
-    return hits,bool(relations)
+    return hits,bool(explicit)

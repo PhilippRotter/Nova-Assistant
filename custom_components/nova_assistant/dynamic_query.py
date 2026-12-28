@@ -26,6 +26,7 @@ LABELS = {
     "technical_pressure": ("Technischer Druck", "Technical pressure"),
     "battery": ("Batteriestand", "Battery level"),
 }
+OUTDOOR_AREAS = frozenset({"draußen","draussen","außen","aussen","outside","outdoor","outdoors"})
 DEVICE_CLASSES = {"temperature":"temperature", "humidity":"humidity",
                   "atmospheric_pressure":"pressure", "pressure":"technical_pressure", "battery":"battery"}
 
@@ -52,6 +53,12 @@ _PATTERNS = (
     (re.compile(r"(?:what is the|what's the) ("+_WORDS+r") (.+)"), None),
 )
 # No statements, compound requests, raw IDs or arbitrary model-produced selectors.
+_OUTDOOR_TEMPERATURE = re.compile(
+    r"(?:wie (?:warm|kalt) ist es|(?:warm|kalt) ist es|"
+    r"wie viele grad (?:haben wir|sind es|hat es)|(?:die )?temperatur|"
+    r"how (?:warm|cold) is it|what is the temperature) "
+    r"(?:(?:gerade|aktuell|jetzt|right now) )?(?:"+"|".join(sorted(OUTDOOR_AREAS))+r")"
+)
 _SELECTOR = re.compile(r"[\w äöüß\-()]+", re.UNICODE)
 
 
@@ -81,6 +88,8 @@ def parse_request(text):
         return None
     text = " ".join(unicodedata.normalize("NFC", text).casefold().strip().split())
     text = text.removesuffix("?").removesuffix(".").strip()
+    if _OUTDOOR_TEMPERATURE.fullmatch(text):
+        return Request("temperature","außen")
     for pattern, fixed in _PATTERNS:
         match = pattern.fullmatch(text)
         if not match:

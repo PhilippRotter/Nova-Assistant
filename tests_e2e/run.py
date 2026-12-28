@@ -448,7 +448,8 @@ template:
                         assert flow["type"]=="form" and flow["step_id"]=="general",flow
                         control_rules=[
                             {"id":"legacy_temp","label":"Legacy test temperature","fast_aliases":["Fixed room temperature"],
-                             "entities":[target],"operation":"read"},
+                             "entities":[target],"operation":"read","history_phrases":[
+                                {"phrase":"What was the fixture room temperature {period}","aggregation":"mean"}]},
                             {"id":"start_timer","label":"Start fixture timer","entities":[timer],"operation":"timer_start",
                              "commands":["Start Nova CI Timer for {value} minutes"],"factor":60},
                             {"id":"pause_timer","label":"Pause fixture timer","entities":[timer],"operation":"timer_pause",
@@ -563,6 +564,12 @@ template:
                             assert "21.4 °C" in speech and "HA report time" in speech,dynamic
                             clipped=await say("warm ist es im CI Room")
                             assert "21.4 °C" in clipped["response"]["speech"]["plain"]["speech"],clipped
+                            clipped_history=await say("And yesterday on average?",clipped["conversation_id"])
+                            assert "historical values" in clipped_history["response"]["speech"]["plain"]["speech"],clipped_history
+                            history_diagnostic=await command("nova_assistant/get")
+                            assert history_diagnostic["success"],history_diagnostic
+                            last_history=history_diagnostic["result"]["stats"][-1]
+                            assert last_history["source"]=="followup_history" and last_history["routes"]==["legacy_temp"],last_history
                             assert len(CALLS)==n_calls
                             # Follow-ups use only a successful same-session dynamic
                             # read; do not invoke the router or execute services.

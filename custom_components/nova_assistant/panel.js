@@ -783,6 +783,12 @@ label{display:flex;flex-direction:column;margin:12px 0;gap:7px;font-size:13px;fo
     const records=this.data.stats||[];stats.append(this.node('p',records.length+' '+t('Aufrufe','requests')+(records.length?' · Ø '+(records.reduce((a,b)=>a+b.seconds,0)/records.length).toFixed(2)+' s':'')),this.button(t('Aktualisieren','Refresh'),()=>this.load()));stats.append(this.node('p',t('Aufbewahrung','Retention')+': '+this.data.options.diagnostic_days+' '+t('Tage','days')+' · '+t('Gesprächstexte','Conversation text')+': '+(this.data.options.diagnostic_text?t('an','on'):t('aus','off'))));
     const timed=records.filter(r=>Number.isFinite(r.routing_seconds));
     const modelRequests=records.filter(r=>Number.isFinite(r.api_seconds)).length;
+    const reasonLabels={collision:t('Zielkollision','Target collision'),category:t('Gerätekategorie','Device category'),wrong_room:t('Raum passt nicht','Room mismatch'),no_target:t('Kein eindeutiges Ziel','No unique target'),unavailable:t('Gerät nicht erreichbar','Device unavailable'),no_candidates:t('Keine passende Auswahl','No eligible proposals'),no_match:t('Modell ohne Treffer','Model returned no match')};
+    for(const [reason,label] of Object.entries(reasonLabels)){
+      const count=records.filter(r=>r.routing_reason===reason).length;
+      if(count)stats.append(this.node('p',label+' · '+count));
+    }
+
     stats.append(this.node('p',modelRequests+' '+t('Anfragen mit Modell-API','Requests using model API')));
     const percentile=(a,p)=>a.length?a.slice().sort((x,y)=>x-y)[Math.max(0,Math.ceil(p*a.length)-1)].toFixed(3)+' s':'–';
     stats.append(this.node('p',t('Gesamtdauer p50 / p95','Total p50 / p95')+': '+percentile(records.map(r=>r.seconds),.5)+' / '+percentile(records.map(r=>r.seconds),.95)));

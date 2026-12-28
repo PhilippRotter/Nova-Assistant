@@ -13,7 +13,7 @@ from .core import (
 from .data_quality import age_seconds
 from .dynamic_access import labels
 from .dynamic_query import registered_measurement_kind
-from .read_names import aliases_for_read
+from .read_names import activity_question, aliases_for_read, light_noun
 from .semantic_query import measurement_cues
 from .executor import allowed, eligible
 from .language_fragments import frame
@@ -49,6 +49,23 @@ _GENERIC = {
     "vacuum_status": ("saugroboter", "staubsauger", "vacuum"),
     "light_status": ("licht", "leuchte", "lampe", "light"),
 }
+_ANCILLARY = {"sensor","binary_sensor","device_tracker","button","event"}
+class ReadIssue(ApprovalError):
+    """A safe clarification or availability result with no raw identifiers."""
+
+    def __init__(self, reason, kind=None):
+        super().__init__(reason)
+        self.reason=reason
+        self.kind=kind
+
+
+def read_scope(tokens):
+    kinds={kind for kind,aliases in _GENERIC.items() if set(tokens).intersection(aliases)}
+    if any(light_noun(token) for token in tokens):
+        kinds.add("light_status")
+    return kinds
+
+
 _STATES = {
     "light_status": {"on":"An", "off":"Aus"},
     "tv_status": {"on":"An", "off":"Aus", "idle":"Bereit", "playing":"Spielt", "paused":"Pausiert",
@@ -151,37 +168,53 @@ def _target(text, names, areas, kinds, rooms, writing):
                     for suffix in ("lampe","leuchte") if kinds[eid]=="light_status"
                     and len(words(alias))==1 and len(alias)>=4)
                     for eid,aliases in names.items()}
+    scope=set() if writing or measurement_cues(text) else read_scope(tokens)
+    kind=next(iter(scope)) if len(scope)==1 else None
+    primary={eid for eid in names if kinds[eid]==kind} if kind else set()
+    if not writing and not scope and activity_question(text):
+        primary={eid for eid in names if kinds[eid] is not None}
+    ancillary={eid for eid in names if eid.partition(".")[0] in _ANCILLARY} if primary else set()
     qualified,relational=((),False) if writing else aliases_for_read(text,names,kinds)
     if relational:
         if not any(end-start>1 for _,_,start,end in qualified):
-            raise ApprovalError("Unknown light location")
+            raise ReadIssue("no_target","light_status")
         if not room and re.search(r"\b(?:im|in der|in dem) (?!moment\b|standby\b|betrieb\b)\w+",text):
-            raise ApprovalError("Unknown room for the light")
-    target=identify_target(text,considered,exact_only=writing,qualified=qualified,
-                           preferred=preferred if not writing else ())
+            raise ReadIssue("wrong_room","light_status")
+    try:
+        target=identify_target(text,considered,exact_only=writing,qualified=qualified,
+                               preferred=preferred if not writing else (),
+                               read_primary=primary,read_ancillary=ancillary)
+    except ApprovalError:
+        if writing:
+            raise
+        raise ReadIssue("collision",kind) from None
     if target and room and areas[target.entity]!=room:
-        raise ApprovalError("Device is not in the named room")
+        if writing:
+            raise ApprovalError("Device is not in the named room")
+        raise ReadIssue("wrong_room",kind)
     if writing:
         return target,room
 
     # A generic noun at a separate position may also denote a second device.
     # In a single noun phrase it can merely qualify the named device.
-    generic={kind for kind,aliases in _GENERIC.items() if set(tokens).intersection(aliases)}
+    generic=scope
     if target:
+        if kind and kinds[target.entity]!=kind and target.entity.partition(".")[0] in _ANCILLARY:
+            raise ReadIssue("category",kind)
         a,b=target.span
         other_words=set(tokens[:a]+tokens[b:])
         if _JOIN.search(text) and any(other_words.intersection(_GENERIC[kind]) for kind in generic):
-            raise ApprovalError("Multiple device references")
+            raise ReadIssue("collision",kind)
         if any(other_words.intersection(_GENERIC[kind]) for kind in generic-{kinds[target.entity]}):
-            raise ApprovalError("Multiple device types")
+            raise ReadIssue("category",kind)
         return target,room
     if len(generic)>1 or (generic and _JOIN.search(text)):
-        raise ApprovalError("Multiple device references")
+        raise ReadIssue("collision",kind)
     matches={eid for eid in considered if kinds[eid] in generic and (not room or eid in preferred)}
     if generic and not matches:
-        raise ApprovalError("No matching device type in the named room")
+        raise ReadIssue("no_target",kind)
     if len(matches)>1:
-        raise ApprovalError("Device type is ambiguous")
+        raise ReadIssue("collision",kind)
     if matches:
         eid=next(iter(matches))
         return Target(eid,"","type",(0,0)),room
@@ -294,6 +327,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     room_words={token for label in rooms.get(room,()) for token in words(label)}
     tokens=set(words(body))-_COMMON-room_words
     measurements=measurement_cues(body) if not writing else set()
+    status_scope=read_scope(words(body)) if not writing and not measurements else set()
     if len(measurements)>1 or (measurements and _JOIN.search(body)):
         return (),True
     measurement_registry=None
@@ -337,17 +371,26 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
             if not tokens.intersection(terms | _READ_TOPICS.get(rule.operation,set())):
                 continue
         if rule.operation in DEVICE_COMMAND_OPS:
+            if (target and kinds[target.entity] in status_scope and rule.operation in DEVICE_READ_DOMAINS
+                    and rule.operation not in status_scope):
+                continue
             if not await allowed(hass,context,rule,options,device_command=True):
                 continue
             if not writing:
                 if not target:
                     continue
+                if rule.operation==kinds[target.entity]:
+                    _require_reachable(hass,eid,rule.operation)
                 spoken=body if target.evidence!="type" else rule.commands[0]
                 match=device_commands.Match(rule,None,rule.commands[0],spoken,True)
         elif eligible_rules.get(rule.id)!=rule or not await allowed(hass,context,rule,options):
             continue
         else:
             match=None
+            if (target and target.entity==eid and kinds[eid]
+                    and rule.operation=="read" and not rule.attribute
+                    and (kinds[eid] in status_scope or activity_question(body))):
+                _require_reachable(hass,eid,kinds[eid])
         target_name=target.label if target and target.label else next(iter(names.get(eid,())),rule.label)
         room_name=next(iter(rooms.get(areas.get(target.entity if target else eid),())), "")
         result.append(Proposal(rule,target_name,rule.operation,room_name,match))
@@ -362,8 +405,10 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
                 (not grant.guard or (grant.guard in NATIVE_GUARDS and options.get("device_commands_enabled") is True))):
             name=next(iter(names[eid]),"")
             rule=Rule("registry_status",name,(),"read",(eid,),max_age=REGISTRY_STATUS_MAX_AGE)
-            if name and await allowed(hass,context,rule,options) and _registry_state(hass,rule,op,grant):
-                result.append(Proposal(rule,name,op,next(iter(rooms.get(areas[eid],())), ""),status=True))
+            if name and await allowed(hass,context,rule,options):
+                _require_reachable(hass,eid,op)
+                if _registry_state(hass,rule,op,grant):
+                    result.append(Proposal(rule,name,op,next(iter(rooms.get(areas[eid],())), ""),status=True))
     period_options={(p.rule.operation,p.rule.period) for p in result if p.rule.operation in {"forecast","events"}}
     if (len(result)>MAX_CHOICES or (writing and len(result)>1)
             or (not _DAY.search(body) and len(period_options)>len({op for op,_ in period_options}))):
@@ -398,6 +443,12 @@ async def select(provider,text,choices):
     if chosen is not None and key is not None:
         provider._remember(key,[(str(1+choices.index(chosen)),None)])
     return chosen
+
+
+def _require_reachable(hass,eid,kind):
+    state=hass.states.get(eid)
+    if state is None or state.state=="unavailable":
+        raise ReadIssue("unavailable",kind)
 
 
 def _registry_state(hass,rule,operation,grant):

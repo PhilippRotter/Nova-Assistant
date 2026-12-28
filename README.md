@@ -1,5 +1,7 @@
 # Nova Assistant
 
+**0.1.54** präzisiert Statusfragen und die Messquellenbindung für den Verlauf. [Leserouting und Grenzen](docs/PHASE5_HYBRID_INTENTS_DE.md).
+
 **0.1.53** verbessert die Zielauflösung für Lesefragen, verkürzte Raumtemperaturfragen und die Anzeige der Modellnutzung. [Funktionsweise und Diagnose](docs/PHASE5_HYBRID_INTENTS_DE.md).
 
 **0.1.52 – Phase 5.8** erweitert die natürliche Sprachinterpretation für freigegebene Geräte und Abfragen. [Funktionsweise und Abnahme](docs/PHASE5_HYBRID_INTENTS_DE.md).

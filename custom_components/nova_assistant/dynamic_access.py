@@ -11,7 +11,7 @@ from homeassistant.util import dt as dt_util
 
 from .approvals import ApprovalError, Profile, parse_catalog
 from .core import Invalid, Rule, finite
-from .dynamic_query import LABELS, MEASUREMENTS, UNITS, Request, resolve_request, measurement_kind, registered_measurement_kind
+from .dynamic_query import LABELS, MEASUREMENTS, OUTDOOR_AREAS, UNITS, Request, resolve_request, measurement_kind, registered_measurement_kind
 from .executor import allowed, execute
 
 
@@ -44,9 +44,11 @@ def profiles(hass):
             continue
         floor_id = getattr(area, "floor_id", None)
         floor = floors.async_get_floor(floor_id) if floor_id else None
+        area_labels=labels(area.name,*(getattr(area,"aliases",()) or ()))
+        if any(label.casefold() in OUTDOOR_AREAS for label in area_labels):
+            area_labels=labels(*area_labels,"außen")
         yield Profile(
-            row.entity_id, area_id,
-            labels(area.name, *(getattr(area, "aliases", ()) or ())),
+            row.entity_id, area_id,area_labels,
             labels(floor.name, *(getattr(floor, "aliases", ()) or ())) if floor else (),
             labels(row.name, row.original_name, state.name if state is not None else None,
                    *(getattr(row, "aliases", ()) or ()),
@@ -102,11 +104,13 @@ def legacy_dependencies(rules, eid):
 @dataclass(frozen=True)
 class DynamicRead:
     route: str
+    entity_id: str
     label: str
     value: float
     unit: str
     reported: str
     answer: str | None = None
+    history_route: str | None = None
 
 
 async def read_dynamic(hass, entry, context, request, options, rules, language):
@@ -120,6 +124,9 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     catalog = parse_catalog(options.get("approval_catalog"))
     eid = resolve_target(hass, catalog, request)
     dependencies = legacy_dependencies(rules, eid)
+    histories=[rule.id for rule in dependencies if rule.history_phrases
+               and set(rule.history_sources)<={eid}]
+    history_route=histories[0] if len(histories)==1 else None
     route = "dynamic_" + hashlib.sha256(eid.encode()).hexdigest()[:20]
     check = Rule(route, "Dynamic measurement", (), "read", (eid,))
     for rule in (*dependencies, check):
@@ -147,7 +154,7 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
         if ({**DEFAULTS, **entry.data, **entry.options} != options
                 or resolve_target(hass,catalog,request)!=eid):
             raise Invalid("Permission denied")
-        return DynamicRead(quality_rule.id,"",0.0,unit,"",answer)
+        return DynamicRead(quality_rule.id,eid,"",0.0,unit,"",answer,history_route)
     number = finite(state.state)
     if request.measurement in ("humidity", "battery") and not 0 <= number <= 100:
         raise Invalid("Unavailable data")
@@ -166,7 +173,8 @@ async def read_dynamic(hass, entry, context, request, options, rules, language):
     label = LABELS[request.measurement][0 if language.startswith("de") else 1]
     # Use the trusted registry name in the response, not a model guess.
     label = f"{label} – {state.name[:100]}"
-    return DynamicRead(route, label, number, unit, dt_util.as_local(stamp).strftime("%d.%m. %H:%M"))
+    return DynamicRead(route,eid,label,number,unit,dt_util.as_local(stamp).strftime("%d.%m. %H:%M"),
+                       history_route=history_route)
 
 
 async def read_dynamic_history(hass, entry, context, query, options, rules):

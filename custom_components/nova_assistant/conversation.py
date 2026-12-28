@@ -490,9 +490,8 @@ class NovaConversation(ConversationEntity):
                         value=value.replace(".",",")
                     answer=result.answer or f"{result.label}: {value} {result.unit}; "+msg(language,"HA-Datenstand ","HA report time ")+result.reported+"."
                     if options["history"] and request.device is None and request.measurement in ROOM_MEASUREMENTS:
-                        # Re-resolve the trusted source, not a model-selected ID.
-                        eid=resolve_target(self.hass,parse_catalog(options["approval_catalog"]),request)
-                        self.provider.followups.remember(key,token,request,eid,fingerprint)
+                        self.provider.followups.remember(key,token,request,result.entity_id,fingerprint,
+                            route=result.history_route)
                     success=True
                     outcome="success"
                 except ApprovalError:
@@ -513,6 +512,7 @@ class NovaConversation(ConversationEntity):
                     if proposal is not None:
                         timings["routing_seconds"]=time.monotonic()-started
                     if proposal is None:
+                        timings["routing_reason"]="no_match" if choices else "no_candidates"
                         if not scoped and options["allow_knowledge"] and knowledge_safe(user_input.text):
                             # Preserve general knowledge behind its independent policy.
                             plan=await self.provider.classify(user_input.text,{},configured_rules={})
@@ -549,6 +549,20 @@ class NovaConversation(ConversationEntity):
                                 if fixed is not None:
                                     self.provider.followups.remember(key,token,fixed,rule.entities[0],fingerprint,
                                         route=rule.id if rule.history_phrases else None)
+                except intent_router.ReadIssue as issue:
+                    timings["routing_reason"]=issue.reason
+                    outcome="data_unavailable" if issue.reason=="unavailable" else "policy_rejected"
+                    question_de,question_en,noun_de,noun_en={
+                        "light_status":("Welche Leuchte","Which light","Die Leuchte","The light"),
+                        "tv_status":("Welchen Fernseher","Which TV","Der Fernseher","The TV"),
+                        "climate_status":("Welches Thermostat","Which thermostat","Das Thermostat","The thermostat"),
+                        "vacuum_status":("Welchen Saugroboter","Which robot vacuum","Der Saugroboter","The robot vacuum"),
+                    }.get(issue.kind,("Welches Gerät","Which device","Das Gerät","The device"))
+                    if issue.reason=="unavailable":
+                        answer=msg(language,noun_de+" ist nicht erreichbar.",noun_en+" is unavailable.")
+                    else:
+                        answer=msg(language,question_de+" meinst du? Bitte nenne den Gerätenamen oder den Raum.",
+                                   question_en+" do you mean? Please give the device name or room.")
                 except (ApprovalError, Invalid):
                     outcome="policy_rejected"
                     if has_light_location(user_input.text) and not intent_router.write_shape(user_input.text):

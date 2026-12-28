@@ -1348,3 +1348,115 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("An der Ladestation.",await self.say("Was macht Yashi?"))
         self.provider._chat.assert_not_called()
         self.native.assert_not_called()
+
+    async def test_typed_light_status_uses_real_aliases_among_registry_siblings(self):
+        lamp="light.fixture_desk"
+        self.add_scoped_fixture(lamp,"Studio Arbeitstischlampe","shelly","off",{},permission="read",guard="")
+        self.rows[lamp].aliases=("Arbeitstischlampe","Arbeitstischlicht","Lampe über dem Arbeitstisch")
+        self.add_scoped_fixture("light.fixture_spots","Arbeitstisch Deckenspots","switch_as_x","on",{},
+                                permission="read",guard="")
+        for eid,name in (("device_tracker.fixture_lamp","Studio Arbeitstischlampe"),
+                         ("sensor.fixture_lamp_power","Studio Arbeitstischlampe Leistung"),
+                         ("button.fixture_restart","Studio Arbeitstischlampe Neustart")):
+            self.add_scoped_fixture(eid,name,"demo","unknown",{},permission="read",guard="")
+            self.options["approval_catalog"]["entity_permissions"].pop(eid)
+        self.rows["device_tracker.fixture_lamp"].aliases=("Arbeitstischlampe",)
+        self.semantic_choice("light_status")
+        for phrase in ("Kannst du mir sagen, ob die Lampe über dem Arbeitstisch im Beispielraum an ist?",
+                       "Ist die Arbeitstischlampe im Beispielraum eingeschaltet?",
+                       "Wie ist der Zustand der Beispielraum Lampe Arbeitstisch?",
+                       "Ist Studio Arbeitstischlampe aus?"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("Studio Arbeitstischlampe: Aus.",await self.say(phrase))
+        self.assertEqual(self.provider._chat.await_count,4)
+        self.provider._chat.reset_mock()
+        self.assertNotIn("Studio Arbeitstischlampe:",await self.say(
+            "Ist Arbeitstischlampe an und Studio Arbeitstischlampe Neustart verfügbar?"))
+        self.assertNotIn("Studio Arbeitstischlampe:",await self.say("Schalte Studio Arbeitstischlampe nicht an"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.add_scoped_fixture("light.fixture_same","Arbeitstischlampe","demo","on",{},permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("light.fixture_same")
+        self.assertIn("Welche Leuchte",await self.say("Ist die Arbeitstischlampe im Beispielraum an?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_authorized_offline_robot_reports_availability_without_model(self):
+        eid="vacuum.fixture_robot"
+        self.add_scoped_fixture(eid,"Yarshi","roborock","unavailable",{},permission="read",guard="")
+        for other,label in (("sensor.fixture_robot_state","Yarshi"),("sensor.fixture_robot_battery","Yarshi Akku"),
+                            ("button.fixture_robot_reset","Yarshi Neustart")):
+            self.add_scoped_fixture(other,label,"demo","unavailable",{},permission="read",guard="")
+            self.options["approval_catalog"]["entity_permissions"].pop(other)
+        from unittest.mock import Mock
+        self.provider.record=Mock(wraps=self.provider.record)
+        for phrase in ("Was macht Jarschi eigentlich gerade?", "macht Jarshi gerade.", "Was macht Yarshi gerade?"):
+            self.assertIn("Der Saugroboter ist nicht erreichbar.",await self.say(phrase))
+            self.assertEqual(self.provider.record.call_args.kwargs["timings"]["routing_reason"],"unavailable")
+        self.denied.add((eid,"read"))
+        self.assertNotIn("nicht erreichbar",await self.say("Was macht Yarshi gerade?"))
+        self.denied.clear()
+        self.rows[eid].unique_id="changed-fixture"
+        self.assertNotIn("nicht erreichbar",await self.say("Was macht Yarshi gerade?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_room_status_ambiguity_requires_distinct_names_not_permissions(self):
+        for eid,label,platform,state,attrs in (
+            ("media_player.fixture_cast","Beispielbildschirm","cast","off",{"device_class":"tv"}),
+            ("media_player.fixture_tv","Zweites Display","sony_bravia","on",{"device_class":"tv"}),
+            ("climate.fixture_raw","Studio Thermostat","mqtt","heat",{}),
+            ("climate.fixture_managed","Studio Thermostat +","better_thermostat","heat",{}),
+        ):
+            self.add_scoped_fixture(eid,label,platform,state,attrs,permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("climate.fixture_raw")
+        self.options["approval_catalog"]["entity_permissions"].pop(self.climate)
+        self.assertIn("Welchen Fernseher",await self.say("Läuft der Fernseher?"))
+        self.assertIn("Welches Thermostat",await self.say("In welchem Modus läuft das Thermostat im Beispielraum?"))
+        self.provider._chat.assert_not_called()
+        self.rows["climate.fixture_managed"].aliases=("Verwalteter Heizregler",)
+        self.semantic_choice("climate_status")
+        self.assertIn("Heizmodus",await self.say("In welchem Modus läuft Verwalteter Heizregler?"))
+        self.semantic_choice("tv_status")
+        self.assertIn("An.",await self.say("Läuft Zweites Display?"))
+        self.native.assert_not_called()
+
+    async def test_dynamic_measurement_uses_its_bound_history_rule(self):
+        self.options["rules"][0]["history_phrases"]=[
+            {"phrase":"Temperatur im Beispielraum {period}","aggregation":"mean"}]
+        handler=import_module(package.__name__+".conversation")
+        result={"value":19.2,"status":"complete","unit":"°C","coverage":1,
+            "missing_hour_count":0,"covered_seconds":86400,"requested_seconds":86400,"sources":[self.temp]}
+        with patch.object(handler,"read_history",AsyncMock(return_value=result)) as read:
+            self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
+            self.assertIn("19,2 °C",await self.say("Und gestern im Durchschnitt?"))
+            rule=read.await_args.args[3]
+            self.assertEqual(rule.id,"fixed")
+            self.assertEqual(rule.entities,(self.temp,))
+            self.assertEqual(read.await_args.args[5],"mean")
+            read.reset_mock()
+            self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
+            self.rows[self.temp].area_id="moved-fixture"
+            self.assertNotIn("19,2",await self.say("Und gestern im Durchschnitt?"))
+            read.assert_not_called()
+        self.recorder.assert_not_called()
+        self.provider._chat.assert_not_called()
+
+    async def test_ambient_temperature_resolves_explicit_outdoor_area_alias(self):
+        helpers=sys.modules["homeassistant.helpers"]
+        rooms=[NS(id="fixture",name="Beispielraum",aliases=(),floor_id=None),
+               NS(id="outside-fixture",name="Beispielterrasse",aliases=("Draußen",),floor_id=None)]
+        helpers.area_registry.async_get=lambda _:NS(
+            async_list_areas=lambda:rooms,async_get_area=lambda k:next((r for r in rooms if r.id==k),None))
+        eid="sensor.fixture_outdoor"
+        self.add_scoped_fixture(eid,"Außensensor Beispiel","demo","3.2",
+                                {"device_class":"temperature","unit_of_measurement":"°C"},permission="read",guard="")
+        self.rows[eid].area_id="outside-fixture"
+        self.options["approval_catalog"]["entity_permissions"][eid]["area"]="outside-fixture"
+        binding=import_module(package.__name__+".approval_activation").binding
+        self.options["approval_registry_bindings"][eid]=binding(self.hass,eid)
+        self.assertIn("3,2 °C",await self.say("Wie kalt ist es draußen?"))
+        self.assertIn("3,2 °C",await self.say("Wie viele Grad haben wir außen?"))
+        self.denied.add((eid,"read"))
+        self.assertNotIn("3,2 °C",await self.say("Wie kalt ist es draußen?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()

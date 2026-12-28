@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.54 – Gerätekategorie, Erreichbarkeit und Verlauf
+
+- Statusfragen unterscheiden Geräte von gleichnamiger Telemetrie. Echte Zielkollisionen sowie generische TV- oder Thermostatfragen ohne eindeutiges Ziel führen zu einer gezielten Rückfrage.
+- Offline-Status eines eindeutig freigegebenen Geräts ist lesbar. Raumtemperaturfragen binden zulässige konfigurierte Historie an dieselbe Messquelle. Außentemperatur nutzt einen eindeutig gebundenen Außenbereich.
+- Die lokale Diagnose zeigt grobe Gründe für fehlende Treffer, Kollisionen und Erreichbarkeit innerhalb der bestehenden Aufbewahrungsfrist.
+
 ## 0.1.53 – Robustere Lesefragen und sichtbare Modellaufrufe
 
 - Lageangaben für Leuchten und begrenzte Lautvarianten freigegebener Gerätenamen helfen bei Lesefragen. Gleichnamige oder ähnlich klingende Geräte bleiben ein Grund zur Rückfrage.
