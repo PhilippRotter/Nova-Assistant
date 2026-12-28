@@ -1,5 +1,7 @@
 # Nova Assistant
 
+**0.1.55 – Phase 6** verbindet Konversationsplanung und lokalen Dry-Run über dieselben geprüften Routen. [Architektur, Benchmark und Abnahme](docs/PHASE6_SEMANTIC_PLANNING_DE.md).
+
 **0.1.54** präzisiert Statusfragen und die Messquellenbindung für den Verlauf. [Leserouting und Grenzen](docs/PHASE5_HYBRID_INTENTS_DE.md).
 
 **0.1.53** verbessert die Zielauflösung für Lesefragen, verkürzte Raumtemperaturfragen und die Anzeige der Modellnutzung. [Funktionsweise und Diagnose](docs/PHASE5_HYBRID_INTENTS_DE.md).

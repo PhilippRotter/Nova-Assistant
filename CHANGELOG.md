@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.55 – Phase 6: Gemeinsame semantische Planung
+
+- Konversationsagent und lokaler Admin-Benchmark teilen die Vorauswahl für Messwerte, Verlauf, Gerätestatus, Licht und hybride Modellvorschläge. Die Modellwahl bleibt auf geprüfte Kandidaten begrenzt. Freigaben und Bestätigungsregeln gelten weiter.
+- Der Dry-Run prüft Pläne und mehrstufige Dialoge ohne Geräteaktionen. Synthetische Recorder-, Qualitäts- und Lichtresultate prüfen auch den Kontext für Folgefragen.
+- Der synthetische Korpus umfasst 300 Fälle, davon 80 im getrennten Holdout. Reale Modellgüte und Latenz werden separat abgenommen. [Phase-6-Abnahme](docs/PHASE6_SEMANTIC_PLANNING_DE.md).
+
 ## 0.1.54 – Gerätekategorie, Erreichbarkeit und Verlauf
 
 - Statusfragen unterscheiden Geräte von gleichnamiger Telemetrie. Echte Zielkollisionen sowie generische TV- oder Thermostatfragen ohne eindeutiges Ziel führen zu einer gezielten Rückfrage.
