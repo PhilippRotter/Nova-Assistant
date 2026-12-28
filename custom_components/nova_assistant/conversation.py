@@ -23,7 +23,8 @@ from .history_query import HistoryRequest
 from .followups import (is_followup, resolve_followup, ROOM_MEASUREMENTS, Anchor, Clarification,
                         PeriodClarification, historical_followup, aggregation_reply, missing_room,
                         room_reply, is_room_reply, is_aggregation_reply, known_room_reply, is_topic_reply, is_period_reply)
-from .semantic_query import candidate as semantic_candidate
+from .semantic_query import candidate as semantic_candidate, measurement_cues
+from .read_names import has_light_location
 from .core import exact_read, module_scope
 from .light_pilot import command as light_command, prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, resolve_label, active_policy, options_for as light_options
@@ -501,16 +502,14 @@ class NovaConversation(ConversationEntity):
                     outcome=failure_outcome(err,"execution")
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
             elif strict_catalog and not legacy_exact and scoped_module is None:
-                timings["source"]="hybrid_intent"
+                timings["source"]="hybrid_local"
                 started=time.monotonic()
                 try:
                     choices,scoped=await intent_router.candidates(self.hass,user_input.context,options,
                         configured,rules,user_input.text)
                     stage="routing"
                     started=time.monotonic()
-                    self.provider.last_metrics={"source":"hybrid_intent"}
                     proposal=await intent_router.select(self.provider,user_input.text,choices)
-                    timings["source"]=self.provider.last_metrics.get("source","hybrid_intent") if choices else "hybrid_intent"
                     if proposal is not None:
                         timings["routing_seconds"]=time.monotonic()-started
                     if proposal is None:
@@ -522,6 +521,9 @@ class NovaConversation(ConversationEntity):
                                         if options["knowledge_agent"] else
                                         await self.provider.knowledge(user_input.text,language))
                                 success,outcome=True,"success"
+                        elif scoped and measurement_cues(user_input.text.casefold()):
+                            answer=msg(language,"Welche Messgröße und welchen Raum oder Sensor meinst du?",
+                                       "Which measurement and room or sensor do you mean?")
                         elif scoped:
                             answer=msg(language,"Bitte nenne das freigegebene Gerät und den gewünschten Zustand oder Vorgang genauer.",
                                        "Please specify the approved device and the requested state or action.")
@@ -549,10 +551,15 @@ class NovaConversation(ConversationEntity):
                                         route=rule.id if rule.history_phrases else None)
                 except (ApprovalError, Invalid):
                     outcome="policy_rejected"
-                    answer=msg(
-                        language,"Das Gerät oder der gewünschte Vorgang ist nicht eindeutig, freigegeben oder verfügbar.",
-                        "The device or requested operation is ambiguous, unapproved or unavailable.")
+                    if has_light_location(user_input.text) and not intent_router.write_shape(user_input.text):
+                        answer=msg(language,"Welche Leuchte meinst du? Bitte nenne ihren Namen und den Raum.",
+                                   "Which light do you mean? Please give its name and room.")
+                    else:
+                        answer=msg(
+                            language,"Das Gerät oder der gewünschte Vorgang ist nicht eindeutig, freigegeben oder verfügbar.",
+                            "The device or requested operation is ambiguous, unapproved or unavailable.")
                 finally:
+                    timings["source"]=self.provider.last_metrics.get("source",timings["source"])
                     timings.setdefault("routing_seconds",time.monotonic()-started)
                     add_model_timings(timings,self.provider)
             else:

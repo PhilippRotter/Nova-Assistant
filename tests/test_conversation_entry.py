@@ -1246,3 +1246,105 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.provider._chat.assert_awaited_once()
         self.assertIn("no pending confirmation",await self.say("Yes",language="en"))
         self.native.assert_not_called()
+
+    async def test_read_light_relation_selects_lamp_with_present_spots(self):
+        lamp="light.fixture_pendant"
+        spots="light.fixture_spots"
+        self.add_scoped_fixture(lamp,"Essplatzlampe","shelly","on",{},permission="read",guard="")
+        self.add_scoped_fixture(spots,"Essplatz Deckenspots","shelly","off",{},permission="read",guard="")
+        self.rows[spots].aliases=("Essplatz","Platzspots")
+        self.semantic_choice("light_status")
+        for phrase in ("Kannst du mir sagen, ob die Lampe über dem Essplatz im Beispielraum an ist?",
+                       "Sag mir bitte, ob die Lampe über dem S-Platz an ist.",
+                       "Leuchte am Essplatz gerade eingeschaltet?"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("Essplatzlampe: An.",await self.say(phrase))
+        self.assertEqual(self.provider._chat.await_count,3)
+        self.provider._chat.reset_mock()
+        for phrase in ("Lampe über dem Essplatz an und Platzspots aus?",
+                       "Ist die Lampe über dem Schreibplatz an?",
+                       "Lampe über dem Essplatz im Fremdraum an?",
+                       "Lampe über dem Essplatz im Fremdraum und Platzspots an?"):
+            self.assertNotIn("Essplatzlampe: An.",await self.say(phrase))
+        self.add_scoped_fixture("light.fixture_unlisted","Essplatz Leuchte","shelly","off",{},permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("light.fixture_unlisted")
+        self.assertNotIn("Essplatzlampe: An.",await self.say("Brennt die Lampe über dem Essplatz?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_read_phonetic_robot_name_tolerates_transcript_without_guessing(self):
+        eid="vacuum.fixture_robot"
+        self.add_scoped_fixture(eid,"Jaschi","roborock","docked",{},permission="read",guard="")
+        self.add_scoped_fixture("sensor.fixture_charge","Jaschi Batterie","demo","87",
+                                {"device_class":"battery"},permission="read",guard="")
+        self.semantic_choice("vacuum_status")
+        for phrase in ("Was macht Yashi eigentlich gerade?", "macht Jashi eigentlich gerade.",
+                       "Was tut Jaschi im Moment?"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("Jaschi: An der Ladestation.",await self.say(phrase))
+        self.provider._chat.reset_mock()
+        self.assertNotIn("Jaschi:",await self.say("Starte Yashi"))
+        self.assertNotIn("Jaschi:",await self.say("Starte Yashi nicht"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.add_scoped_fixture("vacuum.fixture_other","Yashi","roborock","cleaning",{},permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("vacuum.fixture_other")
+        self.assertNotIn("Jaschi:",await self.say("Was macht Yashi eigentlich gerade?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_clipped_measurement_uses_dynamic_history_and_excludes_media(self):
+        self.options["rules"].append({"id":"room_media","label":"Beispielraum",
+            "entities":[self.player],"operation":"media_status",
+            "commands":["Spielt Beispielradio im Beispielraum?"]})
+        self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum."))
+        self.assertIn("19,2 °C",await self.say("Und gestern im Durchschnitt?"))
+        self.assertIn("21,4 °C",await self.say("Ist es kalt im Beispielraum?"))
+        self.assertIn("In welchem Raum?",await self.say("warm ist es"))
+        self.assertIn("21,4 °C",await self.say("warm im Beispielraum"))
+        for phrase in ("Temperatur und Luftfeuchtigkeit für den Beispielraum",
+                       "Temperatur im Beispielraum oder Lautstärke?"):
+            answer=await self.say(phrase)
+            self.assertNotIn("Pausiert",answer)
+            self.assertIn("Messgröße",answer)
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_hybrid_stats_distinguish_model_api_cache_and_local_rejection(self):
+        with patch.dict(sys.modules,{"homeassistant.helpers.storage":NS(Store=lambda *args,**kwargs:
+                        NS(async_delay_save=lambda *a:None))}):
+            module=import_module(package.__name__+".diagnostic_log")
+        self.provider.diagnostics=module.DiagnosticLog(self.hass,"fixture",self.options)
+        self.semantic_choice("switch_status")
+        choose=self.provider._chat.side_effect
+
+        async def api(*args,**kwargs):
+            self.provider.last_metrics["api_duration"]=125000000
+            return await choose(*args,**kwargs)
+
+        self.provider._chat.side_effect=api
+        text="Kannst du mir sagen, ob Beispielsteckdose gerade eingeschaltet ist?"
+        self.assertIn("Ausgeschaltet.",await self.say(text))
+        self.assertIn("Ausgeschaltet.",await self.say(text))
+        self.denied.add((self.outlet,"read"))
+        self.assertNotIn("Ausgeschaltet.",await self.say(text))
+        model,cached,local=self.provider.diagnostics.snapshot()
+        self.assertEqual([r["source"] for r in (model,cached,local)],["hybrid_intent","hybrid_cache","hybrid_local"])
+        self.assertEqual(model["api_seconds"],0.125)
+        self.assertNotIn("api_seconds",cached)
+        self.assertNotIn("api_seconds",local)
+        self.assertTrue(all("utterance" not in r and "reply" not in r for r in (model,cached,local)))
+        self.assertEqual(self.provider.diagnostics.summary()["routing_by_source"]["hybrid_intent"]["count"],1)
+        self.native.assert_not_called()
+
+    async def test_phonetic_native_status_still_checks_unregistered_collisions(self):
+        eid="vacuum.fixture_scoped"
+        self.add_scoped_fixture(eid,"Jaschi","roborock","docked",{},permission="read")
+        self.add_rule(eid,"vacuum_status","Was meldet Jaschi?")
+        self.semantic_choice("vacuum_status")
+        self.assertIn("An der Ladestation.",await self.say("Was macht Yashi?"))
+        self.provider._chat.reset_mock()
+        self.states["vacuum.fixture_unregistered"]=NS(entity_id="vacuum.fixture_unregistered",
+            name="Yashi",state="cleaning",attributes={})
+        self.assertNotIn("An der Ladestation.",await self.say("Was macht Yashi?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()

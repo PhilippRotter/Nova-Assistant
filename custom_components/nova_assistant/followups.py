@@ -80,6 +80,8 @@ def missing_room(text):
     phrase=fragment(text)
     if re.fullmatch(r"wie (?:hoch )?ist (?:(?:aktuell|gerade) )?der (?:aktuelle |atmosphärische )?luftdruck",phrase):
         return "pressure"
+    if re.fullmatch(r"(?:(?:warm|kalt) ist es|ist es (?:warm|kalt))(?: gerade| aktuell)?",phrase):
+        return "temperature"
     return _ROOM_QUESTIONS.get(phrase)
 
 

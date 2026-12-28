@@ -8,6 +8,14 @@ from .feedback import OUTCOMES, review_record
 from homeassistant.helpers.storage import Store
 from .const import DOMAIN
 
+ROUTING_SOURCES=(
+    "exact_read","intent_cache","ollama","confirmation","history","dynamic_read",
+    "dynamic_history","semantic_measurement","followup_read","followup_history",
+    "light_pilot","semantic_light","semantic_light_shadow","device_command",
+    "hybrid_local","hybrid_intent","hybrid_cache","clarification","followup_unresolved","unknown",
+)
+
+
 class DiagnosticLog:
     def __init__(self,hass,entry_id,options):
         self.store=Store(hass,1,f"{DOMAIN}.{entry_id}.diagnostics",private=True)
@@ -33,7 +41,7 @@ class DiagnosticLog:
         row={"id":uuid4().hex,"outcome":outcome if outcome in OUTCOMES else ("success" if success else "legacy_unknown"),"time":int(time.time()),"seconds":round(seconds,3),"routes":list(routes),"success":bool(success)}
         if timings:
             source=timings.get("source")
-            if source in {"exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","device_command","clarification","followup_unresolved","unknown"}:
+            if source in ROUTING_SOURCES:
                 row["source"]=source
             if timings.get("model_variant") in ("power","full","effect","compound","choice"):
                 row["model_variant"]=timings["model_variant"]
@@ -70,7 +78,7 @@ class DiagnosticLog:
             return values[max(0,math.ceil(p*len(values))-1)] if values else None
         routing=sorted(r["routing_seconds"] for r in rows if "routing_seconds" in r)
         by_source={}
-        for source in ("exact_read","intent_cache","ollama","confirmation","history","dynamic_read","dynamic_history","semantic_measurement","followup_read","followup_history","light_pilot","semantic_light","semantic_light_shadow","device_command","clarification","followup_unresolved","unknown"):
+        for source in ROUTING_SOURCES:
             values=sorted(r["routing_seconds"] for r in rows if r.get("source")==source and "routing_seconds" in r)
             if values:
                 by_source[source]={"count":len(values),"p50_seconds":percentile(values,.5),"p95_seconds":percentile(values,.95)}

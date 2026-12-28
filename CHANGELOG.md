@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.53 – Robustere Lesefragen und sichtbare Modellaufrufe
+
+- Lageangaben für Leuchten und begrenzte Lautvarianten freigegebener Gerätenamen helfen bei Lesefragen. Gleichnamige oder ähnlich klingende Geräte bleiben ein Grund zur Rückfrage.
+- Verkürzte Raumtemperaturfragen nutzen denselben Mess- und Verlaufspfad wie vollständige Fragen. Die Kandidatenauswahl trennt Messgrößen von Gerätestatus.
+- Die Diagnose unterscheidet lokale Hybrid-Auswahl, Cache und Modell-API. Änderungen an Assist, Spracherkennung, Ollama und Aktionsfreigaben sind nicht erforderlich.
+
 ## 0.1.52 – Hybride Sprachinterpretation
 
 - Freie Varianten erreichen freigegebene Einzelgeräte, gerätebezogene Statusabfragen und bestehende Leseprofile über eine begrenzte lokale Kandidatenauswahl. Indirekte und ziel-vorangestellte Lesefragen sind eingeschlossen. Das Modell wählt typisierte Vorschläge per Kennziffer.

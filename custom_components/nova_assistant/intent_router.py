@@ -12,6 +12,9 @@ from .core import (
 )
 from .data_quality import age_seconds
 from .dynamic_access import labels
+from .dynamic_query import registered_measurement_kind
+from .read_names import aliases_for_read
+from .semantic_query import measurement_cues
 from .executor import allowed, eligible
 from .language_fragments import frame
 from .semantic_contract import Target, choice_schema, decode_choice, identify_target, words
@@ -34,7 +37,7 @@ _WISH = re.compile(r"^(?:ich möchte|i want) (?!wissen\b|fragen\b|to know\b)")
 _HISTORY = re.compile(r"\b(?:gestern|vorgestern|damals|historisch|jahresdurchschnitt|durchschnitt|vor \w+ (?:tagen|wochen|monaten)|vergangen\w*|letzte[nsrm]?\s+(?:woche|monat|jahr|tage?)|yesterday|historical|average)\b")
 _DAY = re.compile(r"\b(?:heute|morgen|today|tomorrow)\b")
 _OTHER_DAY = re.compile(r"\b(?:übermorgen|nächst\w*|kommend\w*|wochenende|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|next|weekend)\b")
-_COMMON = set("bitte wissen zeige zeig sage sag aktuell gerade heute morgen status gerät state please show now what which how ist sind im in es um mit auf aus ein an von der die das dem den des wie was mein meine meinen bitte steht hat haben wird für werden noch".split())
+_COMMON = set("bitte wissen zeige zeig sage sag aktuell gerade heute morgen status gerät state please show now what which how ist sind im in es um mit auf aus ein an von der die das dem den des wie was mein meine meinen bitte steht hat haben wird für werden noch ob eigentlich jetzt momentan aktuell".split())
 _READ_TOPICS = {
     "forecast": {"wetter","wettervorhersage","regenschirm","regen","regnet","sonne","schnee","weather","rain"},
     "events": {"kalender","termin","termine","verabredungen","agenda","calendar","appointments"},
@@ -105,7 +108,7 @@ def named_status(row, state):
     return None
 
 
-def _registry(hass):
+def _registry(hass, *, include_unregistered=False):
     from homeassistant.helpers import area_registry as ar, device_registry as dr, entity_registry as er
 
     devices,areas=dr.async_get(hass),ar.async_get(hass)
@@ -119,6 +122,12 @@ def _registry(hass):
         names[eid]=labels(row.name,row.original_name,state.name if state else None,
                           *(getattr(row,"aliases",()) or ()))
         kinds[eid]=named_status(row,state)
+    if include_unregistered:
+        for state in hass.states.async_all():
+            eid=state.entity_id
+            if eid not in names:
+                names[eid]=labels(state.name)
+                area_ids[eid],kinds[eid]=None,None
     return names,area_ids,kinds,rooms
 
 
@@ -142,7 +151,14 @@ def _target(text, names, areas, kinds, rooms, writing):
                     for suffix in ("lampe","leuchte") if kinds[eid]=="light_status"
                     and len(words(alias))==1 and len(alias)>=4)
                     for eid,aliases in names.items()}
-    target=identify_target(text,considered,exact_only=writing,preferred=preferred if not writing else ())
+    qualified,relational=((),False) if writing else aliases_for_read(text,names,kinds)
+    if relational:
+        if not any(end-start>1 for _,_,start,end in qualified):
+            raise ApprovalError("Unknown light location")
+        if not room and re.search(r"\b(?:im|in der|in dem) (?!moment\b|standby\b|betrieb\b)\w+",text):
+            raise ApprovalError("Unknown room for the light")
+    target=identify_target(text,considered,exact_only=writing,qualified=qualified,
+                           preferred=preferred if not writing else ())
     if target and room and areas[target.entity]!=room:
         raise ApprovalError("Device is not in the named room")
     if writing:
@@ -271,11 +287,19 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     if not writing and (_HISTORY.search(body) or
                         (looks_like_read_command(body) and not reporting_shape(body))):
         return (),True
-    names,areas,kinds,rooms=_registry(hass)
+    names,areas,kinds,rooms=_registry(hass,include_unregistered=not writing)
     target,room=_target(body,names,areas,kinds,rooms,writing)
     if writing and not target:
         return (),True
-    tokens=set(words(body))-_COMMON
+    room_words={token for label in rooms.get(room,()) for token in words(label)}
+    tokens=set(words(body))-_COMMON-room_words
+    measurements=measurement_cues(body) if not writing else set()
+    if len(measurements)>1 or (measurements and _JOIN.search(body)):
+        return (),True
+    measurement_registry=None
+    if measurements:
+        from homeassistant.helpers import entity_registry as er
+        measurement_registry=er.async_get(hass)
     result=[]
     # A dedicated or whole-state route reserves its status, even if
     # disabled or denied. The Registry path cannot sidestep its restrictions.
@@ -288,6 +312,12 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     future=bool(set(_DAY.findall(body))&{"morgen","tomorrow"} or _OTHER_DAY.search(body))
     for rule in configured:
         eid=rule.entities[0]
+        if measurements:
+            row=measurement_registry.async_get(eid)
+            kind=registered_measurement_kind(row,hass.states.get(eid)) if row else None
+            if not (rule.operation=="climate_temperature" and measurements=={"temperature"}
+                    or rule.operation=="read" and not rule.attribute and kind in measurements):
+                continue
         if writing:
             if eid!=target.entity or rule.operation not in DEVICE_COMMAND_OPS & CONTROL_OPS:
                 continue
@@ -323,7 +353,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
         result.append(Proposal(rule,target_name,rule.operation,room_name,match))
         if len(result)>MAX_CHOICES:
             return (),True
-    if not writing and target and not future and not reserved_status:
+    if not writing and target and not future and not reserved_status and not measurements:
         eid=target.entity
         op=kinds.get(eid)
         catalog=parse_catalog(options["approval_catalog"])
@@ -338,7 +368,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     if (len(result)>MAX_CHOICES or (writing and len(result)>1)
             or (not _DAY.search(body) and len(period_options)>len({op for op,_ in period_options}))):
         return (),True
-    return tuple(result),bool(result or target or room or writing or future
+    return tuple(result),bool(result or target or room or writing or future or measurements
                               or any(tokens.intersection(aliases) for aliases in _GENERIC.values()))
 
 

@@ -21,3 +21,10 @@ Nova verwendet die erkannte Assist-Äußerung zur lokalen Auflösung von Raum, N
 1. Am realen Assist-Einstieg eine Leuchtenfrage mit Raum, „Läuft der Fernseher?“ und eine Thermostat- oder Saugroboterfrage jeweils einmal natürlich formulieren. Ein Ziel ohne eindeutige Zuordnung sollte zu einer Rückfrage führen.
 2. Eine bisher funktionierende Messfrage mit „Und gestern im Durchschnitt?“ verbinden und eine Einkaufsliste oder die Wetterprognose in anderem Wortlaut abfragen.
 3. Im Testlabor einen freigegebenen Einzelgerätebefehl umformulieren. Danach einen negierten Befehl und einen Satz mit zwei Zielen prüfen. Im Assist-Dialog eine positive Rückfrage mit „Nein“ beenden.
+
+## Robustere Lesefragen ab 0.1.53
+
+- Bei „Leuchte über dem Arbeitstisch“ sucht Nova einen passenden Leuchtennamen mit demselben Lagebegriff. Andere Leuchtentypen mit bloß demselben Lagewort gelten dabei nicht als die ausdrücklich bezeichnete Lampe. Fehlende, konkurrierende oder raumfremde Namensbelege führen zur Rückfrage.
+- Eng begrenzte Lautvarianten wie j/y, sch/sh sowie einzelne Buchstabennamen in zusammengesetzten Lageangaben können bei Lesefragen helfen. Nova prüft auch ähnliche Namen ohne Freigabe und bekannte Zustände ohne Registry-Eintrag auf Kollisionen. Die Zuordnung braucht weiterhin einen passenden vorhandenen Namen oder Alias. Schreibbefehle verwenden diese Varianten nicht.
+- „Warm ist es im Beispielraum“ verwendet den lokalen Messpfad. Raumwörter allein reichen bei einer unvollständigen Messfrage nicht für einen Medien- oder anderen Gerätestatusvorschlag. Die anschließende Frage nach dem gestrigen Mittelwert nutzt den bestehenden Gesprächskontext.
+- In **Diagnose** zeigt „Anfragen mit Modell-API“ Aufrufe, bei denen die Modell-API erreicht wurde. Die Unterteilung in Hybrid lokal, Hybrid-Cache und Hybrid-Modellauswahl erklärt schnelle Antworten. Mess-Schnellpfade und der Verlauf können ohne Modellaufruf arbeiten. Die Weiterverarbeitung setzt bereits transkribierten Text voraus. Audioqualität und Erkennungsfehler der Assist-Spracherkennung sind separat zu prüfen.

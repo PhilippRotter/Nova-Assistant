@@ -17,6 +17,7 @@ from .device_types import has_feature, shopping_matches, type_preview, vacuum_re
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
+from .read_names import aliases_for_read
 
 _SWITCH_PLATFORMS = frozenset({"shelly","tplink","hue","matter","esphome","tasmota","zha","zwave_js"})
 _DURATION_UNITS = {
@@ -368,8 +369,9 @@ async def review(hass, entry, context, options, match):
         label_template=re.sub(r"\{(?:value|text|time)\}","",match.template)
         target=identify_target(label_template,names,
                                ignored=_GENERIC_NAMES,exact_only=True)
+        qualified=aliases_for_read(frame(match.spoken),names,{})[0] if match.semantic_read else ()
         spoken_target=identify_target(match.spoken,names,ignored=_GENERIC_NAMES,
-                                      exact_only=not match.semantic_read) if match.spoken else target
+                                      qualified=qualified,exact_only=not match.semantic_read) if match.spoken else target
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
     if target is None or spoken_target is None or target.entity!=eid or spoken_target.entity!=eid:

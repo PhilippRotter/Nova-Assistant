@@ -35,6 +35,11 @@ def maximal_hits(text, aliases):
     return [h for h in hits if not any(k[0]<=h[0] and k[1]>=h[1] and k[:2]!=h[:2] for k in hits)]
 
 
+def measurement_cues(text):
+    """Collect explicit measurement vocabulary; ambiguous measures stay ambiguous."""
+    return {kind for kind,cues in CUES.items() if any(occurrences(text,cue) for cue in cues)}
+
+
 def candidate(text, profiles):
     """Return one grounded request or None. Recognized ambiguous scopes fail."""
     if not isinstance(text,str) or not 1<=len(text)<=350 or not all(c.isprintable() for c in text):
@@ -45,7 +50,7 @@ def candidate(text, profiles):
     t=re.sub(r",\s*", " ", t)
     if not re.fullmatch(r"[\w äöüß\-()/'’]+",t):
         return None
-    kinds={kind for kind,cues in CUES.items() if any(occurrences(t,cue) for cue in cues)}
+    kinds=measurement_cues(t)
     if not kinds:
         return None
     from itertools import islice

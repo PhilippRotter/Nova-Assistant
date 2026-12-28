@@ -43,8 +43,8 @@ _WORDS = "|".join(sorted((re.escape(v) for a in MEASUREMENTS.values() for v in a
                          key=len, reverse=True))
 _KIND = {alias: key for key, aliases in MEASUREMENTS.items() for alias in aliases}
 _PATTERNS = (
-    (re.compile(r"wie (?:warm|kalt) ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei|vom|von|des) .+)"), "temperature"),
-    (re.compile(r"wie feucht ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei) .+)"), "humidity"),
+    (re.compile(r"(?:wie (?:warm|kalt) ist es|(?:warm|kalt)(?: ist es)?|ist es (?:warm|kalt)) (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei|vom|von|des) .+)"), "temperature"),
+    (re.compile(r"(?:wie )?feucht ist es (?:(?:gerade|aktuell|momentan|jetzt) )?((?:im|in der|in dem|in|bei) .+)"), "humidity"),
     (re.compile(r"wie viele grad (?:haben wir|sind es|hat es) ((?:im|in der|in dem|in) .+)"), "temperature"),
     (re.compile(r"how (?:warm|cold) is it (?:right now )?(in (?:the )?.+)"), "temperature"),
     (re.compile(r"(?:wie (?:hoch )?ist|was ist) (?:(?:aktuell|gerade) )?(?:die|der) (?:aktuelle[rn]? )?("+_WORDS+r") (.+)"), None),

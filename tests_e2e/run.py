@@ -546,6 +546,11 @@ template:
                             shortlist=json.loads(model_call["messages"][0]["content"].split("Candidates: ",1)[1])
                             assert shortlist["1"]["intent"]=="timer_remaining",shortlist
                             assert "timer.nova_ci_timer" not in json.dumps(model_call),model_call
+                            diagnostic=await command("nova_assistant/get")
+                            assert diagnostic["success"],diagnostic
+                            last=diagnostic["result"]["stats"][-1]
+                            assert last["source"]=="hybrid_intent" and "api_seconds" in last,last
+                            assert "utterance" not in last and "reply" not in last,last
                             n_calls=len(CALLS)
 
                             fixed=await say("Fixed room temperature")
@@ -556,6 +561,8 @@ template:
                             dynamic=await say("How warm is it in CI Room?")
                             speech=dynamic["response"]["speech"]["plain"]["speech"]
                             assert "21.4 °C" in speech and "HA report time" in speech,dynamic
+                            clipped=await say("warm ist es im CI Room")
+                            assert "21.4 °C" in clipped["response"]["speech"]["plain"]["speech"],clipped
                             assert len(CALLS)==n_calls
                             # Follow-ups use only a successful same-session dynamic
                             # read; do not invoke the router or execute services.
