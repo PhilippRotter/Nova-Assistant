@@ -19,6 +19,8 @@ Eindeutige lokale Standardpfade bleiben bestehen. Die semantische Auswahl arbeit
 
 ### Zielbindung für die Kandidatenauswahl
 
+Dieser Abschnitt beschreibt die Zielbindung ab 0.1.56.
+
 Der Hybridplaner unterscheidet ein Geräteziel, einen ausdrücklich genannten Raum und eine fest konfigurierte Fachabfrage. Ein Raumzusatz bildet kein zweites Geräteziel. Eine Beleuchtungsfrage über einen genannten Bezugspunkt erfordert einen zur Leuchtenart passenden Registry-Namen oder Alias. Ein ähnlich beschriebenes Gerät oder ein gemeinsames Wort in der Beschreibung einer Leseregel genügt nicht. Telemetrie mit überlappendem Namen fällt nur beim selben gesprochenen Ziel aus der Statusauswahl. Eigenständige Zielnennungen und gleichartige Kollisionen bleiben sichtbar, auch ohne Freigabe.
 
 Die Modellwahl bleibt auf lokal gebundene Kandidaten beschränkt. Ohne Zielnachweis fragt Nova nach oder enthält sich. Nicht hinterlegte Synonyme und Beschreibungen, die keinen eindeutigen Namen oder Alias ergeben, können daher eine Rückfrage auslösen. Befehle behalten exakte Zielauflösung, Policy- und Registry-Prüfung sowie die vorhandene Bestätigung. Ein echter gleichnamiger Schalter oder Helfer bleibt ein Konflikt.

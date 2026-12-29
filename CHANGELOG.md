@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.56 – Präzisere Zielbindung für Statusfragen
+
+- Lampen- und Spotfragen nutzen passende Registry-Namen und Aliase. Ortsbezüge grenzen das Ziel ein. Fachfremde Leseregeln fallen vor der Modellwahl aus der Auswahl.
+- Unbekannte Raumzusätze und mehrdeutige Ziele führen zu einer Rückfrage. Eindeutige lokale Lichtbefehle behalten die Freigabe- und Bestätigungsprüfung.
+- Fragen nach dem Thermostat-Modus bieten bei eindeutigem Ziel keinen Isttemperatur-Kandidaten an. Konversationshandler und Dry-Run sind mit synthetischen Fällen geprüft. [Phase-6-Abnahme](docs/PHASE6_SEMANTIC_PLANNING_DE.md).
+
 ## 0.1.55 – Phase 6: Gemeinsame semantische Planung
 
 - Konversationsagent und lokaler Admin-Benchmark teilen die Vorauswahl für Messwerte, Verlauf, Gerätestatus, Licht und hybride Modellvorschläge. Die Modellwahl bleibt auf geprüfte Kandidaten begrenzt. Freigaben und Bestätigungsregeln gelten weiter.
