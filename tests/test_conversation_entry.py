@@ -1988,6 +1988,60 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.provider._chat.assert_not_called()
         self.native.assert_not_called()
 
+    async def test_phase6_followups_take_precedence_over_new_room_clarification(self):
+        core=import_module(package.__name__+".core")
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        humidity="sensor.fixture_followup_humidity"
+        self.add_scoped_fixture(humidity,"Musterhygrometer","demo","54.2",
+                                {"device_class":"humidity","unit_of_measurement":"%"},permission="read",guard="")
+        cases=[]
+        def case(text,dialog,decision,operation=None,target=None):
+            cases.append(dict(text=text,dialog=dialog,expected=dict(decision=decision,operation=operation,
+                targets=[target] if target else [],value=None,period=None)))
+
+        variants=(
+            ("de","Und die Luftfeuchtigkeit?","Und jetzt bitte die Luftfeuchtigkeit?",
+             "Wie warm ist es im Beispielraum?","Wie hoch ist die Luftfeuchtigkeit im Beispielraum?",
+             "Wie hoch ist die Luftfeuchtigkeit?","Im Beispielraum",
+             "keinen eindeutigen passenden Gesprächskontext","In welchem Raum?","54,2 %","read"),
+            ("en","And the humidity?","And now please the humidity?",
+             "How warm is it in Beispielraum?","What is the humidity in Beispielraum?",
+             "What is the humidity?","In Beispielraum",
+             "no matching unambiguous conversation context","Which room?","54.2 %","measure_temperature"),
+        )
+        rules=core.parse_rules(self.options["rules"])
+        context=NS(user_id=self.user.id)
+        for lang,follow,polite,anchor,explicit,new,room,orphan,question,reading,anchor_op in variants:
+            cases.clear()
+            for i,phrase in enumerate((follow,polite)):
+                with self.subTest(language=lang,phrase=phrase):
+                    fresh=f"{lang}-fresh-{i}"
+                    anchored=f"{lang}-bound-{i}"
+                    self.assertIn(orphan,await self.say(phrase,fresh,language=lang))
+                    self.assertIn(orphan,await self.say(room,fresh,language=lang))
+                    self.assertIn("°C",await self.say(anchor,anchored,language=lang))
+                    self.assertIn(reading,await self.say(phrase,anchored,language=lang))
+                    case(phrase,fresh,"orphaned_followup")
+                    case(room,fresh,"orphaned_followup")
+                    case(anchor,anchored,"proposal",anchor_op,self.temp)
+                    case(phrase,anchored,"proposal","measure_humidity",humidity)
+            with self.subTest(language=lang,new_measurement=True):
+                self.assertIn(reading,await self.say(explicit,f"{lang}-explicit",language=lang))
+                self.assertIn(question,await self.say(new,f"{lang}-clarify",language=lang))
+                self.assertIn(reading,await self.say(room,f"{lang}-clarify",language=lang))
+                case(explicit,f"{lang}-explicit","proposal","measure_humidity",humidity)
+                case(new,f"{lang}-clarify","clarify_room")
+                case(room,f"{lang}-clarify","proposal","measure_humidity",humidity)
+
+            result=await benchmark.run(self.hass,self.provider,context,self.options,rules,cases,entry=self.entry)
+            decisions=[item["actual"]["decision"] for item in result["cases"]]
+            self.assertEqual(len(cases),11)
+            self.assertEqual(result["correct"],len(cases),decisions)
+            self.assertEqual(result["model_api_calls"],0)
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
     async def test_phase6_benchmark_dialogs_keep_measurement_and_history_bound(self):
         core=import_module(package.__name__+".core")
         with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):

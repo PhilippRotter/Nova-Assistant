@@ -64,8 +64,6 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     legacy_exact=exact_read(text,configured_enabled) if strict_catalog else None
     device_candidates=device_commands.candidates(text,configured) if strict_catalog and not options["allow_control"] else ()
     # Recognized short replies never go through the general router.
-    room_missing=(missing_room(text) or missing_scope(text)
-                  if strict_catalog and not legacy_exact and scoped_module is None else None)
     continuation=strict_catalog and (is_followup(text)
         or is_aggregation_reply(text)
         or is_room_reply(text)
@@ -75,6 +73,10 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     # queries. Only reserve explicit room replies or recognized fragments.
     if continuation and is_room_reply(text) and not isinstance(anchor,Clarification):
         continuation=known_room_reply(text,profiles(hass)) and not legacy_exact and scoped_module is None
+    # A continuation keeps its classification even when the context is
+    # missing. Only a new measurement question may open a room clarification.
+    room_missing=(missing_room(text) or missing_scope(text)
+                  if strict_catalog and not continuation and not legacy_exact and scoped_module is None else None)
     followup=None
     history_followup=None
     period_question=None
