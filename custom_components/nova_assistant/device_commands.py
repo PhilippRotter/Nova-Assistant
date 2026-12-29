@@ -13,8 +13,8 @@ from .core import (
     Rule, command_matches, confirmation_answer, exact_read, explicit_control, looks_like_read_command,
 )
 from .data_quality import age_seconds, timestamp
-from .device_types import has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
-from .shopping_intent import interpret as shopping_intent, valid_items
+from .device_types import ShoppingDuplicate, has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
+from .shopping_intent import followup_items, implicit_items, interpret as shopping_intent, valid_items
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -53,6 +53,7 @@ class Match:
     template: str = ""
     spoken: str = field(default="",compare=False)
     semantic_read: bool = False
+    shopping_origin: str = ""
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class Review:
     reading: tuple[str, str] | None = None
     spoken: str = ""
     item_uid: str | tuple[str, ...] | None = None
+    shopping_origin: str = ""
 
 
 def _polite_phrase(phrase):
@@ -220,7 +222,7 @@ def _climate_reading(hass, state, operation, value):
             f"{value:g} °C is within {low:g}–{high:g} °C with a step of {step:g}.")
 
 
-async def review(hass, entry, context, options, match):
+async def review(hass, entry, context, options, match, *, shopping_snapshot=True):
     from homeassistant.components.media_player import MediaPlayerEntityFeature
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     from homeassistant.util import dt as dt_util
@@ -385,7 +387,9 @@ async def review(hass, entry, context, options, match):
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
     list_intent=shopping_intent(match.spoken,rule.label) if domain=="todo" else None
-    generic_list=(list_intent==(rule.operation,value) and spoken_target is None
+    shopper={"implicit":implicit_items,"followup":followup_items}.get(match.shopping_origin)
+    inferred_list=shopper is not None and rule.operation=="shopping_add" and shopper(match.spoken)==value
+    generic_list=((list_intent==(rule.operation,value) or inferred_list) and spoken_target is None
                   and {row.entity_id for row in registry.entities.values()
                        if row.entity_id.startswith("todo.") and row.platform=="shopping_list"}=={eid})
     if target is None or target.entity!=eid or (not generic_list and
@@ -400,9 +404,16 @@ async def review(hass, entry, context, options, match):
         if on==off or on!=rule.operation.endswith("_on"):
             raise ApprovalError("Explicit outlet direction required")
 
+    duplicate=None
     if rule.operation in SHOPPING_OPS:
-        item_uid=await shopping_review(hass,context,eid,state,rule.operation,value)
-    elif rule.operation=="shopping_status" and value=="items":
+        if not has_feature(state,shopping_feature(rule.operation)):
+            raise ApprovalError("Shopping list capability unavailable")
+        if shopping_snapshot:
+            try:
+                item_uid=await shopping_review(hass,context,eid,state,rule.operation,value)
+            except ShoppingDuplicate as err:
+                duplicate=err
+    elif rule.operation=="shopping_status" and value=="items" and shopping_snapshot:
         open_items=await shopping_items(hass,context,eid)
         entries=", ".join(summary for _,summary in open_items[:20])
         if len(open_items)>20:
@@ -416,8 +427,10 @@ async def review(hass, entry, context, options, match):
                 or (rule.operation in SHOPPING_OPS and not has_feature(state,shopping_feature(rule.operation)))):
             raise ApprovalError("Shopping list permission or state changed")
 
+    if duplicate:
+        raise duplicate
     policy=hashlib.sha256(repr(options).encode()).digest()
-    return Review(value,policy,state.name,state_stamp,match.template,reading,match.spoken,item_uid)
+    return Review(value,policy,state.name,state_stamp,match.template,reading,match.spoken,item_uid,match.shopping_origin)
 
 async def preview(hass, entry, context, options, rules, text):
     """Run the Test Lab review without arming confirmation or dispatching."""
@@ -436,7 +449,7 @@ async def preview(hass, entry, context, options, rules, text):
         except ApprovalError:
             result["status"]="rejected"
         else:
-            status="confirmation_required"
+            status="ready" if match.rule.operation in {"shopping_add","shopping_complete"} else "confirmation_required"
             if match.rule.operation in DEVICE_PREVIEW_OPS:
                 status="simulation_only"
             elif reviewed.reading is not None:

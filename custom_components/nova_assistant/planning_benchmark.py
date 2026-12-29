@@ -22,7 +22,7 @@ from .light_pilot import CONFIRM_TTL, review as review_light
 from .light_regular import requires_confirmation, review_regular_request
 from .semantic_contract import ModelSelectionError
 from .semantic_query import review_focus
-from .shopping_intent import valid_items
+from .shopping_intent import ShoppingAnchor, implicit_items, model_agrees, valid_items
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .executor import allowed, eligible
 from .intent_router import ReadIssue, local_model_url, plan_hybrid
@@ -76,17 +76,12 @@ def _window(window):
 
 
 async def _device(hass,entry,context,options,match):
-    if match.rule.operation in device_commands.SHOPPING_OPS or (match.rule.operation=="shopping_status" and match.value=="items"):
-        # Shopping contents are resolved during execution review via HA services.
-        if not await allowed(hass,context,match.rule,options,device_command=True):
-            raise ReadIssue("policy_denied")
-    else:
-        state=hass.states.get(match.rule.entities[0])
-        if not await allowed(hass,context,match.rule,options,device_command=True):
-            raise ReadIssue("policy_denied")
-        if not state or state.state in {"unavailable","unknown"}:
-            raise ReadIssue("unavailable")
-        await device_commands.review(hass,entry,context,options,match)
+    if not await allowed(hass,context,match.rule,options,device_command=True):
+        raise ReadIssue("policy_denied")
+    state=hass.states.get(match.rule.entities[0])
+    if not state or state.state in {"unavailable","unknown"}:
+        raise ReadIssue("unavailable")
+    await device_commands.review(hass,entry,context,options,match,shopping_snapshot=False)
     return _wire(match.rule.operation,match.rule.entities,match.value)
 
 
@@ -123,6 +118,10 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         if not decision:
             return _result("cancelled")
         previous,label=prior_light[1:]
+        if isinstance(previous,device_commands.Match):
+            if routing.configured_enabled.get(previous.rule.id)!=previous.rule:
+                return _result("policy_denied")
+            return await _device(hass,entry,context,options,previous)
         current=await review_regular_request(hass,entry,turn.key[0],
             (label,previous.operation,previous.value,previous.transition),
             expected_entity=previous.entity,allow_absolute_wake=previous.allow_absolute_wake)
@@ -164,10 +163,34 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         return _light_wire(reviewed)
 
     local=plan_local(hass,text,routing,reads,now)
+    if (prior_light and isinstance(prior_light[1],device_commands.Match)
+            and prior_light[1].rule.operation=="shopping_remove"
+            and (local.kind.startswith("shopping_") or any(
+                match.rule.operation in device_commands.SHOPPING_OPS for match in routing.device_candidates))):
+        return _result("cancelled")
     if local.kind=="device":
         if len(routing.device_candidates)!=1 or routing.legacy_exact:
             return _result("collision")
-        return await _device(hass,entry,context,options,routing.device_candidates[0])
+        match=routing.device_candidates[0]
+        result=await _device(hass,entry,context,options,match)
+        if match.rule.operation=="shopping_remove":
+            pending[turn.key]=(time.monotonic()+45,match,None)
+            result["decision"]="confirmation_required"
+        elif match.rule.operation=="shopping_add" and options["history"]:
+            turn.reads.remember_shopping(turn.key,turn.read_token,ShoppingAnchor(match.rule,turn.fingerprint))
+        return result
+    if local.kind=="shopping_implicit":
+        possible=[r for r in rules if r.operation=="shopping_add" and r.commands]
+        if len(possible)!=1 or not await allowed(hass,context,possible[0],options,device_command=True):
+            return _result("policy_denied")
+        value=implicit_items(text)
+        if not await model_agrees(provider,text,value):
+            return _result("no_match")
+        rule=possible[0]
+        match=device_commands.Match(rule,value,rule.commands[0],text,shopping_origin="implicit")
+        pending[turn.key]=(time.monotonic()+45,match,None)
+        direction=await _device(hass,entry,context,options,match)
+        return {**direction,"decision":"confirmation_required"}
     if local.kind=="shopping_clarify":
         return _result("no_candidates")
     if local.kind=="clarify_room":

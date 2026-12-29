@@ -17,7 +17,7 @@ from .light_pilot import command as light_command
 from .light_regular import active_policy, resolve_label
 from .light_settings import canonical, effect_name
 from .semantic_contract import Target
-from .shopping_intent import list_only, reporting_only
+from .shopping_intent import ShoppingAnchor, followup_items, implicit_items, list_only, reporting_only
 from .utterance_intent import action_form, non_executable
 from .semantic_query import candidate as semantic_candidate, is_setpoint_read, missing_scope, refine_parsed_room, review_focus
 
@@ -50,7 +50,7 @@ class LightingRoute:
 @dataclass(frozen=True)
 class LocalPlan:
     kind: Literal["device","clarify_room","clarify_aggregation","orphaned_followup","rule_history","denied",
-                  "dynamic_history","measurement","measurement_scope_review","shopping_clarify","exact_read","hybrid","legacy"]
+                  "dynamic_history","measurement","measurement_scope_review","shopping_clarify","shopping_implicit","exact_read","hybrid","legacy"]
     history: HistoryRequest | HistoricalMeasurement | None = None
     measurement: Request | None = None
     semantic_measurement: bool = False
@@ -66,6 +66,11 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     legacy_exact=exact_read(text,configured_enabled) if strict_catalog else None
     device_candidates=(device_commands.candidates(text,configured)
                        if strict_catalog and not options["allow_control"] and not non_executable(text) else ())
+    if (strict_catalog and options["history"] and not device_candidates and not legacy_exact
+            and isinstance(anchor,ShoppingAnchor) and configured_enabled.get(anchor.rule.id)==anchor.rule
+            and (value:=followup_items(text)) is not None):
+        device_candidates=(device_commands.Match(anchor.rule,value,anchor.rule.commands[0],text,
+                                                 shopping_origin="followup"),)
     if strict_catalog and list_only(text):
         device_candidates=tuple(d for d in device_candidates if d.rule.operation in
                                 device_commands.SHOPPING_OPS | {"shopping_status"})
@@ -120,7 +125,8 @@ def route_lighting(hass,options,text,routing,*,user_id,session_id,light_anchor=N
     strict_catalog,device_candidates,legacy_exact,module_configured=(
         routing.strict_catalog,routing.device_candidates,routing.legacy_exact,routing.module_configured)
     decision=confirmation_answer(text)
-    reporting=intent_router.reporting_shape(text) or non_executable(text) or list_only(text)
+    reporting=(intent_router.reporting_shape(text) or non_executable(text) or list_only(text)
+               or implicit_items(text) is not None or followup_items(text) is not None)
     light_request=(light_command(text)
                    if strict_catalog and not device_candidates and not reporting else None)
     non_light=bool(strict_catalog and not device_candidates
@@ -167,6 +173,10 @@ def plan_local(hass,text,routing,rules,now):
     """Choose the non-light route in exactly the conversation's dispatch order."""
     if routing.device_candidates:
         return LocalPlan("device")
+    if routing.strict_catalog and not routing.legacy_exact and implicit_items(text) is not None:
+        return LocalPlan("shopping_implicit")
+    if routing.strict_catalog and not routing.legacy_exact and followup_items(text) is not None:
+        return LocalPlan("shopping_clarify")
     if routing.strict_catalog and list_only(text) and not routing.legacy_exact:
         return LocalPlan("hybrid" if reporting_only(text) else "shopping_clarify")
     if routing.strict_catalog and action_form(text):

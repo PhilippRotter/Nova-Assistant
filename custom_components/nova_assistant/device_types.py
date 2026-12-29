@@ -1,5 +1,6 @@
 """Capabilities and typed values for explicitly scoped individual devices."""
 import asyncio
+from dataclasses import dataclass
 from datetime import time
 from decimal import Decimal
 from math import isfinite
@@ -126,6 +127,20 @@ async def shopping_items(hass, context, eid, *, status="needs_action"):
     return tuple((uid,summary) for uid,(summary,_) in rows.items())
 
 
+@dataclass(frozen=True)
+class ExistingItem:
+    uid: str
+    summary: str
+    requested: str
+    single: bool
+
+
+class ShoppingDuplicate(ApprovalError):
+    def __init__(self, item):
+        super().__init__("Shopping item already open")
+        self.item=item
+
+
 async def shopping_review(hass,context,eid,state,operation,value):
     feature=shopping_feature(operation)
     if not has_feature(state,feature):
@@ -136,18 +151,21 @@ async def shopping_review(hass,context,eid,state,operation,value):
     key=article_key if operation=="shopping_add" else item_key
     for name in items(value):
         ids=[uid for uid,summary in open_items if key(summary)==key(name)]
-        if (operation=="shopping_add" and ids) or (operation!="shopping_add" and len(ids)!=1):
-            raise ApprovalError("Shopping item already open or not unique")
+        if len(ids)>1 or (operation!="shopping_add" and len(ids)!=1):
+            raise ApprovalError("Shopping item not unique")
         if ids and any(uid!=ids[0] and summary==ids[0] for uid,summary,_ in rows):
             # HA accepts a summary as well as a UID and returns the first match.
             raise ApprovalError("Another item summary shadows the confirmed identity")
+        if operation=="shopping_add" and ids:
+            existing=next(summary for uid,summary in open_items if uid==ids[0])
+            raise ShoppingDuplicate(ExistingItem(ids[0],existing,name,len(items(value))==1))
         matched.append(ids[0] if ids else None)
     if operation=="shopping_add":
         return None
     return matched[0] if len(matched)==1 else tuple(matched)
 
 
-async def execute_shopping(hass, context, rule, reviewed, options, language):
+async def execute_shopping(hass, context, rule, reviewed, options, language, *, current_turn=lambda:True):
     """Dispatch each confirmed entry once and report verified partial progress."""
     from homeassistant.exceptions import HomeAssistantError
     from .executor import allowed, msg
@@ -165,7 +183,8 @@ async def execute_shopping(hass, context, rule, reviewed, options, language):
             uid=await shopping_review(hass,context,eid,state,op,name)
             expected=None if op=="shopping_add" else confirmed[i]
             if (uid!=expected or hass.states.get(eid) is not state
-                    or not has_feature(state,shopping_feature(op)) or not await allowed(hass,context,rule,options,device_command=True)):
+                    or not has_feature(state,shopping_feature(op)) or not await allowed(hass,context,rule,options,device_command=True)
+                    or not current_turn()):
                 break
             if op=="shopping_add":
                 service,data="add_item",{"item":name}
@@ -192,6 +211,39 @@ async def execute_shopping(hass, context, rule, reviewed, options, language):
         except (ApprovalError,TimeoutError,HomeAssistantError):
             break
     if verified==len(names):
-        return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified.")
-    return rule.label+": "+msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
+        return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified."),"success"
+    answer=rule.label+": "+msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
                               f"{verified} of {len(names)} verified. Remaining changes not verified.")
+    return answer,"partial_success" if verified else "unverified"
+
+
+async def update_shopping_quantity(hass,context,rule,existing,value,options,current_turn):
+    """Apply a previously chosen quantity using the same native update capability."""
+    from homeassistant.exceptions import HomeAssistantError
+    from .executor import allowed
+
+    eid=rule.entities[0]
+    state=hass.states.get(eid)
+    if not state or not has_feature(state,shopping_feature("shopping_complete")):
+        raise ApprovalError("Shopping quantity update unavailable")
+    if not await allowed(hass,context,rule,options,device_command=True):
+        raise ApprovalError("Shopping update permission changed")
+    try:
+        rows=await shopping_items(hass,context,eid,status=None)
+        same_product=[(uid,name,status) for uid,name,status in rows
+                      if status=="needs_action" and article_key(name)==article_key(existing.summary)]
+        if (same_product!=[(existing.uid,existing.summary,"needs_action")]
+                or any(uid!=existing.uid and name==existing.uid for uid,name,_ in rows)
+                or not await allowed(hass,context,rule,options,device_command=True)
+                or not current_turn() or hass.states.get(eid) is not state
+                or not has_feature(state,shopping_feature("shopping_complete"))):
+            raise ApprovalError("The shopping entry changed")
+        async with asyncio.timeout(5):
+            await hass.services.async_call("todo","update_item",{"entity_id":eid,"item":existing.uid,
+                                            "rename":value},blocking=True,context=context)
+        if not await allowed(hass,context,rule,options,device_command=True):
+            return False
+        return any(uid==existing.uid and item_key(name)==item_key(value)
+                   for uid,name in await shopping_items(hass,context,eid))
+    except (TimeoutError,HomeAssistantError):
+        return False

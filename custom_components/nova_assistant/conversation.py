@@ -10,7 +10,7 @@ from .core import CONTROL_OPS, Invalid, parse_rules, confirmation_answer, knowle
 from .confirmation import question
 from .context_transition import MeasurementContext, TurnContext, legacy_history
 from .feedback import failure_outcome
-from .executor import eligible, execute, execute_native_device, msg, quality_failure
+from .executor import allowed, eligible, execute, execute_native_device, msg, quality_failure
 from .history_access import read_history
 from homeassistant.util import dt as dt_util
 from .data_quality import QualityError
@@ -24,6 +24,9 @@ from .followups import Clarification, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import measurement_cues, review_focus
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .read_names import has_light_location
+from .device_types import execute_shopping, update_shopping_quantity
+from .shopping_intent import (QuantityChoice, ShoppingAnchor, implicit_items, model_agrees,
+                              quantity_answer, quantity_options)
 from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
 from .light_settings import EffectUnavailable
@@ -79,20 +82,92 @@ class NovaConversation(ConversationEntity):
     @property
     def supported_languages(self):
         return ["de","en"]
+    def _shopping_current(self,key,token):
+        return (self.provider.followups.is_current(key,token) and self.entry.runtime_data is self.provider
+                and not self.provider.light_pilot.arm and not self.provider.light_pilot.running)
+
+    def _remember_shopping(self,key,token,rule,options):
+        if options["history"]:
+            fingerprint=hashlib.sha256(repr(options).encode()).digest()
+            self.provider.followups.remember_shopping(key,token,ShoppingAnchor(rule,fingerprint))
+
+    async def _shopping_update_rule(self,context,options,eid):
+        found=[r for r in parse_rules(options["rules"])
+               if r.operation=="shopping_complete" and r.entities==(eid,) and r.enabled and r.commands]
+        if len(found)==1 and await allowed(self.hass,context,found[0],options,device_command=True):
+            return found[0]
+        return None
+
     async def _scoped_device(self, user_input, options, key, token, match, language):
         if self.provider.light_pilot.arm or self.provider.light_pilot.running:
             raise device_commands.AmbiguousCommand("Another action is armed")
-        reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
-        if not self.provider.followups.is_current(key,token) or self.entry.runtime_data is not self.provider:
+        current=lambda:self._shopping_current(key,token)
+        try:
+            reviewed=await device_commands.review(self.hass,self.entry,user_input.context,options,match)
+        except device_commands.ShoppingDuplicate as err:
+            if not current():
+                raise ApprovalError("Shopping turn changed") from None
+            existing=err.item
+            choices=quantity_options(existing.summary,existing.requested) if existing.single else None
+            if choices and await self._shopping_update_rule(user_input.context,options,match.rule.entities[0]) and current():
+                fingerprint=hashlib.sha256(repr(options).encode()).digest()
+                self.provider.pending.set(key,match.rule,QuantityChoice(match,existing,fingerprint),device_command=True)
+                de,en=(f"Auf der Einkaufsliste steht schon „{existing.summary}“. Soll ich durch „{choices[0]}“ ersetzen oder auf „{choices[1]}“ erhöhen? Sag „ersetzen“ oder „erhöhen“.",
+                       f"The list already has “{existing.summary}”. Replace with “{choices[0]}” or increase to “{choices[1]}”?") if choices[1] else (
+                       f"„{existing.summary}“ steht ohne Menge auf der Liste. Soll ich durch „{choices[0]}“ ersetzen? Sag „ersetzen“.",
+                       f"“{existing.summary}” has no quantity. Say “ersetzen” to replace it with “{choices[0]}”.")
+                return msg(language,de,en),False,"confirmation_required"
+            return msg(language,f"„{existing.summary}“ steht schon auf der Einkaufsliste. Ich habe nichts geändert.",
+                       f"“{existing.summary}” is on the shopping list. I made no changes."),True,"success"
+        if not current():
             raise ApprovalError("Command turn changed")
         if reviewed.reading is not None:
             answer=reviewed.label+": "+msg(language,*reviewed.reading)
             if match.rule.operation in device_commands.DEVICE_PREVIEW_OPS:
                 return msg(language,"Simulation. ","Simulation. ")+answer,False,"simulation"
             return answer,True,"success"
+        if match.rule.operation in {"shopping_add","shopping_complete"} and match.shopping_origin!="implicit":
+            eid=match.rule.entities[0]
+            if eid in self.provider.native_busy:
+                raise ApprovalError("Shopping list is busy")
+            self.provider.native_busy.add(eid)
+            try:
+                answer,outcome=await execute_shopping(self.hass,user_input.context,match.rule,reviewed,options,language,
+                                              current_turn=current)
+            finally:
+                self.provider.native_busy.remove(eid)
+            success=outcome=="success"
+            if success and match.rule.operation=="shopping_add":
+                self._remember_shopping(key,token,match.rule,options)
+            return answer,success,outcome
         answer=question(self.hass,match.rule,match.value,language)
         self.provider.pending.set(key,match.rule,reviewed,device_command=True)
         return answer,False,"confirmation_required"
+
+    async def _apply_shopping_quantity(self,user_input,options,key,token,configured,choice,index,fingerprint):
+        rule=choice.match.rule
+        eid=rule.entities[0]
+        current=lambda:(self._shopping_current(key,token) and options=={**DEFAULTS,**self.entry.data,**self.entry.options})
+        if (choice.fingerprint!=fingerprint or configured.get(rule.id)!=rule or not current()
+                or eid in self.provider.native_busy):
+            raise ApprovalError("Quantity choice expired")
+        self.provider.native_busy.add(eid)
+        try:
+            try:
+                await device_commands.review(self.hass,self.entry,user_input.context,options,choice.match)
+            except device_commands.ShoppingDuplicate as err:
+                if err.item!=choice.existing:
+                    raise ApprovalError("The shopping entry changed") from None
+            else:
+                raise ApprovalError("The shopping entry changed")
+            update=await self._shopping_update_rule(user_input.context,options,eid)
+            values=quantity_options(choice.existing.summary,choice.existing.requested)
+            if update is None or values is None or values[index] is None or not current():
+                raise ApprovalError("Shopping quantity update unavailable")
+            return await update_shopping_quantity(self.hass,user_input.context,update,choice.existing,
+                                                  values[index],options,current)
+        finally:
+            self.provider.native_busy.remove(eid)
 
     async def _async_handle_message(self,user_input:ConversationInput,chat_log:ChatLog)->ConversationResult:
         options={**DEFAULTS,**self.entry.data,**self.entry.options}
@@ -117,6 +192,7 @@ class NovaConversation(ConversationEntity):
             pilot=self.provider.light_pilot
             pilot_seq,pilot_pending=pilot.begin(key)
             pilot_generation=pilot.seq
+            pending=self.provider.pending.pop(key)
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
             now=dt_util.now()
@@ -128,7 +204,6 @@ class NovaConversation(ConversationEntity):
             continuation=routing.continuation
             fixed_history=routing.fixed_history
             timings["eligibility_seconds"]=time.monotonic()-start
-            pending=self.provider.pending.pop(key)
             decision=confirmation_answer(user_input.text)
             if pilot_pending is not None and decision is not True:
                 # A cancel or unrelated owner turn discards the one-shot arm.
@@ -141,7 +216,31 @@ class NovaConversation(ConversationEntity):
             local=None
             if decision is None and not (semantic_rejected or semantic_target is not None or light_request is not None):
                 local=plan_local(self.hass,user_input.text,routing,rules,now)
-            if pilot_pending is not None and decision is not None:
+            quantity_index=quantity_answer(user_input.text)
+            if pending and isinstance(pending[1],QuantityChoice) and (decision is not None or quantity_index is not None):
+                timings["source"]="device_command"
+                if quantity_index is None:
+                    outcome="cancelled"
+                    answer=msg(language,"Keine Menge geändert. Für eine neue Auswahl nenne den Artikel erneut.",
+                               "No quantity changed. Name the item again to make a new choice.")
+                else:
+                    try:
+                        success=await self._apply_shopping_quantity(user_input,options,key,token,
+                            routing.configured_enabled,pending[1],quantity_index,fingerprint)
+                        outcome="success" if success else "unverified"
+                        answer=msg(language,"Mengenänderung bestätigt.","Quantity change verified.") if success else msg(
+                            language,"Mengenänderung nicht bestätigt.","Quantity change not verified.")
+                    except ApprovalError:
+                        outcome="policy_rejected"
+                        answer=msg(language,"Der Eintrag oder die Freigabe hat sich geändert. Keine Menge geändert.",
+                                   "The item or permission changed. No quantity changed.")
+            elif (pending and pending[0].operation=="shopping_remove" and decision is None
+                    and local is not None and (local.kind.startswith("shopping_") or
+                    any(m.rule.operation in device_commands.SHOPPING_OPS for m in device_candidates))):
+                outcome="cancelled"
+                answer=msg(language,"Die offene Löschfrage wurde abgebrochen. Bitte wiederhole den neuen Einkaufsauftrag.",
+                           "The pending deletion was cancelled. Repeat the new shopping request.")
+            elif pilot_pending is not None and decision is not None:
                 timings["source"]="light_pilot"
                 if not decision:
                     outcome="cancelled"
@@ -252,6 +351,7 @@ class NovaConversation(ConversationEntity):
                     answer=msg(language,"Abgebrochen.","Cancelled.")
                 else:
                     previous,value=pending
+                    shopping_outcome=None
                     if isinstance(value,device_commands.Review):
                         timings["source"]="device_command"
                         plan=[(previous.id,value.value)]
@@ -263,7 +363,7 @@ class NovaConversation(ConversationEntity):
                         busy.add(eid)
                         try:
                             try:
-                                match=device_commands.Match(previous,value.value,value.template,value.spoken)
+                                match=device_commands.Match(previous,value.value,value.template,value.spoken,shopping_origin=value.shopping_origin)
                                 if (previous.operation in device_commands.DEVICE_PREVIEW_OPS
                                         or routing.configured_enabled.get(previous.id)!=previous):
                                     raise ApprovalError("Command changed")
@@ -274,8 +374,11 @@ class NovaConversation(ConversationEntity):
                             except ApprovalError:
                                 raise Invalid("Confirmed target changed or is no longer allowed") from None
                             if previous.operation in device_commands.SHOPPING_OPS:
-                                from .device_types import execute_shopping
-                                answer=await execute_shopping(self.hass,user_input.context,previous,current,options,language)
+                                answer,shopping_outcome=await execute_shopping(
+                                    self.hass,user_input.context,previous,current,options,language,
+                                    current_turn=lambda:self._shopping_current(key,token))
+                                if previous.operation=="shopping_add" and shopping_outcome=="success":
+                                    self._remember_shopping(key,token,previous,options)
                             else:
                                 answer=await execute_native_device(self.hass,user_input.context,previous,value.value,language,
                                                                    already_satisfied=True)
@@ -288,8 +391,12 @@ class NovaConversation(ConversationEntity):
                         stage="execution"
                         answer=await execute(self.hass,user_input.context,previous,value,options,user_input.text,language,
                                              confirmed=True,quality_details=quality_details)
-                    success="nicht bestätigt" not in answer and "not verified" not in answer
-                    outcome="success" if success else "unverified"
+                    if shopping_outcome is None:
+                        success="nicht bestätigt" not in answer and "not verified" not in answer
+                        outcome="success" if success else "unverified"
+                    else:
+                        success=shopping_outcome=="success"
+                        outcome=shopping_outcome
             elif local.kind=="device":
                 timings.update(source="device_command",routing_seconds=0)
                 try:
@@ -305,6 +412,23 @@ class NovaConversation(ConversationEntity):
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")
+            elif local.kind=="shopping_implicit":
+                timings["source"]="hybrid_intent"
+                proposed=[r for r in configured if r.operation=="shopping_add" and r.commands]
+                if len(proposed)==1 and await allowed(self.hass,user_input.context,proposed[0],options,device_command=True):
+                    value=implicit_items(user_input.text)
+                    started=time.monotonic()
+                    try:
+                        if await model_agrees(self.provider,user_input.text,value) and self._shopping_current(key,token):
+                            rule=proposed[0]
+                            match=device_commands.Match(rule,value,rule.commands[0],user_input.text,shopping_origin="implicit")
+                            plan=[(rule.id,value)]
+                            answer,success,outcome=await self._scoped_device(user_input,options,key,token,match,language)
+                    except ApprovalError:
+                        outcome="policy_rejected"
+                    finally:
+                        timings["routing_seconds"]=time.monotonic()-started
+                        add_model_timings(timings,self.provider)
             elif local.kind=="shopping_clarify":
                 timings["source"]="clarification"
                 answer=msg(language,"Welchen Artikel und welche Aktion meinst du? Bitte nenne eine freigegebene Aktion für diese Einkaufsliste.",

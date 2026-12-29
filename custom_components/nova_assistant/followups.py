@@ -233,3 +233,8 @@ class Followups:
         item=self.items.get(key)
         if token is not None and item is not None and item[1] is token and measurement in ROOM_MEASUREMENTS:
             self.items[key]=(self.clock()+TTL,token,Clarification(measurement,fingerprint))
+
+
+    def remember_shopping(self,key,token,anchor):
+        if self.is_current(key,token):
+            self.items[key]=(self.clock()+45,token,anchor)
