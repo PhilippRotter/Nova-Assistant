@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.59 – Einkaufsliste im Gespräch
+
+- Nova liest die bestehende Home-Assistant-Einkaufsliste vor, fügt ausdrücklich genannte Artikel direkt hinzu und hakt eindeutige offene Einträge ab. Endgültiges Entfernen erfordert eine konkrete einmalige Bestätigung und eine konfigurierte Löschregel.
+- Eine indirekt formulierte Einkaufsabsicht kann zu einer Rückfrage führen. Folgesätze ergänzen Artikel innerhalb des kurzzeitig gebundenen Einkaufskontexts. Regeln, Nutzerberechtigungen und Registry-Bindungen werden weiter geprüft.
+- Doppelte Einträge werden vermieden. Mengen lassen sich erst nach ausdrücklicher Wahl und erneuter Prüfung ändern. Teilfehler werden ausgewiesen. [Einkaufsliste und Testgrenzen](docs/EINKAUFSLISTE_DE.md).
+
 ## 0.1.58 – Präzisere Messfragen und getrennte Aktionsabsicht
 
 - Messfragen nutzen Raum, Gerät und Messgröße zur Zielbindung. Gleichnamige Quellen und unklare Ortsbezüge führen weiterhin zur Rückfrage.
