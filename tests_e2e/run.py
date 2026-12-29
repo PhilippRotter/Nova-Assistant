@@ -209,6 +209,19 @@ template:
                                 command_id+=1
                                 await ws.send_json({"id":command_id,"type":"nova_assistant/"+kind,**data})
                                 return await ws.receive_json()
+                            current_rules=await command("get")
+                            padded_rules=rules+[
+                                {"id":f"capacity_{index}","label":f"CI capacity {index}","operation":"read",
+                                 "entities":["sensor.nova_test_power"],"enabled":False}
+                                for index in range(63-len(rules))
+                            ]
+                            expanded=await command("save",rules=padded_rules,
+                                expected_rules_sha256=current_rules["result"]["rules_sha256"])
+                            assert expanded["success"],expanded
+                            expanded_readback=await command("get")
+                            assert expanded_readback["result"]["options"]["rules"]==padded_rules,expanded_readback
+                            assert (await command("save",rules=rules,
+                                expected_rules_sha256=expanded["result"]["rules_sha256"]))["success"]
                             draft={"schema":"nova.phase3.approval_draft.v1","status":"draft_not_active","default_permission":"none",
                                    "entity_permissions":{light:{"area":"test_area","permission":"control"}}}
                             empty=await command("approval_draft_get")

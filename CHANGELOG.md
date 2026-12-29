@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.60 – Platz für die Einkaufslisten-Regeln
+
+- Der gespeicherte Nova-Regelkatalog fasst bis zu 120 Einträge. Drei gezielte Einkaufslisten-Regeln können zu 60 bereits konfigurierten Regeln hinzukommen. Die vorhandenen Berechtigungen und Registry-Bindungen werden weiter geprüft.
+- Die Einkaufsliste kann im Kontext eines aktiven Home-Assistant-Nutzers mit passenden Listenrechten bedient werden. Die Regeln speichert weiterhin ein Administrator. [Einkaufslisten-Beispiel für Assist](docs/EINKAUFSLISTE_DE.md).
+
 ## 0.1.59 – Einkaufsliste im Gespräch
 
 - Nova liest die bestehende Home-Assistant-Einkaufsliste vor, fügt ausdrücklich genannte Artikel direkt hinzu und hakt eindeutige offene Einträge ab. Endgültiges Entfernen erfordert eine konkrete einmalige Bestätigung und eine konfigurierte Löschregel.

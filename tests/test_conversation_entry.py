@@ -708,6 +708,80 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.add_rule(eid,"shopping_complete","Erledige {text} auf Beispielliste")
         return eid
 
+    async def test_shopping_rules_after_sixty_entries_use_non_admin_assist_context(self):
+        core=import_module(package.__name__+".core")
+        eid=self.shopping_extended_fixture()
+        tablet=NS(id="fixture-assist-user",is_active=True,is_admin=False,system_generated=False,
+                  permissions=NS(check_entity=lambda entity,policy: (entity,policy) not in self.denied))
+        system=NS(id="fixture-generated-user",is_active=True,is_admin=False,system_generated=True,
+                  permissions=tablet.permissions)
+        people={u.id:u for u in (self.user,tablet,system)}
+        self.hass.auth.async_get_user.side_effect=people.get
+        operations={"shopping_add","shopping_complete","shopping_remove"}
+        original=[r for r in self.options["rules"] if r.get("operation") not in operations]
+        existing=original+[
+            dict(id=f"fixture_read_{i}",label=f"Fixture reading {i}",operation="read",entities=[self.temp])
+            for i in range(60-len(original))
+        ]
+        shopping=[{**r,"users":[tablet.id]} for r in self.options["rules"] if r.get("operation") in operations]
+        self.options["rules"]=existing+shopping
+        self.assertFalse(self.options["allow_control"])
+        parsed=core.parse_rules(self.options["rules"])
+        self.assertEqual(len(parsed),63)
+        self.assertEqual(parsed[:60],core.parse_rules(existing))
+        self.assertEqual({r.operation for r in parsed[60:]},operations)
+        fillers=[dict(existing[-1],id=f"fixture_capacity_{i}") for i in range(58)]
+        self.assertEqual(len(core.parse_rules(self.options["rules"]+fillers[:57])),120)
+        with self.assertRaisesRegex(core.Invalid,"at most 120 entries"):
+            core.parse_rules(self.options["rules"]+fillers)
+
+        add="Schreib Äpfel auf die Einkaufsliste."
+        for uid in (None,self.user.id,system.id):
+            with self.subTest(uid=uid):
+                self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=uid))
+        self.native.assert_not_called()
+        for denied_policy in ("read","control"):
+            self.denied.add((eid,denied_policy))
+            self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=tablet.id))
+            self.native.assert_not_called()
+            self.denied.clear()
+
+        self.assertIn("bestätigt",await self.say(add,user_id=tablet.id))
+        self.assertIn("bestätigt",await self.say("Hak Äpfel auf der Einkaufsliste ab.",user_id=tablet.id))
+        self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.",user_id=tablet.id)).startswith("Soll ich"))
+        self.assertIn("keine offene",await self.say("Ja",user_id=self.user.id))
+        self.assertIn("keine offene",await self.say("Ja",session="another",user_id=tablet.id))
+        self.assertIn("bestätigt",await self.say("Ja",user_id=tablet.id))
+        self.assertIn("keine offene",await self.say("Ja",user_id=tablet.id))
+        self.assertEqual([(c.args[1],c.args[2]["entity_id"],c.kwargs["context"].user_id)
+                          for c in self.native.await_args_list if c.args[1]!="get_items"],
+                         [(op,eid,tablet.id) for op in ("add_item","update_item","remove_item")])
+
+        self.native.reset_mock()
+        self.rows[eid].unique_id="fixture-replaced-list"
+        self.assertNotIn("Zielzustand bestätigt",await self.say("Schreib Reis auf die Einkaufsliste.",user_id=tablet.id))
+        self.native.assert_not_called()
+
+    async def test_hybrid_prompt_for_status_is_unchanged_with_120_rules(self):
+        existing=list(self.options["rules"])
+        filler=[
+            dict(id=f"fixture_read_{index}",label=f"Other fixture reading {index}",operation="read",entities=[self.temp])
+            for index in range(120-len(existing))
+        ]
+        text="Kannst du mir sagen, ob die Beispielsteckdose eingeschaltet ist?"
+        requests=[]
+        self.semantic_choice("switch_status")
+        for count in (60,120):
+            self.options["rules"]=existing+filler[:count-len(existing)]
+            self.provider._read_cache.clear()
+            self.provider._chat.reset_mock()
+            self.assertIn("Ausgeschaltet",await self.say(text))
+            self.provider._chat.assert_awaited_once()
+            _,messages,schema=self.provider._chat.await_args.args
+            self.assertEqual(schema["properties"]["choice"]["enum"],["unknown","1"])
+            requests.append((messages,schema))
+        self.assertEqual(requests[0],requests[1])
+
     async def test_shopping_add_read_and_complete_use_one_confirmed_uid(self):
         eid=self.shopping_fixture()
         self.assertIn("Offene Einkäufe: 0",await self.say("Wie viele Einkäufe sind auf Beispielliste offen?"))

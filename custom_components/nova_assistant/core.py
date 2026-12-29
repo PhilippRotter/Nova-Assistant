@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from .data_quality import Quality, QualityError, parse_quality, quality_entities, UNITS
 from .history_query import HistoryPhrase, parse_phrases, parse_topics, words, match_history
 
-MAX_RULES = 60
+MAX_RULES = 120
 MAX_SOURCES = 5
 MODULES = frozenset({"energy", "heating", "vehicle", "lighting", "media", "daily", "security", "aquarium", "system"})
 MODULE_READ_OPS = frozenset({"read", "sum", "balance", "forecast", "list", "events", "frigate_events"})
@@ -120,7 +120,7 @@ def bounded_text(value, limit, required=False):
 
 def parse_rules(raw):
     if not isinstance(raw, list) or len(raw) > MAX_RULES:
-        raise Invalid("Rules must be a list of at most 60 entries")
+        raise Invalid(f"Rules must be a list of at most {MAX_RULES} entries")
     try:
         raw,origins=compile_profiles(raw)
     except ValueError as err:
