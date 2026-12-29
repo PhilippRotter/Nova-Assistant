@@ -1803,6 +1803,166 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.native.assert_not_called()
         self.assertEqual(self.items,[])
 
+    async def test_phase6_semantic_reading_binds_measurement_location_and_permission(self):
+        import sys
+        helpers=sys.modules["homeassistant.helpers"]
+        rooms=[NS(id="fixture",name="Beispielraum",aliases=()),
+               NS(id="fixture-outside",name="Musterhof",aliases=("Außen",))]
+        helpers.area_registry.async_get=lambda _:NS(
+            async_list_areas=lambda:rooms,async_get_area=lambda key:next((r for r in rooms if r.id==key),None))
+        binding=import_module(package.__name__+".approval_activation").binding
+        humidity="sensor.fixture_hygrometer"
+        outdoors="sensor.fixture_courtyard"
+        self.add_scoped_fixture(humidity,"Musterhygrometer","demo","52",
+                                {"device_class":"humidity","unit_of_measurement":"%"},permission="read",guard="")
+        self.add_scoped_fixture(outdoors,"Hofmessgerät","demo","7",
+                                {"device_class":"temperature","unit_of_measurement":"°C"},permission="read",guard="")
+        self.rows[outdoors].area_id="fixture-outside"
+        self.options["approval_catalog"]["entity_permissions"][outdoors]["area"]="fixture-outside"
+        self.options["approval_registry_bindings"][outdoors]=binding(self.hass,outdoors)
+        model=AsyncMock(return_value=True)
+        self.provider.classify_measurement=model
+        variants=[
+            ("Beispielraum: aktuelle Gradzahl bitte.","temperature",self.temp,"21,4 °C"),
+            ("Mich interessiert der Temperaturwert im Beispielraum.","temperature",self.temp,"21,4 °C"),
+            ("Beispielraum: der Feuchtewert gerade.","humidity",humidity,"52,0 %"),
+            ("Mich interessiert die Temperatur unter freiem Himmel.","temperature",outdoors,"7,0 °C"),
+        ]
+        for text,kind,_,answer in variants:
+            with self.subTest(text=text):
+                self.assertIn(answer,await self.say(text))
+                model.assert_awaited_with(text,kind)
+        self.assertEqual(model.await_count,4)
+        model.reset_mock()
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        core=import_module(package.__name__+".core")
+        rules=core.parse_rules(self.options["rules"])
+        preview=Ollama(None,self.options)
+        preview.classify_measurement=AsyncMock(return_value=True)
+        request=[dict(text=text,expected=dict(decision="proposal",operation="measure_"+kind,
+                     targets=[target],value=None,period=None)) for text,kind,target,_ in variants]
+        result=await benchmark.run(self.hass,preview,NS(user_id=self.user.id),self.options,rules,request)
+        self.assertEqual(result["correct"],4)
+        self.assertIn("In welchem Raum?",await self.say("Ich hätte gern den aktuellen Temperaturwert.","room-follow"))
+        self.assertIn("21,4 °C",await self.say("Im Beispielraum","room-follow"))
+        for phrase in ("Temperatur im Beispielraum und am Musterhof?",
+                       "Ist es im Beispielraum wärmer geworden?",
+                       "Welche Temperatur hat der unbekannte Fühler im Beispielraum?"):
+            with self.subTest(phrase=phrase):
+                self.assertNotIn("21,4 °C",await self.say(phrase))
+        model.assert_not_called()
+        self.denied.add((self.temp,"read"))
+        self.assertNotIn("21,4 °C",await self.say(variants[0][0]))
+        model.assert_not_called()
+        preview.classify_measurement.reset_mock()
+        denied=[dict(text=variants[0][0],expected=dict(decision="policy_denied",operation=None,
+                     targets=[],value=None,period=None))]
+        denied_result=await benchmark.run(self.hass,preview,NS(user_id=self.user.id),self.options,rules,denied)
+        self.assertEqual(denied_result["correct"],1)
+        preview.classify_measurement.assert_not_called()
+        self.denied.clear()
+        async def revoke(_text,_kind):
+            self.denied.add((self.temp,"read"))
+            return True
+        model.side_effect=revoke
+        self.assertNotIn("21,4 °C",await self.say(variants[0][0]))
+        model.assert_awaited_once()
+        self.denied.clear()
+        replacement="sensor.fixture_replaceable"
+        self.add_scoped_fixture(replacement,"Musterersatz","demo","71",
+                                {"device_class":"temperature","unit_of_measurement":"%"},permission="read",guard="")
+        async def swap_sources(_text,_kind):
+            self.states[humidity].attributes["device_class"]="temperature"
+            self.states[replacement].attributes["device_class"]="humidity"
+            return True
+        model.reset_mock(side_effect=True)
+        model.side_effect=swap_sources
+        self.assertNotIn("71,0 %",await self.say(variants[2][0]))
+        model.assert_awaited_once()
+        self.native.assert_not_called()
+
+    async def test_phase6_media_directives_never_fall_through_to_read_candidates(self):
+        import sys
+        self.add_rule(self.player,"read","Der Freigabestatus des Beispielradios?",aliases=["Wiedergabe am Beispielradio"])
+        phrases=("Spiele das nächste Stück auf Beispielradio.",
+                 "Lass Beispielradio weiterspielen.",
+                 "Beispielradio, Wiedergabe fortsetzen.",
+                 "Kannst du bei Beispielradio einen Titel überspringen?",
+                 "Spiel Beispielradio nicht weiter.",
+                 "Wenn ich sage: Spiele den nächsten Titel auf Beispielradio.")
+        for phrase in phrases:
+            with self.subTest(phrase=phrase):
+                speech=await self.say(phrase)
+                self.assertNotIn("Pausiert",speech)
+                self.assertIn("keine offene",await self.say("Ja"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        core=import_module(package.__name__+".core")
+        provider=Ollama(None,self.options)
+        provider._chat=AsyncMock(side_effect=AssertionError("No model for rejected media directives"))
+        cases=[dict(text=text,expected=dict(decision="no_candidates",operation=None,targets=[],value=None,period=None))
+               for text in phrases]
+        result=await benchmark.run(self.hass,provider,NS(user_id=self.user.id),self.options,
+                                   core.parse_rules(self.options["rules"]),cases)
+        self.assertEqual(result["correct"],len(phrases))
+        provider._chat.assert_not_called()
+        self.semantic_choice("media_status")
+        self.assertIn("Pausiert",await self.say("Weißt du, ob Beispielradio gerade spielt?"))
+        self.native.assert_not_called()
+        self.assertIn("Simulation",await self.say("Setze Beispielradio fort"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_phase6_type_noun_groups_with_explicit_device_without_hiding_conflicts(self):
+        target="media_player.fixture_named_display"
+        generic="media_player.fixture_generic_display"
+        self.add_scoped_fixture(target,"Musterkino","cast","playing",{"device_class":"tv"},
+                                permission="read",guard="")
+        self.add_scoped_fixture(generic,"Fernseher","cast","off",{"device_class":"tv"},
+                                permission="read",guard="")
+        self.semantic_choice("tv_status")
+        for text in ("Läuft der Fernseher Musterkino?", "Ist Musterkino Fernseher im Beispielraum an?"):
+            self.assertIn("Musterkino: Spielt.",await self.say(text))
+        self.provider._chat.reset_mock()
+        for text in ("Ist der Fernseher an und Musterkino auch?",
+                     "Ist der Fernseher Musterkino im Fremdlabor an?"):
+            self.assertNotIn("Musterkino: Spielt.",await self.say(text))
+        self.add_scoped_fixture("media_player.fixture_duplicate","Musterkino","cast","off",{"device_class":"tv"},
+                                permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("media_player.fixture_duplicate")
+        self.assertIn("Welchen Fernseher",await self.say("Läuft der Fernseher Musterkino?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_phase6_metric_kind_disambiguates_same_spoken_name_only(self):
+        power="sensor.fixture_display_meter"
+        battery="sensor.fixture_display_battery"
+        meter="Musterterminal"
+        self.add_scoped_fixture(power,meter,"demo","18",{"device_class":"power","unit_of_measurement":"W"},
+                                permission="read",guard="")
+        self.add_scoped_fixture(battery,meter,"demo","73",{"device_class":"battery","unit_of_measurement":"%"},
+                                permission="read",guard="")
+        self.add_scoped_fixture("device_tracker.fixture_display_tracker",meter,"demo","home",{},
+                                permission="read",guard="")
+        self.options["rules"].extend([
+            dict(id="fixture_power",label="Wirkleistung am Musterterminal",operation="read",entities=[power],unit="W"),
+            dict(id="fixture_battery",label="Akkustand am Musterterminal",operation="read",entities=[battery],unit="%"),
+        ])
+        self.semantic_choice("read")
+        self.assertIn("18",await self.say("Welche Leistung zieht Musterterminal gerade?"))
+        self.assertIn("73",await self.say("Wie viel Akku hat Musterterminal noch?"))
+        self.provider._chat.reset_mock()
+        self.assertNotIn("18",await self.say("Welche Leistung ziehen Musterterminal und Beispielsteckdose?"))
+        self.add_scoped_fixture("sensor.fixture_second_power",meter,"demo","90",
+                                {"device_class":"power","unit_of_measurement":"W"},permission="read",guard="")
+        self.options["approval_catalog"]["entity_permissions"].pop("sensor.fixture_second_power")
+        self.assertNotIn("18",await self.say("Wie viele Watt meldet Musterterminal?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
     async def test_phase6_planner_separates_collisions_denials_and_linguistic_misses(self):
         router=import_module(package.__name__+".intent_router")
         core=import_module(package.__name__+".core")

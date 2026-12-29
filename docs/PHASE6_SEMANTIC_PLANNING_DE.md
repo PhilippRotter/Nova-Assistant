@@ -27,6 +27,16 @@ Die Modellwahl bleibt auf lokal gebundene Kandidaten beschränkt. Ohne Zielnachw
 
 Die Grounding-Matrix spielt 38 synthetische Fälle über den Konversationsagenten und den Dry-Run ab. Sie prüft vier unabhängige Formen der Lampenzielangabe, die Abgrenzung fremder Spot-Regeln und Telemetrie, Raum- und Namenskonflikte sowie sichere Schaltvorschauen. Ein zusätzlicher Fall weist eine ungültige Modelloption zurück. Explizite unbekannte Raumzusätze werden auch bei einem erkannten Lichtziel zurückgewiesen. Eine Thermostat-Modusfrage bietet bei eindeutigem Ziel keinen Isttemperatur-Kandidaten an. Modellantworten stammen aus Fixtures.
 
+### Typisierte Lesefragen und Aktionsabsicht
+
+Die lokale Planung erkennt Begriffe für einfache Ist-Messungen unabhängig von ihrer Position im Satz. Ein eindeutiger Registry-Raum oder dessen vorhandener Außenalias bindet die Messung. Die vorhandene Prüfung bestimmt die Messquelle. Bei einem fehlenden Raum kann Nova gezielt nachfragen. Abweichende Zeiträume, Vergleiche, zusätzliche Namen und mehrere Messgrößen werden nicht als einfache Ist-Messung interpretiert. Modellgestützte Ist-Abfragen prüfen die Freigabe der Quelle vor der Modellwahl und dieselbe Bindung erneut vor dem Lesen.
+
+Bei Statusfragen können eine benachbarte Typbezeichnung und ein exakt erkennbarer Gerätename gemeinsam das Ziel bilden. Eine explizite Raumangabe kann gleiche Namen im passenden Raum unterscheiden. Eine eigene zweite Zielnennung oder zwei tatsächliche gleichartige Ziele bleiben ein Konflikt. Bei einer belegten Messgröße können deckungsgleiche Namensnennungen für andere Messklassen aus der Kandidatenauswahl fallen. Freigaben entscheiden weiterhin erst über die Nutzung des aufgelösten Ziels.
+
+Medienaufforderungen bleiben im Aktionspfad. Wenn dort keine passende freigegebene Vorlage vorhanden ist, fällt die Anfrage nicht auf eine Leseaktion zurück. Eine ausdrückliche Lautstärkefrage erreicht nur die entsprechende bereits freigegebene Mess- oder Statusvorlage. Bestätigung, Gruppen- und Registry-Prüfung gelten unverändert.
+
+Die nächste unabhängige Abnahme protokolliert neben Routing-Erfolg einen Beleg für Ziel, Operation, Zeitraum und Antwortwert. Eine Diagnose mit Erfolg reicht dafür nicht aus. Der Dry-Run dient zur Prüfung der Planbindung. Die getrennte Live-Abnahme prüft die Antwort aus dem tatsächlichen Konversationseinstieg. Bereits eingefrorene Fälle werden nicht für die Feinabstimmung wiederverwendet.
+
 ## Lokal messen
 
 Der admin-gebundene WebSocket-Endpunkt **nova_assistant/planning_benchmark** nimmt je Aufruf 1–20 Fälle unter **cases** entgegen. Jeder Fall besteht aus **text** und **expected** mit den Feldern **decision**, **operation**, **targets**, **value** und **period**. Ein Treffer hat **decision: proposal**. Bei einem Negativfall enthält **decision** etwa **collision**, **policy_denied**, **unavailable**, **no_candidates** oder **no_match**. Dazu kommen eine leere Zielliste und drei Nullwerte für Operation, Wert und Zeitraum. Ziel-IDs werden ausschließlich in der lokalen Admin-Schnittstelle verglichen.

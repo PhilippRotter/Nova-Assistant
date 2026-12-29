@@ -17,7 +17,8 @@ from .data_quality import QualityError
 from .knowledge import answer_knowledge
 from .approvals import ApprovalError, parse_catalog
 from .dynamic_query import UNITS
-from .dynamic_access import read_dynamic, read_dynamic_history, resolve_target, fixed_read_request
+from .dynamic_access import (confirm_semantic_measurement, fixed_read_request, read_dynamic,
+                             read_dynamic_history, resolve_target)
 from .dynamic_history import HistoricalMeasurement
 from .followups import Clarification, ROOM_MEASUREMENTS, Anchor
 from .semantic_query import measurement_cues
@@ -399,18 +400,23 @@ class NovaConversation(ConversationEntity):
                 timings["source"]="followup_read" if continuation else "dynamic_read"
                 timings["routing_seconds"]=0
                 try:
+                    expected_entity=None
                     if local.semantic_measurement:
                         stage="routing"
                         started=time.monotonic()
                         try:
-                            if not await self.provider.classify_measurement(user_input.text,request.measurement):
+                            expected_entity=await confirm_semantic_measurement(
+                                self.hass,self.entry,self.provider,user_input.context,user_input.text,
+                                request,options,configured)
+                            if expected_entity is None:
                                 raise ApprovalError("Unresolved measurement request")
                         finally:
                             timings["routing_seconds"]=time.monotonic()-started
                             timings["source"]="semantic_measurement"
                             add_model_timings(timings,self.provider)
                         stage="execution"
-                    result=await read_dynamic(self.hass,self.entry,user_input.context,request,options,configured,language)
+                    result=await read_dynamic(self.hass,self.entry,user_input.context,request,options,configured,language,
+                                              expected_entity=expected_entity)
                     plan=[(result.route,None)]
                     value=f"{result.value:.1f}"
                     if language.startswith("de"):

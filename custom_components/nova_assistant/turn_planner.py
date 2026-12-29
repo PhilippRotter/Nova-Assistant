@@ -17,7 +17,7 @@ from .light_pilot import command as light_command
 from .light_regular import active_policy, resolve_label
 from .light_settings import canonical, effect_name
 from .semantic_contract import Target
-from .semantic_query import candidate as semantic_candidate, is_setpoint_read
+from .semantic_query import candidate as semantic_candidate, is_setpoint_read, missing_scope
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,8 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     legacy_exact=exact_read(text,configured_enabled) if strict_catalog else None
     device_candidates=device_commands.candidates(text,configured) if strict_catalog and not options["allow_control"] else ()
     # Recognized short replies never go through the general router.
-    room_missing=missing_room(text) if strict_catalog and not legacy_exact and scoped_module is None else None
+    room_missing=(missing_room(text) or missing_scope(text)
+                  if strict_catalog and not legacy_exact and scoped_module is None else None)
     continuation=strict_catalog and (is_followup(text)
         or is_aggregation_reply(text)
         or is_room_reply(text)
@@ -155,6 +156,8 @@ def plan_local(hass,text,routing,rules,now):
     """Choose the non-light route in exactly the conversation's dispatch order."""
     if routing.device_candidates:
         return LocalPlan("device")
+    if routing.strict_catalog and intent_router.media_action_shape(text):
+        return LocalPlan("hybrid")
     if routing.room_missing is not None:
         return LocalPlan("clarify_room")
     if routing.period_question is not None:

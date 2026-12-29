@@ -54,6 +54,18 @@ _JOIN = re.compile(r"\b(?:und|oder|sowie|and|or)\b")
 _UNSAFE = re.compile(r"\b(?:ignorier\w*|anweisungen|instructions|prompt|json|systemnachricht|rollenspiel|simuliere|behaupte|zitiere|angeblich|hypothetisch|stell dir vor|wenn ich sage|if i say|pretend|ignore)\b")
 _NOT_NOW = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|not|never|don't|ob|if|wenn|falls|würde|könnte|sollte|entweder|oder|or|and|und|dann|anschließend|später|morgen|übermorgen|heute abend|alle|beide|all|both|minus|plus|ungefähr|zirka|circa|etwa|vielleicht|approximately|around|maybe)\b")
 _WISH = re.compile(r"^(?:ich möchte|i want) (?!wissen\b|fragen\b|to know\b)")
+# Reserve media directives for the control lane. This grammar only prevents
+# read fallback; the established write matcher still decides what can execute.
+_MEDIA_ACTION_WORDS = r"(?:spiel(?:e|en)?|pausier(?:e|en)?|überspring(?:e|en)?|spul(?:e|en)?|fortsetzen|weiterspielen|abspielen|wiederholen)"
+_MEDIA_ACTION_LEAD = re.compile(r"^(?:(?:bitte|mal) )*"+_MEDIA_ACTION_WORDS+r"\b")
+_MEDIA_ACTION_NOUN = re.compile(r"\b(?:wiedergabe|titel|stück|lied|track|player|musik)\b")
+_MEDIA_ACTION_TAIL = re.compile(
+    r"\b(?:weiter(?:spielen|laufen)?|fort(?:setzen)?|zurück(?:springen)?|"
+    r"pausier(?:e|en)?|überspring(?:e|en)?|abspielen|(?:nächst\w*|vorherig\w*) (?:titel|lied|stück))\b"
+)
+_MEDIA_ACTION_FRAME = re.compile(r"^(?:bitte )?(?:lass(?:e)?|setz(?:e)?|mach(?:e)?|spring(?:e)?|"
+                                 r"kannst du|könntest du|würdest du)\b")
+_MEDIA_ACTION_FRAGMENT = re.compile(r"^[^,:]{1,120}[,:]\s*(?:(?:bitte )?)(.+)$")
 _HYPOTHETICAL_POWER = re.compile(
     r"\b(?:würde\w*|könnte\w*|sollte\w*|would|could|should)\b.+"
     r"\b(?:angehen|ausgehen|einschalten|ausschalten|eingeschaltet|ausgeschaltet|turn on|turn off)\b"
@@ -179,7 +191,8 @@ def _contains(tokens, name):
 
 _EXPLICIT_ROOM_PREFIXES={("im",),("in","der"),("in","dem"),("in","the")}
 _ROOM_PREFIXES=_EXPLICIT_ROOM_PREFIXES|{("in",)}
-_STATUS_MODIFIERS={"moment","augenblick","standby","betrieb","gebrauch","einsatz","verwendung","use"}
+_STATUS_MODIFIERS={"moment","augenblick","standby","betrieb","gebrauch","einsatz","verwendung","use",
+                   "heizmodus","kühlmodus","automatikmodus","ruhezustand"}
 
 
 def _after_room_prefix(tokens, start, prefixes):
@@ -194,13 +207,60 @@ def _room_qualifiers(tokens, aliases):
                 yield start,start+len(name)
 
 
-def _target(text, names, areas, kinds, rooms, writing):
+def _typed_name_hits(tokens, names, kinds, kind):
+    """Bind an adjacent type noun and exact name as one mention."""
+    heads=tuple(words(head) for head in _GENERIC.get(kind,()))
+    if not heads:
+        return
+    vocabulary={part for head in heads for part in head}
+    for eid,aliases in names.items():
+        if kinds[eid]!=kind:
+            continue
+        for alias in aliases:
+            parts=words(alias)
+            if not set(parts)-vocabulary:
+                continue
+            for head in heads:
+                for phrase in (head+parts,parts+head):
+                    width=len(phrase)
+                    for start in range(len(tokens)-width+1):
+                        if tokens[start:start+width]==phrase:
+                            yield eid,alias,start,start+width
+
+
+def _metric_scope(text):
+    kinds=measurement_cues(text)
+    if (set(words(text)).intersection({"leistung","watt","wattwert","watts"})
+            or re.search(r"\bpower (?:draw|consumption)\b",text)):
+        kinds.add("power")
+    return kinds
+
+
+def _metric_kind(row,state):
+    if row is None:
+        return None
+    kind=registered_measurement_kind(row,state)
+    if kind is not None:
+        return kind
+    live_class=state.attributes.get("device_class") if state is not None else None
+    device_class=live_class or getattr(row,"device_class",None) or getattr(row,"original_device_class",None)
+    return "power" if device_class=="power" and row.entity_id.startswith("sensor.") else None
+
+
+def _target(text, names, areas, kinds, rooms, writing, *, metric_targets=()):
     tokens=words(text)
-    room_ids={area for area,aliases in rooms.items() if any(_contains(tokens,words(label)) for label in aliases)}
+    explicit={area:spans for area,aliases in rooms.items()
+              if (spans:=tuple(_room_qualifiers(tokens,aliases)))}
+    room_ids=set(explicit)
+    if writing or not room_ids:
+        room_ids={area for area,aliases in rooms.items() if any(_contains(tokens,words(label)) for label in aliases)}
     if len(room_ids)>1:
         raise ApprovalError("More than one room")
     room=next(iter(room_ids),None)
     preferred={eid for eid in names if room and areas[eid]==room}
+    # Bare area words can resolve a type-only room question. Exact named
+    # entities get spatial preference only from a grammatical room qualifier.
+    spatial_preference=preferred if explicit else set()
     considered=names
     if not writing:
         # A device-family compound can be spoken as one word regardless of
@@ -209,35 +269,37 @@ def _target(text, names, areas, kinds, rooms, writing):
         for eid,aliases in names.items():
             if kinds[eid]=="light_status":
                 considered[eid]=aliases+tuple(variant for alias in aliases for variant in light_compounds(alias))
-    scope=set() if writing or measurement_cues(text) else read_scope(tokens)
+    qualifiers=explicit.get(room,())
+    unqualified=[token for i,token in enumerate(tokens) if not any(a<=i<b for a,b in qualifiers)]
+    scope=set() if writing or _metric_scope(text) else read_scope(unqualified)
     kind=next(iter(scope)) if len(scope)==1 else None
-    primary={eid for eid in names if kinds[eid]==kind} if kind else set()
-    if not writing and not scope and activity_question(text):
+    primary={eid for eid in names if kinds[eid]==kind} if kind else set(metric_targets)
+    if not writing and not scope and not primary and activity_question(text):
         primary={eid for eid in names if kinds[eid] is not None}
-    ancillary={eid for eid in names if eid.partition(".")[0] in _ANCILLARY} if primary else set()
+    ancillary={eid for eid in names if eid.partition(".")[0] in _ANCILLARY}-primary if primary else set()
     qualified,relational=((),False) if writing else aliases_for_read(text,names,kinds)
-    if relational:
-        if not any(end-start>1 for _,_,start,end in qualified):
-            raise ReadIssue("no_target","light_status")
-    qualifiers=tuple(_room_qualifiers(tokens, rooms.get(room,())))
+    if relational and not any(end-start>1 for _,_,start,end in qualified):
+        raise ReadIssue("no_target","light_status")
+    if kind and not writing:
+        qualified=(*qualified,*_typed_name_hits(tokens,names,kinds,kind))
     try:
         target=identify_target(text,considered,exact_only=writing,qualified=qualified,
-                               preferred=preferred if not writing else (),
+                               preferred=spatial_preference if not writing else (),
                                read_primary=primary,read_ancillary=ancillary,
                                qualifiers=qualifiers)
     except ApprovalError:
         if writing:
             raise
         raise ReadIssue("collision",kind) from None
-    if not writing and "light_status" in scope:
+    if not writing and scope:
         # A recognized target does not excuse an unknown explicit room.
         cited=[*qualifiers,*(hit[2:] for hit in qualified)]
         if target:
             cited.append(target.span)
         if any(token not in _STATUS_MODIFIERS and _after_room_prefix(tokens,i,_EXPLICIT_ROOM_PREFIXES)
                and not any(a<=i<b for a,b in cited) for i,token in enumerate(tokens)):
-            raise ReadIssue("wrong_room","light_status")
-    if target and room and areas[target.entity]!=room:
+            raise ReadIssue("wrong_room",kind)
+    if target and (explicit or writing and room) and areas[target.entity]!=room:
         if writing:
             raise ApprovalError("Device is not in the named room")
         raise ReadIssue("wrong_room",kind)
@@ -253,13 +315,14 @@ def _target(text, names, areas, kinds, rooms, writing):
         ):
             raise ReadIssue("category",kind)
         a,b=target.span
-        other_words=set(tokens[:a]+tokens[b:])
+        other_words={token for i,token in enumerate(tokens)
+                     if not a<=i<b and not any(start<=i<end for start,end in qualifiers)}
         other_scope=read_scope(other_words)&generic
         if _JOIN.search(text) and other_scope:
             raise ReadIssue("collision",kind)
         if other_scope-{kinds[target.entity]}:
             raise ReadIssue("category",kind)
-        return target,room
+        return target,room if explicit else None
     if len(generic)>1 or (generic and _JOIN.search(text)):
         raise ReadIssue("collision",kind)
     if kind=="light_status" and any(named_light_noun(token) for token in tokens):
@@ -277,6 +340,18 @@ def _target(text, names, areas, kinds, rooms, writing):
 
 def reporting_shape(text):
     return bool(_REPORT.search(frame(text)))
+
+
+def media_action_shape(text):
+    body=device_commands._polite_phrase(frame(text))
+    if reporting_shape(body):
+        return False
+    if _MEDIA_ACTION_LEAD.match(body):
+        return True
+    if _MEDIA_ACTION_FRAME.match(body) and _MEDIA_ACTION_TAIL.search(body):
+        return True
+    fragment=_MEDIA_ACTION_FRAGMENT.fullmatch(body)
+    return bool(fragment and _MEDIA_ACTION_NOUN.search(fragment[1]) and _MEDIA_ACTION_TAIL.search(fragment[1]))
 
 
 def write_shape(text):
@@ -381,6 +456,8 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     writing=write_shape(body)
     if not body or _UNSAFE.search(body) or re.search(r"\b[a-z_]+\.[a-z0-9_]+\b",body) or re.search(r"""[;"'„“”«»]|[?!].+""",text):
         return (),True
+    if not writing and media_action_shape(body):
+        return (),True
     if writing and ("?" in text or _NOT_NOW.search(body)):
         return (),True
     if not reporting_shape(body) and _HYPOTHETICAL_POWER.search(body):
@@ -389,24 +466,31 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
                         (looks_like_read_command(body) and not reporting_shape(body))):
         return (),True
     names,areas,kinds,rooms=_registry(hass,include_unregistered=not writing)
-    target,room=_target(body,names,areas,kinds,rooms,writing)
+    measurements=_metric_scope(body) if not writing else set()
+    if len(measurements)>1 or (measurements and _JOIN.search(body)):
+        return (),True
+    metrics={}
+    if measurements:
+        from homeassistant.helpers import entity_registry as er
+        registry=er.async_get(hass)
+        metrics={eid:_metric_kind(registry.async_get(eid),hass.states.get(eid)) for eid in names}
+    target,room=_target(body,names,areas,kinds,rooms,writing,
+                        metric_targets={eid for eid,kind in metrics.items() if kind in measurements})
     if writing and not target:
         return (),True
     room_words={token for label in rooms.get(room,()) for token in words(label)}
     tokens=set(words(body))-_COMMON-room_words
-    measurements=measurement_cues(body) if not writing else set()
     setpoint=not writing and is_setpoint_read(body)
-    status_scope=read_scope(words(body)) if not writing and not measurements and not setpoint else set()
+    status_scope=read_scope(tokens) if not writing and not measurements and not setpoint else set()
     if (not writing and not measurements and not setpoint and target
             and kinds.get(target.entity)=="climate_status"
             and tokens.intersection({"modus","betriebsart","mode"})):
         status_scope={"climate_status"}
-    if len(measurements)>1 or (measurements and _JOIN.search(body)):
-        return (),True
-    measurement_registry=None
-    if measurements:
-        from homeassistant.helpers import entity_registry as er
-        measurement_registry=er.async_get(hass)
+    volume=(not writing and not measurements and not setpoint and target
+            and target.entity.startswith("media_player.")
+            and (tokens.intersection({"lautstärke","pegel","volume"}) or {"wie","laut"}<=set(words(body))))
+    if volume:
+        status_scope=set()
     result=[]
     blocked=False
     # A dedicated or whole-state route reserves its status, even if
@@ -424,11 +508,13 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
             if not (target and target.entity==eid and eid.startswith("climate.")
                     and rule.operation=="read" and rule.attribute=="temperature" and not future):
                 continue
+        elif volume:
+            if not (eid==target.entity and not future and
+                    (rule.operation=="media_volume_status" or rule.operation=="read" and rule.attribute=="volume_level")):
+                continue
         elif measurements:
-            row=measurement_registry.async_get(eid)
-            kind=registered_measurement_kind(row,hass.states.get(eid)) if row else None
             if not (rule.operation=="climate_temperature" and measurements=={"temperature"}
-                    or rule.operation=="read" and not rule.attribute and kind in measurements):
+                    or rule.operation=="read" and not rule.attribute and metrics.get(eid) in measurements):
                 continue
         if writing:
             if eid!=target.entity or rule.operation not in DEVICE_COMMAND_OPS & CONTROL_OPS:
@@ -475,7 +561,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
         result.append(Proposal(rule,target_name,operation,room_name,match))
         if len(result)>MAX_CHOICES:
             return (),True
-    if not writing and target and not future and not reserved_status and not measurements and not setpoint:
+    if not writing and target and not future and not reserved_status and not measurements and not setpoint and not volume:
         eid=target.entity
         op=kinds.get(eid)
         catalog=parse_catalog(options["approval_catalog"])

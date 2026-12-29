@@ -132,10 +132,20 @@ async def authorize_dynamic(hass,entry,context,request,options,rules,*,history=F
     return catalog,check,dependencies
 
 
-async def plan_measurement(hass,entry,context,request,options,rules):
+async def confirm_semantic_measurement(hass,entry,provider,context,text,request,options,rules):
+    """Expose the bounded measurement choice only after source authorization."""
+    _,check,_=await authorize_dynamic(hass,entry,context,request,options,rules)
+    if not await provider.classify_measurement(text,request.measurement):
+        return None
+    return check.entities[0]
+
+
+async def plan_measurement(hass,entry,context,request,options,rules,*,expected_entity=None):
     """Validate a live scalar without executing a rule or reading Recorder."""
     catalog,check,dependencies=await authorize_dynamic(hass,entry,context,request,options,rules)
     eid=check.entities[0]
+    if expected_entity is not None and eid!=expected_entity:
+        raise Invalid("Permission denied")
     histories=[rule.id for rule in dependencies if rule.history_phrases and set(rule.history_sources)<={eid}]
     history_route=histories[0] if len(histories)==1 else None
     state = hass.states.get(eid)
@@ -167,11 +177,11 @@ async def plan_measurement(hass,entry,context,request,options,rules):
     return catalog,check,history_route,state,unit,None,number,stamp
 
 
-async def read_dynamic(hass,entry,context,request,options,rules,language):
+async def read_dynamic(hass,entry,context,request,options,rules,language,*,expected_entity=None):
     from .const import DEFAULTS
 
     catalog,check,history_route,state,unit,quality_rule,number,stamp=await plan_measurement(
-        hass,entry,context,request,options,rules)
+        hass,entry,context,request,options,rules,expected_entity=expected_entity)
     eid=check.entities[0]
     route=check.id
     if quality_rule:

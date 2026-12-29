@@ -15,7 +15,7 @@ from .core import CONTROL_OPS, Invalid, confirmation_answer
 from .context_transition import MeasurementContext, TurnContext, legacy_history
 from .dynamic_history import HistoricalMeasurement
 from .replay_results import LightResult, QualityResult, RecorderResult, parse_replay_result
-from .dynamic_access import authorize_dynamic, fixed_read_request, plan_measurement
+from .dynamic_access import authorize_dynamic, confirm_semantic_measurement, fixed_read_request, plan_measurement
 from .followups import ROOM_MEASUREMENTS, Followups
 from .history_access import history_sources
 from .light_pilot import CONFIRM_TTL, review as review_light
@@ -196,10 +196,14 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         return _history_replay(wire,fixture,history.request,history,turn,None,options["history"])
     if local.kind=="measurement":
         request=local.measurement
-        if local.semantic_measurement and not await provider.classify_measurement(text,request.measurement):
-            return _result("no_match")
+        expected_entity=None
         try:
-            _,rule,history_route,_,_,quality_rule,_,_=await plan_measurement(hass,entry,context,request,options,rules)
+            if local.semantic_measurement:
+                expected_entity=await confirm_semantic_measurement(hass,entry,provider,context,text,request,options,rules)
+                if expected_entity is None:
+                    return _result("no_match")
+            _,rule,history_route,_,_,quality_rule,_,_=await plan_measurement(
+                hass,entry,context,request,options,rules,expected_entity=expected_entity)
         except Invalid as err:
             return _result("policy_denied" if str(err)=="Permission denied" else "unavailable")
         if fixture is not None and (quality_rule is None or not isinstance(fixture,QualityResult)):
