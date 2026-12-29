@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.57 – Messfragen, Gerätebezug und Gesprächskontext
+
+- Der Planer bindet frei formulierte Messfragen an vorhandene Räume und geprüfte Quellen. Semantische Abfragen prüfen die Quellenfreigabe vor und nach der Modellwahl.
+- Typ, Gerätename und ausdrücklich genannter Raum helfen, gleichlautende Entitäten zu unterscheiden. Echte Zielkonflikte bleiben offen.
+- Medienbefehle bleiben im Aktionspfad. Folgefragen nutzen den vorhandenen Gesprächskontext und erhalten ohne passenden Kontext eine gezielte Rückmeldung.
+
 ## 0.1.56 – Präzisere Zielbindung für Statusfragen
 
 - Lampen- und Spotfragen nutzen passende Registry-Namen und Aliase. Ortsbezüge grenzen das Ziel ein. Fachfremde Leseregeln fallen vor der Modellwahl aus der Auswahl.
