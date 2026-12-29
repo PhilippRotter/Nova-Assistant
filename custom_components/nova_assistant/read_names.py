@@ -5,12 +5,14 @@ from .semantic_contract import words
 
 _LIGHT_HEAD = {"lampe", "lampen", "leuchte", "leuchten", "licht", "light",
                "spot", "spots", "strahler", "deckenspot", "deckenspots", "deckenstrahler",
-               "spotlight", "spotlights"}
-_SPOT = re.compile(r"(?:spotlights?|deckenspots?|deckenstrahler|spots?|strahler)$")
+               "spotlight", "spotlights", "spotlicht", "spotlichter", "spotbeleuchtung", "deckenbeleuchtung"}
+_SPOT = re.compile(r"(?:spotlights?|spotbeleuchtung|spotlicht(?:er)?|deckenbeleuchtung|deckenspots?|deckenstrahler|spots?|strahler)$")
 _LAMP = re.compile(r"(?:lampen?|leuchten?|licht|light)$")
 _LIGHT_RELATIONS = {("über", "dem"), ("über", "der"), ("am",), ("beim",),
-                    ("an", "der"), ("bei", "der"), ("bei", "dem"), ("over", "the")}
-_STATUS = re.compile(r"\b(?:macht|doing|tut|läuft|brennt|status|zustand|arbeitet|spielt|leuchtet|"
+                    ("an", "der"), ("an", "dem"), ("an", "den"), ("bei", "der"), ("bei", "dem"),
+                    ("neben", "dem"), ("neben", "der"), ("over", "the")}
+_LOCATION_MODIFIERS = {"direkt","unmittelbar","genau","gleich","right"}
+_STATUS = re.compile(r"\b(?:macht|doing|tut|läuft|brenn(?:t|en)|status|zustand|arbeitet|spielt|leuchtet|"
                      r"eingeschaltet|in betrieb|pausiert|bereit|aktiv)\b")
 _LOCATION_END = {"an", "aus", "ein", "eingeschaltet", "ausgeschaltet", "im", "in", "gerade",
                  "heute", "morgen", "jetzt", "aktuell", "eigentlich", "momentan", "ist", "sind",
@@ -48,14 +50,22 @@ def _light_head(token):
     return None
 
 
+def _relation_start(tokens, start):
+    after=start+1
+    if after<len(tokens) and tokens[after] in _LOCATION_MODIFIERS:
+        after+=1
+    return after
+
+
 def _light_references(tokens, *, adjacent=False):
     for start,token in enumerate(tokens):
         if token not in _LIGHT_HEAD:
             continue
         relations=(*_LIGHT_RELATIONS,()) if adjacent else _LIGHT_RELATIONS
         for relation in relations:
-            at=start+1+len(relation)
-            if tuple(tokens[start+1:at])!=relation or at>=len(tokens):
+            first=_relation_start(tokens,start) if relation else start+1
+            at=first+len(relation)
+            if tuple(tokens[first:at])!=relation or at>=len(tokens):
                 continue
             end=at
             while end<len(tokens) and tokens[end] not in _LOCATION_END and end-at<=3:
@@ -71,8 +81,9 @@ def _light_references(tokens, *, adjacent=False):
 
 def has_light_location(text):
     tokens=words(text)
-    return any(tuple(tokens[i+1:i+1+len(relation)])==relation
+    return any(tuple(tokens[start:start+len(relation)])==relation
                for i,token in enumerate(tokens) if token in _LIGHT_HEAD
+               for start in (_relation_start(tokens,i),)
                for relation in _LIGHT_RELATIONS)
 
 

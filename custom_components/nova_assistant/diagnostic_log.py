@@ -16,7 +16,7 @@ ROUTING_SOURCES=(
 )
 
 
-ROUTING_REASONS=frozenset({"collision","category","wrong_room","no_target","unavailable","no_candidates","no_match","policy_denied"})
+ROUTING_REASONS=frozenset({"collision","category","wrong_room","no_target","unavailable","no_candidates","no_match","policy_denied","clarify_measurement_scope"})
 
 
 class DiagnosticLog:

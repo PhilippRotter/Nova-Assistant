@@ -7,7 +7,7 @@ from .approvals import ApprovalError, parse_catalog
 from .core import (CONFIRMABLE_OPS, CONTROL_OPS, Invalid, Rule, approved_clauses,
                    confirmation_answer, explicit_control, exact_read, module_aware_history, module_scope)
 from .dynamic_access import profiles, resolve_target
-from .dynamic_history import HistoricalMeasurement, parse_dynamic_history
+from .dynamic_history import HistoricalMeasurement, grounded_history, parse_dynamic_history
 from .dynamic_query import Request, parse_request
 from .followups import (Anchor, Clarification, PeriodClarification, aggregation_reply, historical_followup,
                         is_aggregation_reply, is_followup, is_period_reply, is_room_reply, is_topic_reply,
@@ -17,7 +17,8 @@ from .light_pilot import command as light_command
 from .light_regular import active_policy, resolve_label
 from .light_settings import canonical, effect_name
 from .semantic_contract import Target
-from .semantic_query import candidate as semantic_candidate, is_setpoint_read, missing_scope
+from .utterance_intent import action_form, non_executable
+from .semantic_query import candidate as semantic_candidate, is_setpoint_read, missing_scope, refine_parsed_room, review_focus
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,7 @@ class LightingRoute:
 @dataclass(frozen=True)
 class LocalPlan:
     kind: Literal["device","clarify_room","clarify_aggregation","orphaned_followup","rule_history","denied",
-                  "dynamic_history","measurement","exact_read","hybrid","legacy"]
+                  "dynamic_history","measurement","measurement_scope_review","exact_read","hybrid","legacy"]
     history: HistoryRequest | HistoricalMeasurement | None = None
     measurement: Request | None = None
     semantic_measurement: bool = False
@@ -62,7 +63,8 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     module_configured={r.id:r for r in configured if r.enabled or r.module}
     scoped_module=module_scope(text,module_configured)
     legacy_exact=exact_read(text,configured_enabled) if strict_catalog else None
-    device_candidates=device_commands.candidates(text,configured) if strict_catalog and not options["allow_control"] else ()
+    device_candidates=(device_commands.candidates(text,configured)
+                       if strict_catalog and not options["allow_control"] and not non_executable(text) else ())
     # Recognized short replies never go through the general router.
     continuation=strict_catalog and (is_followup(text)
         or is_aggregation_reply(text)
@@ -111,7 +113,7 @@ def route_lighting(hass,options,text,routing,*,user_id,session_id,light_anchor=N
     strict_catalog,device_candidates,legacy_exact,module_configured=(
         routing.strict_catalog,routing.device_candidates,routing.legacy_exact,routing.module_configured)
     decision=confirmation_answer(text)
-    reporting=intent_router.reporting_shape(text)
+    reporting=intent_router.reporting_shape(text) or non_executable(text)
     light_request=(light_command(text)
                    if strict_catalog and not device_candidates and not reporting else None)
     non_light=bool(strict_catalog and not device_candidates
@@ -158,7 +160,7 @@ def plan_local(hass,text,routing,rules,now):
     """Choose the non-light route in exactly the conversation's dispatch order."""
     if routing.device_candidates:
         return LocalPlan("device")
-    if routing.strict_catalog and intent_router.media_action_shape(text):
+    if routing.strict_catalog and action_form(text):
         return LocalPlan("hybrid")
     if routing.room_missing is not None:
         return LocalPlan("clarify_room")
@@ -181,10 +183,20 @@ def plan_local(hass,text,routing,rules,now):
     if fallback:
         if is_setpoint_read(text):
             return LocalPlan("hybrid")
+        query=grounded_history(text,profiles(hass),now)
+        if query is not None:
+            return LocalPlan("dynamic_history",history=query)
         request=parse_request(text)
         if request is not None:
-            return LocalPlan("measurement",measurement=request)
-        request=semantic_candidate(text,profiles(hass))
+            return LocalPlan("measurement",measurement=refine_parsed_room(request,profiles(hass)))
+        try:
+            request=semantic_candidate(text,profiles(hass))
+        except ApprovalError:
+            if review_focus(text):
+                # Preserve the unresolved scope. Do not re-run selection with
+                # a shortened utterance or choose another configured source.
+                return LocalPlan("measurement_scope_review")
+            raise
         if request is not None:
             return LocalPlan("measurement",measurement=request,semantic_measurement=True)
         return LocalPlan("hybrid")

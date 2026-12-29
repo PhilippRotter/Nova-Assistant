@@ -15,12 +15,13 @@ from .core import CONTROL_OPS, Invalid, confirmation_answer
 from .context_transition import MeasurementContext, TurnContext, legacy_history
 from .dynamic_history import HistoricalMeasurement
 from .replay_results import LightResult, QualityResult, RecorderResult, parse_replay_result
-from .dynamic_access import authorize_dynamic, confirm_semantic_measurement, fixed_read_request, plan_measurement
+from .dynamic_access import confirm_semantic_measurement, fixed_read_request, plan_dynamic_history, plan_measurement
 from .followups import ROOM_MEASUREMENTS, Followups
 from .history_access import history_sources
 from .light_pilot import CONFIRM_TTL, review as review_light
 from .light_regular import requires_confirmation, review_regular_request
 from .semantic_contract import ModelSelectionError
+from .semantic_query import review_focus
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .executor import allowed, eligible
 from .intent_router import ReadIssue, local_model_url, plan_hybrid
@@ -28,7 +29,7 @@ from .intent_router import ReadIssue, local_model_url, plan_hybrid
 _FIELDS = {"decision","operation","targets","value","period"}
 _DECISIONS = {"proposal","no_candidates","no_match","collision","category",
               "wrong_room","no_target","unavailable","policy_denied","invalid","connection_error","timeout","clarify_room",
-              "clarify_aggregation","orphaned_followup","confirmation_untracked","confirmation_required","cancelled","data_unavailable"}
+              "clarify_aggregation","clarify_measurement_scope","orphaned_followup","confirmation_untracked","confirmation_required","cancelled","data_unavailable"}
 
 
 def validate_cases(cases):
@@ -190,7 +191,7 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         return _history_replay(wire,fixture,request,history,turn,rule.id,options["history"])
     if local.kind=="dynamic_history":
         history=local.history
-        _,rule,_=await authorize_dynamic(hass,entry,context,history.request,options,rules,history=True)
+        _,rule,_=await plan_dynamic_history(hass,entry,context,history,options,rules)
         wire=_wire("history_"+history.aggregation,history_sources(rule,history.aggregation),
                    period=_window(history.window))
         return _history_replay(wire,fixture,history.request,history,turn,None,options["history"])
@@ -213,6 +214,9 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         if options["history"] and (quality_rule is None or fixture is not None) and request.measurement in ROOM_MEASUREMENTS:
             turn.measurement(MeasurementContext(request,rule.entities[0],route=history_route))
         return _wire("measure_"+request.measurement,rule.entities)
+    if local.kind=="measurement_scope_review":
+        kind=review_focus(text)
+        return _result("clarify_measurement_scope" if await provider.classify_measurement(text,kind) else "no_match")
     if local.kind=="hybrid":
         plan=await plan_hybrid(hass,provider,context,options,rules,reads,text)
         if plan.proposal is None:

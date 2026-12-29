@@ -40,4 +40,6 @@ def measurement_fragment(text):
     match=re.fullmatch(r"(?:wie sieht es mit|was ist mit|wie steht es um|what about|how about) (.+?)(?: aus)?",body)
     if match:
         body=match[1]
+    body=re.sub(r"^(?:die|der|das|den|dem|the) ","",body,count=1)
+    body=re.sub(r"^(?:messwert|wert|messung|reading|value) (?:für|von|zu|zur|zum|of|for) ", "", body, count=1)
     return re.sub(r"^(?:die|der|das|den|dem|the) ","",body,count=1)

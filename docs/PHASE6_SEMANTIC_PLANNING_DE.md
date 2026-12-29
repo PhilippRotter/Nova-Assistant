@@ -37,6 +37,16 @@ Medienaufforderungen bleiben im Aktionspfad. Wenn dort keine passende freigegebe
 
 Die nächste unabhängige Abnahme protokolliert neben Routing-Erfolg einen Beleg für Ziel, Operation, Zeitraum und Antwortwert. Eine Diagnose mit Erfolg reicht dafür nicht aus. Der Dry-Run dient zur Prüfung der Planbindung. Die getrennte Live-Abnahme prüft die Antwort aus dem tatsächlichen Konversationseinstieg. Bereits eingefrorene Fälle werden nicht für die Feinabstimmung wiederverwendet.
 
+### Messbezug und Aktionsabsicht
+
+Der gemeinsame Planer trennt Statusfragen von Aufforderungen, bevor er Lesekandidaten bildet. Indirekte Statusfragen bleiben lesbar. Zitierte und hypothetische Befehle werden nicht ausgeführt. Für Medienaufforderungen gelten die vorhandenen Aktionsvorlagen, Freigaben und Prüfungen.
+
+Aktuelle Messfragen können einen registrierten Raum, eine Messgröße und optional einen registrierten Sensor benennen. Bei benannten Messwerten liefert der Gerätename zusätzliche Registry-Evidenz für Sensoren derselben Messklasse. Eine fremde Raumangabe, mehrere plausible Quellen oder fehlende Berechtigungen begründen keine Ersatzquelle. Bei sprachlich nicht zuordenbaren Messfragen kann der lokale Router nur die vermutete Messklasse bestätigen. Das Ergebnis dient dann einer Rückfrage und liefert keine Entität oder Messung. Eine bestätigte Klassifikation mit eindeutig belegter Quelle wird vor der Auskunft erneut autorisiert.
+
+Eine explizite Frage nach dem gestrigen Mittel-, Minimal- oder Maximalwert kann den Zeitraum und die Aggregation unabhängig von der Wortstellung binden. Eine vorhandene spezifische Verlaufsfreigabe bleibt maßgeblich. Der neue Pfad verwendet sie nur bei eindeutig derselben Quelle und ausdrücklich konfigurierter Aggregation. Relative Folgefragen verwenden weiterhin den passenden Dialoganker. Ohne passenden Anker oder belastbare Recorder-Daten bleibt eine Zahl aus.
+
+Die zusätzlichen Regressionen verwenden synthetische Registry- und Recorder-Daten sowie fest vorgegebene Modellantworten. Sie prüfen Konversation und Dry-Run. Die Qualität von Qwen, das Audioverhalten und die Live-Abdeckung erfordern eine getrennte Abnahme.
+
 ## Lokal messen
 
 Der admin-gebundene WebSocket-Endpunkt **nova_assistant/planning_benchmark** nimmt je Aufruf 1–20 Fälle unter **cases** entgegen. Jeder Fall besteht aus **text** und **expected** mit den Feldern **decision**, **operation**, **targets**, **value** und **period**. Ein Treffer hat **decision: proposal**. Bei einem Negativfall enthält **decision** etwa **collision**, **policy_denied**, **unavailable**, **no_candidates** oder **no_match**. Dazu kommen eine leere Zielliste und drei Nullwerte für Operation, Wert und Zeitraum. Ziel-IDs werden ausschließlich in der lokalen Admin-Schnittstelle verglichen.

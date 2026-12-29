@@ -6,6 +6,8 @@ from .approvals import ApprovalError
 from .dynamic_query import Request, MEASUREMENTS, _selector
 from .history_query import period_window, normalize
 from .data_quality import QualityError
+from .language_fragments import frame
+from .semantic_query import candidate as scoped_measurement
 
 _KINDS={alias:kind for kind,aliases in MEASUREMENTS.items() for alias in aliases}
 _METRICS={"durchschnittliche":"mean","mittlere":"mean","niedrigste":"min","höchste":"max",
@@ -21,6 +23,7 @@ class HistoricalMeasurement:
     request: Request
     aggregation: str
     window: object
+    grounded_day: bool = False
 
 
 def parse_dynamic_history(text, now):
@@ -95,3 +98,26 @@ def parse_dynamic_history(text, now):
     # Prefer the longest complete period suffix, not a trailing date fragment.
     area,window=min(valid,key=lambda item:len(item[0]))
     return HistoricalMeasurement(Request(_KINDS[measurement],_selector(area)),_METRICS[metric],window)
+
+
+_WORD_ORDER_PERIOD = re.compile(r"\b(?:gestern|(?:vom|am) vortag|yesterday)\b")
+_WORD_ORDER_AGGREGATION = re.compile(
+    r"\b(?:(?P<mean>tagesmittel(?:wert)?|durchschnitt\w*|mittelwert|im (?:mittel|schnitt)|average|mean)"
+    r"|(?P<min>minimum|tiefstwert|minimal\w*|niedrigst\w*)"
+    r"|(?P<max>maximum|höchstwert|maximal\w*|höchst\w*))\b"
+)
+
+
+def grounded_history(text, profiles, now):
+    """Recover an explicit day and aggregate in a grounded room question."""
+    phrase=frame(text)
+    periods=tuple(_WORD_ORDER_PERIOD.finditer(phrase))
+    operations=tuple(_WORD_ORDER_AGGREGATION.finditer(phrase))
+    if len(periods)!=1 or len(operations)!=1:
+        return None
+    left,right=sorted((periods[0].span(),operations[0].span()))
+    remainder=phrase[:left[0]]+" "+phrase[left[1]:right[0]]+" "+phrase[right[1]:]
+    request=scoped_measurement(remainder.strip()+"?",profiles,historical=True)
+    if request is None or request.measurement not in {"temperature","humidity","pressure"}:
+        return None
+    return HistoricalMeasurement(request,operations[0].lastgroup,period_window("gestern",now),grounded_day=True)

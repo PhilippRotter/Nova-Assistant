@@ -139,6 +139,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.agent.hass=self.hass
         self.agent.entity_id="conversation.fixture"
         history_access=import_module(package.__name__+".history_access")
+        self.read_fixture_history=history_access.read_history
         recorder=patch.object(history_access,"read_history",AsyncMock(return_value={
             "route":"synthetic_history","value":19.2,"status":"complete","unit":"°C"}))
         self.recorder=recorder.start()
@@ -1126,13 +1127,17 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
     async def test_indirect_forms_offer_only_reads_even_with_action_words(self):
         self.options["semantic_lighting"]="active"
         self.semantic_choice("switch_status")
+        self.assertIn("Ausgeschaltet",await self.say(
+            "Kannst du mir sagen, ob die Beispielsteckdose eingeschaltet ist?"))
+        prompt=self.provider._chat.await_args.args[1][0]["content"]
+        self.assertNotIn('"intent":"switch_on"',prompt)
+        self.provider._chat.reset_mock()
         for text in ("Kannst du mir sagen, wie ich die Beispielsteckdose einschalte?",
                      "Ich möchte wissen, ob ich die Beispielsteckdose einschalten soll"):
             with self.subTest(text=text):
                 self.assertFalse((await self.say(text)).startswith("Soll ich"))
-                prompt=self.provider._chat.await_args.args[1][0]["content"]
-                self.assertNotIn('"intent":"switch_on"',prompt)
                 self.assertIn("keine offene",await self.say("Ja"))
+        self.provider._chat.assert_not_called()
         self.native.assert_not_called()
 
     async def test_hybrid_room_can_disambiguate_a_span_but_not_hide_a_second_target(self):
@@ -1293,6 +1298,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         for phrase in ("Sind die Deckenspots an der Werkbank an?",
                        "Sag mir, ob die Spots über der Werkbank eingeschaltet sind.",
                        "Strahler bei der Werkbank gerade aktiv?",
+                       "Brennen die Spotlichter direkt an der Werkbank?",
                        "Läuft die Leuchte über der Werkbank gerade?"):
             with self.subTest(phrase=phrase):
                 answer=await self.say(phrase)
@@ -1695,7 +1701,12 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                      list_statistic_ids=metadata,statistics_during_period=statistics)}
         self.provider.record=Mock(wraps=self.provider.record)
 
-        with patch.dict(sys.modules,modules):
+        with patch.dict(sys.modules,modules), patch(
+            package.__name__+".history_access.read_history",self.read_fixture_history
+        ):
+            self.assertIn("19,2 °C",await self.say(
+                "Welchen Tagesmittelwert hatte die Temperatur im Beispielraum gestern?","explicit-history"))
+            self.assertEqual(statistics.call_count,1)
             for current in ("Wie warm ist es im Beispielraum?", "warm ist es im Beispielraum"):
                 self.assertIn("21,4 °C",await self.say(current))
                 self.assertIn("19,2 °C",await self.say("Und gestern im Durchschnitt?"))
@@ -1707,7 +1718,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((result["coverage"],result["covered_seconds"],result["requested_seconds"]),
                                  (1,86400,86400))
                 self.assertEqual(result["sources"],[{"entity":self.temp,"status":"history_source"}])
-            self.assertEqual(statistics.call_count,2)
+            self.assertEqual(statistics.call_count,3)
             metadata.assert_called_with(self.hass,{self.temp})
 
             del rows[12:]
@@ -1732,6 +1743,10 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                              ("history_unavailable",0,24))
 
             statistics.reset_mock()
+            for phrase in ("Welchen Höchstwert hatte die Temperatur im Beispielraum gestern?",
+                           "Welchen Tagesmittelwert hatte die Temperatur gestern im Fremdlabor?"):
+                self.assertNotIn("°C",await self.say(phrase,"unbound-history"))
+            statistics.assert_not_called()
             self.assertIn("21,4 °C",await self.say("warm ist es im Beispielraum"))
             self.assertIn("Mittelwert",await self.say("Und gestern?"))
             self.assertIn("keine ausreichend belastbaren historischen Statistikwerte",await self.say("Maximum"))
@@ -1824,6 +1839,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.provider.classify_measurement=model
         variants=[
             ("Beispielraum: aktuelle Gradzahl bitte.","temperature",self.temp,"21,4 °C"),
+            ("Was meldet der Temperaturfühler im Beispielraum?","temperature",self.temp,"21,4 °C"),
             ("Mich interessiert der Temperaturwert im Beispielraum.","temperature",self.temp,"21,4 °C"),
             ("Beispielraum: der Feuchtewert gerade.","humidity",humidity,"52,0 %"),
             ("Mich interessiert die Temperatur unter freiem Himmel.","temperature",outdoors,"7,0 °C"),
@@ -1832,7 +1848,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text=text):
                 self.assertIn(answer,await self.say(text))
                 model.assert_awaited_with(text,kind)
-        self.assertEqual(model.await_count,4)
+        self.assertEqual(model.await_count,len(variants))
         model.reset_mock()
         with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
             benchmark=import_module(package.__name__+".planning_benchmark")
@@ -1843,12 +1859,11 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         request=[dict(text=text,expected=dict(decision="proposal",operation="measure_"+kind,
                      targets=[target],value=None,period=None)) for text,kind,target,_ in variants]
         result=await benchmark.run(self.hass,preview,NS(user_id=self.user.id),self.options,rules,request)
-        self.assertEqual(result["correct"],4)
+        self.assertEqual(result["correct"],len(variants))
         self.assertIn("In welchem Raum?",await self.say("Ich hätte gern den aktuellen Temperaturwert.","room-follow"))
         self.assertIn("21,4 °C",await self.say("Im Beispielraum","room-follow"))
         for phrase in ("Temperatur im Beispielraum und am Musterhof?",
-                       "Ist es im Beispielraum wärmer geworden?",
-                       "Welche Temperatur hat der unbekannte Fühler im Beispielraum?"):
+                       "Ist es im Beispielraum wärmer geworden?"):
             with self.subTest(phrase=phrase):
                 self.assertNotIn("21,4 °C",await self.say(phrase))
         model.assert_not_called()
@@ -1878,8 +1893,43 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             return True
         model.reset_mock(side_effect=True)
         model.side_effect=swap_sources
-        self.assertNotIn("71,0 %",await self.say(variants[2][0]))
+        self.assertNotIn("71,0 %",await self.say(variants[3][0]))
         model.assert_awaited_once()
+        self.native.assert_not_called()
+
+    async def test_unbound_measurement_model_can_only_request_clarification(self):
+        with patch.dict(sys.modules,{"aiohttp":NS(ClientError=OSError)}):
+            benchmark=import_module(package.__name__+".planning_benchmark")
+        core=import_module(package.__name__+".core")
+        phrases=(
+            "Welchen Temperaturwert misst der unregistrierte Prüffühler im Beispielraum?",
+            "Welche Temperatur hat der unbekannte Fühler im Beispielraum?",
+        )
+        cases=[]
+        for phrase in phrases:
+            cases.append(dict(text=phrase,expected=dict(decision="clarify_measurement_scope",
+                operation=None,targets=[],value=None,period=None)))
+
+        async def select(_model,messages,schema,**kwargs):
+            self.assertIn(messages[-1]["content"],phrases)
+            self.assertNotIn(self.temp,messages[0]["content"])
+            return '{"intent":"temperature"}'
+
+        self.provider._chat=AsyncMock(side_effect=select)
+        for i,phrase in enumerate(phrases):
+            speech=await self.say(phrase,f"unbound-{i}")
+            self.assertIn("Welchen Raum oder Sensor",speech)
+            self.assertNotIn("°C",speech)
+        preview=Ollama(None,self.options)
+        preview._chat=AsyncMock(side_effect=select)
+        result=await benchmark.run(self.hass,preview,NS(user_id=self.user.id),self.options,
+                                   core.parse_rules(self.options["rules"]),cases,entry=self.entry)
+        self.assertEqual(result["correct"],len(cases),result)
+        self.assertEqual(preview._chat.await_count,len(cases))
+        self.provider._chat=AsyncMock(return_value=json.dumps({"intent":"temperature","entity_id":self.temp}))
+        self.assertNotIn("°C",await self.say(phrases[0],"bad-type"))
+        self.assertIn("keine offene",await self.say("Ja","bad-type"))
+        self.recorder.assert_not_called()
         self.native.assert_not_called()
 
     async def test_phase6_media_directives_never_fall_through_to_read_candidates(self):
@@ -1890,6 +1940,9 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                  "Beispielradio, Wiedergabe fortsetzen.",
                  "Kannst du bei Beispielradio einen Titel überspringen?",
                  "Spiel Beispielradio nicht weiter.",
+                 "Den nachfolgenden Titel auf Beispielradio abspielen.",
+                 "Beispielradio, bitte die Wiedergabe anhalten.",
+                 "Knips das Licht im Beispielraum nicht an.",
                  "Wenn ich sage: Spiele den nächsten Titel auf Beispielradio.")
         for phrase in phrases:
             with self.subTest(phrase=phrase):
@@ -1934,6 +1987,27 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                                 permission="read",guard="")
         self.options["approval_catalog"]["entity_permissions"].pop("media_player.fixture_duplicate")
         self.assertIn("Welchen Fernseher",await self.say("Läuft der Fernseher Musterkino?"))
+        self.provider._chat.assert_not_called()
+        self.native.assert_not_called()
+
+    async def test_measurement_can_ground_in_typed_registry_device_name(self):
+        battery="sensor.fixture_model_charge"
+        self.add_scoped_fixture(battery,"Reserveanzeige","demo","73",
+                                {"device_class":"battery","unit_of_measurement":"%"},permission="read",guard="")
+        self.add_rule(battery,"read","Wieviel Reserve hat die Messstation?",aliases=["Reserveanzeige"])
+        helpers=sys.modules["homeassistant.helpers"]
+        helpers.device_registry.async_get=lambda _:NS(async_get=lambda _:NS(
+            area_id="fixture",name="Modellmobil",name_by_user=None))
+        binding=import_module(package.__name__+".approval_activation").binding
+        self.rows[battery].device_id="fixture-model-device"
+        self.options["approval_registry_bindings"][battery]=binding(self.hass,battery)
+        self.semantic_choice("read")
+        self.assertIn("73",await self.say("Wie hoch ist der Ladepegel von Modellmobil?"))
+        self.provider._chat.reset_mock()
+        for phrase in ("Wie hoch ist der Ladepegel von Modellmobil im Fremdlabor?",
+                       "Was steht beim Ladepegel von Modellmobil in Fremdlabor?",
+                       "Wie hoch ist die Leistung von Modellmobil?"):
+            self.assertNotIn("73",await self.say(phrase))
         self.provider._chat.assert_not_called()
         self.native.assert_not_called()
 
@@ -2001,7 +2075,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                 targets=[target] if target else [],value=None,period=None)))
 
         variants=(
-            ("de","Und die Luftfeuchtigkeit?","Und jetzt bitte die Luftfeuchtigkeit?",
+            ("de","Und der Wert für die Luftfeuchtigkeit?","Und jetzt bitte die Luftfeuchtigkeit?",
              "Wie warm ist es im Beispielraum?","Wie hoch ist die Luftfeuchtigkeit im Beispielraum?",
              "Wie hoch ist die Luftfeuchtigkeit?","Im Beispielraum",
              "keinen eindeutigen passenden Gesprächskontext","In welchem Raum?","54,2 %","read"),
@@ -2066,6 +2140,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             case("Mittelwert","alpha","orphaned_followup"),
             case("Wie warm ist es im Beispielraum?","beta",operation="read",target=self.temp),
             case("Und gestern im Durchschnitt?","beta",operation="history_mean",target=self.temp,period=window),
+            case("Welchen Tagesmittelwert hatte die Temperatur im Beispielraum gestern?","gamma",
+                 operation="history_mean",target=self.temp,period=window),
             case("Warm ist es im Beispielraum","alpha",operation="measure_temperature",target=self.temp),
             case("Schalte Beispielsteckdose nicht ein","alpha","no_candidates"),
             case("Und gestern im Durchschnitt?","alpha","orphaned_followup"),
@@ -2142,7 +2218,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.options["rules"].append({"id":"fixture_setpoint","label":"Freigegebener Sollwert",
              "entities":[self.climate],"operation":"read","attribute":"temperature","unit":"°C"})
         self.semantic_choice("read_setpoint")
-        self.assertIn("20,0 °C",await self.say(text))
+        for phrase in (text,"Welche Temperaturvorgabe hat Beispielthermostat momentan?"):
+            self.assertIn("20,0 °C",await self.say(phrase))
         self.assertIn("19.5 °C",await self.say("Wie warm meldet Beispielthermostat?"))
         self.assertIn("keine offene",await self.say("Ja"))
         self.native.assert_not_called()

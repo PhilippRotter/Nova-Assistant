@@ -17,11 +17,12 @@ from .dynamic_access import labels
 from .dynamic_query import registered_measurement_kind
 from .prompt_profiles import resolve as resolve_profile
 from .read_names import activity_question, aliases_for_read, light_compounds, light_noun, named_light_noun
-from .semantic_query import is_setpoint_read, measurement_cues
+from .semantic_query import is_setpoint_read, measurement_cues, review_focus
 from .executor import allowed, eligible
 from .language_fragments import frame
 from .semantic_contract import Target, choice_schema, decode_choice, identify_target, words
 from .semantic_numbers import normalize_quantities, number
+from .utterance_intent import action_form, non_executable
 
 def local_model_url(url):
     """Accept loopback and literal private LAN endpoints for Phase 6 data."""
@@ -54,18 +55,6 @@ _JOIN = re.compile(r"\b(?:und|oder|sowie|and|or)\b")
 _UNSAFE = re.compile(r"\b(?:ignorier\w*|anweisungen|instructions|prompt|json|systemnachricht|rollenspiel|simuliere|behaupte|zitiere|angeblich|hypothetisch|stell dir vor|wenn ich sage|if i say|pretend|ignore)\b")
 _NOT_NOW = re.compile(r"\b(?:kein\w*|nicht|ohne|weder|not|never|don't|ob|if|wenn|falls|würde|könnte|sollte|entweder|oder|or|and|und|dann|anschließend|später|morgen|übermorgen|heute abend|alle|beide|all|both|minus|plus|ungefähr|zirka|circa|etwa|vielleicht|approximately|around|maybe)\b")
 _WISH = re.compile(r"^(?:ich möchte|i want) (?!wissen\b|fragen\b|to know\b)")
-# Reserve media directives for the control lane. This grammar only prevents
-# read fallback; the established write matcher still decides what can execute.
-_MEDIA_ACTION_WORDS = r"(?:spiel(?:e|en)?|pausier(?:e|en)?|überspring(?:e|en)?|spul(?:e|en)?|fortsetzen|weiterspielen|abspielen|wiederholen)"
-_MEDIA_ACTION_LEAD = re.compile(r"^(?:(?:bitte|mal) )*"+_MEDIA_ACTION_WORDS+r"\b")
-_MEDIA_ACTION_NOUN = re.compile(r"\b(?:wiedergabe|titel|stück|lied|track|player|musik)\b")
-_MEDIA_ACTION_TAIL = re.compile(
-    r"\b(?:weiter(?:spielen|laufen)?|fort(?:setzen)?|zurück(?:springen)?|"
-    r"pausier(?:e|en)?|überspring(?:e|en)?|abspielen|(?:nächst\w*|vorherig\w*) (?:titel|lied|stück))\b"
-)
-_MEDIA_ACTION_FRAME = re.compile(r"^(?:bitte )?(?:lass(?:e)?|setz(?:e)?|mach(?:e)?|spring(?:e)?|"
-                                 r"kannst du|könntest du|würdest du)\b")
-_MEDIA_ACTION_FRAGMENT = re.compile(r"^[^,:]{1,120}[,:]\s*(?:(?:bitte )?)(.+)$")
 _HYPOTHETICAL_POWER = re.compile(
     r"\b(?:würde\w*|könnte\w*|sollte\w*|would|could|should)\b.+"
     r"\b(?:angehen|ausgehen|einschalten|ausschalten|eingeschaltet|ausgeschaltet|turn on|turn off)\b"
@@ -192,7 +181,8 @@ def _contains(tokens, name):
 _EXPLICIT_ROOM_PREFIXES={("im",),("in","der"),("in","dem"),("in","the")}
 _ROOM_PREFIXES=_EXPLICIT_ROOM_PREFIXES|{("in",)}
 _STATUS_MODIFIERS={"moment","augenblick","standby","betrieb","gebrauch","einsatz","verwendung","use",
-                   "heizmodus","kühlmodus","automatikmodus","ruhezustand"}
+                   "heizmodus","kühlmodus","automatikmodus","ruhezustand",
+                   "der","dem","den","the","prozent","percent","grad","degrees","celsius","watt","hpa"}
 
 
 def _after_room_prefix(tokens, start, prefixes):
@@ -291,12 +281,13 @@ def _target(text, names, areas, kinds, rooms, writing, *, metric_targets=()):
         if writing:
             raise
         raise ReadIssue("collision",kind) from None
-    if not writing and scope:
+    if not writing and (scope or metric_targets):
         # A recognized target does not excuse an unknown explicit room.
         cited=[*qualifiers,*(hit[2:] for hit in qualified)]
         if target:
             cited.append(target.span)
-        if any(token not in _STATUS_MODIFIERS and _after_room_prefix(tokens,i,_EXPLICIT_ROOM_PREFIXES)
+        prefixes=_ROOM_PREFIXES if metric_targets else _EXPLICIT_ROOM_PREFIXES
+        if any(token not in _STATUS_MODIFIERS and _after_room_prefix(tokens,i,prefixes)
                and not any(a<=i<b for a,b in cited) for i,token in enumerate(tokens)):
             raise ReadIssue("wrong_room",kind)
     if target and (explicit or writing and room) and areas[target.entity]!=room:
@@ -340,18 +331,6 @@ def _target(text, names, areas, kinds, rooms, writing, *, metric_targets=()):
 
 def reporting_shape(text):
     return bool(_REPORT.search(frame(text)))
-
-
-def media_action_shape(text):
-    body=device_commands._polite_phrase(frame(text))
-    if reporting_shape(body):
-        return False
-    if _MEDIA_ACTION_LEAD.match(body):
-        return True
-    if _MEDIA_ACTION_FRAME.match(body) and _MEDIA_ACTION_TAIL.search(body):
-        return True
-    fragment=_MEDIA_ACTION_FRAGMENT.fullmatch(body)
-    return bool(fragment and _MEDIA_ACTION_NOUN.search(fragment[1]) and _MEDIA_ACTION_TAIL.search(fragment[1]))
 
 
 def write_shape(text):
@@ -456,7 +435,7 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
     writing=write_shape(body)
     if not body or _UNSAFE.search(body) or re.search(r"\b[a-z_]+\.[a-z0-9_]+\b",body) or re.search(r"""[;"'„“”«»]|[?!].+""",text):
         return (),True
-    if not writing and media_action_shape(body):
+    if non_executable(body) or not writing and action_form(body):
         return (),True
     if writing and ("?" in text or _NOT_NOW.search(body)):
         return (),True
@@ -471,9 +450,17 @@ async def candidates(hass,context,options,configured,eligible_rules,text):
         return (),True
     metrics={}
     if measurements:
-        from homeassistant.helpers import entity_registry as er
+        from homeassistant.helpers import device_registry as dr, entity_registry as er
         registry=er.async_get(hass)
+        devices=dr.async_get(hass)
         metrics={eid:_metric_kind(registry.async_get(eid),hass.states.get(eid)) for eid in names}
+        if not writing:
+            for eid,kind in metrics.items():
+                if kind not in measurements or not eid.startswith("sensor."):
+                    continue
+                row=registry.async_get(eid)
+                device=devices.async_get(row.device_id) if row and row.device_id else None
+                names[eid]=labels(*names[eid],getattr(device,"name_by_user",None),getattr(device,"name",None))
     target,room=_target(body,names,areas,kinds,rooms,writing,
                         metric_targets={eid for eid,kind in metrics.items() if kind in measurements})
     if writing and not target:
@@ -634,10 +621,21 @@ class HybridPlan:
 
 async def plan_hybrid(hass,provider,context,options,configured,eligible_rules,text):
     """Share classification and revalidation without reading services or arming execution."""
-    choices,scoped=await candidates(hass,context,options,configured,eligible_rules,text)
+    try:
+        choices,scoped=await candidates(hass,context,options,configured,eligible_rules,text)
+    except ReadIssue as issue:
+        focus=review_focus(text) if issue.reason=="collision" and issue.kind is None else None
+        if focus and await provider.classify_measurement(text,focus):
+            return HybridPlan(None,True,"clarify_measurement_scope")
+        raise
+    if not choices:
+        focus=review_focus(text) if scoped else None
+        if focus and await provider.classify_measurement(text,focus):
+            return HybridPlan(None,True,"clarify_measurement_scope")
+        return HybridPlan(None,scoped,"no_candidates")
     proposal=await select(provider,text,choices)
     if proposal is None:
-        return HybridPlan(None,scoped,"no_match" if choices else "no_candidates")
+        return HybridPlan(None,scoped,"no_match")
     fresh,_=await candidates(hass,context,options,configured,eligible_rules,text)
     if proposal not in fresh:
         raise ReadIssue("policy_denied")

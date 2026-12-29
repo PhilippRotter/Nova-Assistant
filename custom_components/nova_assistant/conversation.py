@@ -21,7 +21,7 @@ from .dynamic_access import (confirm_semantic_measurement, fixed_read_request, r
                              read_dynamic_history, resolve_target)
 from .dynamic_history import HistoricalMeasurement
 from .followups import Clarification, ROOM_MEASUREMENTS, Anchor
-from .semantic_query import measurement_cues
+from .semantic_query import measurement_cues, review_focus
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .read_names import has_light_location
 from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
@@ -433,6 +433,20 @@ class NovaConversation(ConversationEntity):
                 except Invalid as err:
                     outcome=failure_outcome(err,"execution")
                     answer=msg(language,"Für diese Messung ist kein belastbarer oder freigegebener Wert verfügbar.","No reliable approved value is available for this measurement.")
+            elif local.kind=="measurement_scope_review":
+                stage="routing"
+                started=time.monotonic()
+                recognized=await self.provider.classify_measurement(user_input.text,review_focus(user_input.text))
+                timings["routing_seconds"]=time.monotonic()-started
+                timings["source"]="semantic_measurement"
+                add_model_timings(timings,self.provider)
+                timings["routing_reason"]="clarify_measurement_scope" if recognized else "no_match"
+                if recognized:
+                    answer=msg(language,"Welchen Raum oder Sensor meinst du für die Messung?",
+                               "Which room or sensor do you mean for the measurement?")
+                else:
+                    answer=msg(language,"Ich konnte die Messfrage nicht sicher zuordnen.",
+                               "I could not safely identify the measurement question.")
             elif local.kind=="hybrid":
                 timings["source"]="hybrid_local"
                 started=time.monotonic()
@@ -452,6 +466,9 @@ class NovaConversation(ConversationEntity):
                                         if options["knowledge_agent"] else
                                         await self.provider.knowledge(user_input.text,language))
                                 success,outcome=True,"success"
+                        elif hybrid.reason=="clarify_measurement_scope":
+                            answer=msg(language,"Welchen Raum oder Sensor meinst du für die Messung?",
+                                       "Which room or sensor do you mean for the measurement?")
                         elif scoped and measurement_cues(user_input.text.casefold()):
                             answer=msg(language,"Welche Messgröße und welchen Raum oder Sensor meinst du?",
                                        "Which measurement and room or sensor do you mean?")

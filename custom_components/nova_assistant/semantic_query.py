@@ -10,15 +10,16 @@ from .approvals import ApprovalError
 from .dynamic_query import Request
 from .core import looks_like_read_command
 from .language_fragments import fragment
+from .utterance_intent import action_form
 
 CUES = {
     "temperature": ("temperatur", "raumtemperatur", "aussentemperatur", "temperaturwert", "gradzahl",
-                    "wärmegrad", "warm", "kalt", "kühl", "temperature", "warmth", "cold", "grad", "degrees"),
+                    "wärmegrad", "temperaturmessung", "warm", "kalt", "kühl", "temperature", "warmth", "cold", "grad", "degrees"),
     "humidity": ("luftfeuchtigkeit", "luftfeuchte", "feuchtigkeit", "feuchte", "feuchtewert",
-                 "feucht", "trocken", "humidity", "humid"),
+                 "feucht", "trocken", "raumluftfeuchte", "feuchtegrad", "humidity", "humid"),
     "pressure": ("luftdruck", "atmosphärischer druck", "air pressure", "atmospheric pressure"),
     "technical_pressure": ("technischer druck", "heizungsdruck", "wasserdruck", "technical pressure", "heating pressure"),
-    "battery": ("batteriestand", "batterieladestand", "batterie", "akkustand", "akku", "restladung", "battery level", "battery"),
+    "battery": ("batteriestand", "batterieladestand", "batterie", "akkustand", "akku", "restladung", "akkuladung", "akkuprozentzahl", "ladezustand", "ladepegel", "battery level", "battery"),
 }
 FILLERS = frozenset((
     "wie was welche welcher welchen ist sind es die der das den dem im in auf etage vom von des "
@@ -49,8 +50,9 @@ def maximal_hits(text, aliases):
 
 
 _SETPOINT_READ = re.compile(
-    r"\b(?:solltemperatur|sollwert|zieltemperatur|target temperature|setpoint)\b"
+    r"\b(?:solltemperatur|sollwert|zieltemperatur|zielgradzahl|temperaturvorgabe|target temperature|setpoint)\b"
     r"|\bauf wie viel(?: grad)?\b.{0,90}\b(?:eingestellt|gesetzt)\b"
+    r"|\b(?:eingestellt\w*|voreingestellt\w*|gewünscht\w*)\s+(?:grad\w*|temperatur\w*)\b"
 )
 
 
@@ -69,6 +71,7 @@ _NONCURRENT = re.compile(
     r"\b(?:gestern|vorgestern|heute morgen|morgen|übermorgen|damals|historisch|"
     r"vergangen\w*|letzt\w*|durchschnitt\w*|mittelwert|maximum|minimum|\w+ geworden|"
     r"wärmer|kälter|trockener|feuchter|seit|zwischen|erwartet|prognose|"
+    r"vortag\w*|tagesmittel\w*|gestrig\w*|"
     r"yesterday|tomorrow|historical|average|forecast|predicted)\b"
 )
 _COMPLEX = re.compile(
@@ -78,18 +81,46 @@ _COMPLEX = re.compile(
 _OUTDOOR = {"draußen","draussen","außen","aussen","im freien","unter freiem himmel",
             "aussenthermometer","aussentemperatur","outside","outdoors"}
 _MEASUREMENT_HEADS = {
-    "temperature": {"thermometer","temperatursensor","messwert","temperaturmesswert"},
+    "temperature": {"thermometer","temperaturfühler","temperatursensor","messwert","temperaturmesswert"},
     "humidity": {"feuchtesensor","hygrometer","raumluftfeuchte","wert"},
     "pressure": {"barometer","drucksensor","messwert"},
 }
 _ROOM_KINDS = frozenset(_MEASUREMENT_HEADS)
+_READ_FRAME_WORD = re.compile(
+    r"(?:messwert|messung|messgerät|fühler|sensor|gradzahl|zahlenwert|prozentstand|prozentangab)(?:e|en|er|es|s|n)?|"
+    r"(?:gegenwärtig|momentan|aktuell|genau|verfügbar|abrufbar|hilfreich)(?:e|en|er|es|em)?|"
+    r"(?:bestimm|berechn|überprüf|ables|erfass|nenn|zeig|meld|mess|zähl|ergeb|durchgeb|mitteil)(?:e|en|et|t)"
+)
+_QUERY_WORDS = frozenset((
+    "für nur den dort hier wäre es ihn lautet hätte einmal sollte "
+    "erschienen mir ist hat nach nachlesen nachprüfen überprüfen schauen lässt "
+    "wissen sagt stehen steht auskunft nachsehen"
+).split())
+_TIME_SUFFIX = re.compile(r" (?:gerade|jetzt|aktuell|momentan|right now|currently)$")
+
+
+def _unknown_query_words(text, kind, *, historical=False):
+    known=FILLERS | _QUERY_WORDS | _MEASUREMENT_HEADS.get(kind,set())
+    if historical:
+        known=known | {"war","waren","lag","lagen","hatte","hatten","über","ganzen","ganze","tag","raumluft","recorder","aufzeichnungen"}
+    return {word for word in text.split() if word not in known and not _READ_FRAME_WORD.fullmatch(word)}
+
+
+def refine_parsed_room(request, profiles):
+    """Keep exact Registry labels, otherwise strip one present-time suffix."""
+    area=normalized(request.area)
+    known={normalized(label) for profile in profiles for label in profile.areas}
+    if area in known:
+        return request
+    simple=_TIME_SUFFIX.sub("",area)
+    return Request(request.measurement,simple,request.device,request.floor) if simple in known else request
 
 
 def _shape(text):
     if not isinstance(text,str) or not 1<=len(text)<=350 or not all(c.isprintable() for c in text):
         return None
     t=fragment(text)
-    if (looks_like_read_command(t) or t.count(":")+t.count(",")>1
+    if (looks_like_read_command(t) or action_form(text) or t.count(":")+t.count(",")>2
             or not re.fullmatch(r"[\w äöüß\-()/'’,:%]+",t)):
         return None
     if not (QUESTION.match(t) or text.rstrip().endswith(("?","."))
@@ -115,15 +146,21 @@ def missing_scope(text):
     kind=next(iter(kinds))
     if kind not in _ROOM_KINDS or any(occurrences(t,alias) for alias in _OUTDOOR):
         return None
-    return kind if not set(_strip_cues(t,kind).split())-FILLERS-_MEASUREMENT_HEADS[kind] else None
+    return kind if not _unknown_query_words(_strip_cues(t,kind),kind) else None
 
 
-def candidate(text, profiles):
+def candidate(text, profiles, *, historical=False):
     """Return one grounded request or None. Recognized ambiguous scopes fail."""
     t=_shape(text)
     if t is None:
         return None
     kinds=measurement_cues(t)
+    if not kinds:
+        # Instrument words provide category evidence without choosing a room,
+        # sensor or operation. The model still checks the intended metric.
+        instruments={"temperature":{"thermometer","temperaturfühler","temperatursensor"},
+                     "humidity":{"hygrometer","feuchtesensor"},"pressure":{"barometer"}}
+        kinds={kind for kind,names in instruments.items() if set(t.split())&names}
     if not kinds:
         return None
     from itertools import islice
@@ -168,9 +205,24 @@ def candidate(text, profiles):
     if device_hits:
         a,b,device=device_hits[0]
         rest=rest[:a]+" "*(b-a)+rest[b:]
-    if set(_strip_cues(rest,kind).split())-FILLERS-_MEASUREMENT_HEADS.get(kind,set()):
+    if _unknown_query_words(_strip_cues(rest,kind),kind,historical=historical):
         raise ApprovalError("Unsupported measurement modifiers")
     return Request(kind,area,device,floor)
+
+
+def review_focus(text):
+    """A type hypothesis for clarification only, with no proposed target."""
+    t=_shape(text)
+    if t is None or _NONCURRENT.search(t) or _COMPLEX.search(t) or is_setpoint_read(t):
+        return None
+    # Plain missing-room questions already have a local clarification.
+    # Reserve the model for complete, indirect or qualified measurement phrasing.
+    if not QUESTION.match(t) and not re.match(r"^(?:ich|mich)\b",t):
+        return None
+    kinds=measurement_cues(t)
+    if len(kinds)!=1 or not (kinds<=_ROOM_KINDS) or missing_scope(text):
+        return None
+    return next(iter(kinds))
 
 
 def response_schema(kind):

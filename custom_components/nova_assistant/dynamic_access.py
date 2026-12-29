@@ -199,11 +199,28 @@ async def read_dynamic(hass,entry,context,request,options,rules,language,*,expec
                        history_route=history_route)
 
 
+async def plan_dynamic_history(hass,entry,context,query,options,rules):
+    """Resolve the existing dedicated route for a recovered explicit day."""
+    catalog,check,dependencies=await authorize_dynamic(
+        hass,entry,context,query.request,options,rules,history=not query.grounded_day)
+    if query.grounded_day:
+        from .history_access import history_sources
+        profiled=tuple(r for r in dependencies if r.history_phrases or r.history_topics or r.history_sources)
+        if profiled:
+            matches=[r for r in profiled if r.enabled and any(
+                p.aggregation==query.aggregation for p in r.history_phrases
+            ) and history_sources(r,query.aggregation)==check.entities]
+            if len(matches)!=1:
+                raise ApprovalError("Target requires a dedicated verified profile")
+            check=matches[0]
+    return catalog,check,dependencies
+
+
 async def read_dynamic_history(hass, entry, context, query, options, rules):
     """Use exactly one approved sensor and the existing Recorder access layer."""
     from .const import DEFAULTS
     from .history_access import read_history
-    catalog,check,dependencies=await authorize_dynamic(hass,entry,context,query.request,options,rules,history=True)
+    catalog,check,dependencies=await plan_dynamic_history(hass,entry,context,query,options,rules)
     eid=check.entities[0]
     result = await read_history(hass,entry,context,check,query.window,query.aggregation,options)
     for rule in dependencies:
