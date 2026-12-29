@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.58 – Präzisere Messfragen und getrennte Aktionsabsicht
+
+- Messfragen nutzen Raum, Gerät und Messgröße zur Zielbindung. Gleichnamige Quellen und unklare Ortsbezüge führen weiterhin zur Rückfrage.
+- Fragen nach gestrigen Mittel-, Minimal- oder Maximalwerten binden Zeitraum und Quelle an die vorhandenen Verlaufsfreigaben. Folgefragen behalten ihren Gesprächskontext.
+- Medienaufforderungen fallen bei fehlender Aktionsvorlage nicht auf eine Statusabfrage zurück. Bei ungelösten Messfragen kann das Modell die Messklasse für eine Rückfrage bestätigen. [Phase-6-Abnahme](docs/PHASE6_SEMANTIC_PLANNING_DE.md).
+
 ## 0.1.57 – Messfragen, Gerätebezug und Gesprächskontext
 
 - Der Planer bindet frei formulierte Messfragen an vorhandene Räume und geprüfte Quellen. Semantische Abfragen prüfen die Quellenfreigabe vor und nach der Modellwahl.
