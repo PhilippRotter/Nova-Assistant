@@ -22,7 +22,7 @@ READ_DOMAINS = {"sensor", "binary_sensor", "light", "climate", "media_player", "
 SWITCH_OPS = frozenset({"switch_on","switch_off"})
 RELAY_OPS = frozenset({"relay_on","relay_off"})
 VACUUM_OPS = {"vacuum_start":"start","vacuum_pause":"pause","vacuum_dock":"return_to_base"}
-SHOPPING_OPS = frozenset({"shopping_add","shopping_complete"})
+SHOPPING_OPS = frozenset({"shopping_add","shopping_complete","shopping_remove"})
 DEVICE_TYPE_PREVIEWS = {
     "select_preview":"select","number_preview":"number","time_preview":"time",
     "button_preview":"button","cover_open_preview":"cover","cover_close_preview":"cover",

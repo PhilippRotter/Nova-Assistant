@@ -96,7 +96,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                "homeassistant.components.media_player":NS(MediaPlayerEntityFeature=NS(PLAY=1,PAUSE=2,VOLUME_SET=4,NEXT_TRACK=8,PREVIOUS_TRACK=16)),
                "homeassistant.components.climate":NS(ClimateEntityFeature=NS(TARGET_TEMPERATURE=1)),
                "homeassistant.components.vacuum":NS(VacuumEntityFeature=NS(START=1,PAUSE=2,RETURN_TO_BASE=4)),
-               "homeassistant.components.todo":NS(TodoListEntityFeature=NS(CREATE_TODO_ITEM=1,UPDATE_TODO_ITEM=2)),
+               "homeassistant.components.todo":NS(TodoListEntityFeature=NS(CREATE_TODO_ITEM=1,UPDATE_TODO_ITEM=2,DELETE_TODO_ITEM=4)),
                "homeassistant.components.cover":NS(CoverEntityFeature=NS(OPEN=1,CLOSE=2)),
                "homeassistant.exceptions":NS(HomeAssistantError=type("HomeAssistantError",(Exception,),{})),
                "homeassistant.helpers":helpers,
@@ -149,11 +149,16 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         eid=data["entity_id"]
         if domain=="todo":
             if action=="get_items":
-                return {eid:{"items":[dict(item) for item in self.items if item["status"]==data["status"]]}}
+                return {eid:{"items":[dict(item) for item in self.items if "status" not in data or item["status"]==data["status"]]}}
             if action=="add_item":
-                self.items.append({"summary":data["item"],"uid":"fixture-added","status":"needs_action"})
+                sequence=getattr(self,"shopping_add_sequence",0)
+                self.shopping_add_sequence=sequence+1
+                uid=f"fixture-added-{sequence}" if sequence else "fixture-added"
+                self.items.append({"summary":data["item"],"uid":uid,"status":"needs_action"})
             elif action=="update_item":
                 next(item for item in self.items if item["uid"]==data["item"])["status"]=data["status"]
+            elif action=="remove_item":
+                self.items[:]=[item for item in self.items if item["uid"] not in data["item"]]
             else:
                 raise AssertionError(action)
             self.states[eid].state=str(sum(item["status"]=="needs_action" for item in self.items))
@@ -715,6 +720,176 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(writes,[("todo","add_item",{"entity_id":eid,"item":"äpfel"}),
                                  ("todo","update_item",{"entity_id":eid,"item":"fixture-added","status":"completed"})])
         self.assertEqual(self.items[0]["status"],"completed")
+
+    def shopping_extended_fixture(self):
+        eid=self.shopping_fixture()
+        self.states[eid].attributes["supported_features"]=7
+        self.add_rule(eid,"shopping_remove","Entferne {text} aus Beispielliste")
+        self.items=[
+            {"summary":"Brot","uid":"fixture-bread","status":"needs_action"},
+            {"summary":"Butter","uid":"fixture-butter","status":"needs_action"},
+        ]
+        return eid
+
+    async def test_shopping_natural_batch_and_held_out_variants(self):
+        eid=self.shopping_extended_fixture()
+        variants={
+            "shopping_status": (
+                ("Was steht auf der Einkaufsliste?","items"),
+                ("Zeig mir die Einkaufsliste.","items"),
+                ("Lies meine Einkaufsliste vor.","items"),
+                ("Was ist noch auf dem Einkaufszettel?","items"),
+                ("Welche Einkäufe sind offen?",None),
+            ),
+            "shopping_add": (
+                ("Schreib 2 Liter Milch auf die Einkaufsliste.","2 liter milch"),
+                ("Kannst du 500 g Nudeln auf die Einkaufsliste setzen?","500 g nudeln"),
+                ("Notiere 0,5 kg Reis auf dem Einkaufszettel.","0,5 kg reis"),
+                ("Setze Äpfel und Birnen auf die Einkaufsliste.",("äpfel","birnen")),
+                ("Füge Gurken, Tomaten und Spinat zur Einkaufsliste hinzu.",("gurken","tomaten","spinat")),
+                ("Ich hätte gerne Haferflocken auf der Einkaufsliste.","haferflocken"),
+                ("Würdest du Zitronen auf meine Einkaufsliste schreiben?","zitronen"),
+                ("Packe zwei Dosen Bohnen auf die Einkaufsliste.","zwei dosen bohnen"),
+                ("Nüsse auf den Einkaufszettel notieren.","nüsse"),
+                ("Leg 1 Packung Mehl auf die Einkaufsliste, bitte.","1 packung mehl"),
+            ),
+            "shopping_complete": (
+                ("Hak Brot auf der Einkaufsliste ab.","brot"),
+                ("Markiere Butter auf der Einkaufsliste als gekauft.","butter"),
+                ("Könntest du Brot und Butter auf der Einkaufsliste abhaken?",("brot","butter")),
+                ("Butter auf der Einkaufsliste als erledigt markieren.","butter"),
+                ("Bitte, erledige Brot auf meiner Einkaufsliste.","brot"),
+            ),
+            "shopping_remove": (
+                ("Streich Brot von der Einkaufsliste.","brot"),
+                ("Kannst du Butter aus meiner Einkaufsliste entfernen?","butter"),
+                ("Lösch Brot und Butter aus der Einkaufsliste.",("brot","butter")),
+                ("Butter vom Einkaufszettel streichen.","butter"),
+                ("Entferne Brot aus der Einkaufsliste, bitte.","brot"),
+            ),
+        }
+        holdout=(
+            ("Kannst du mir sagen, was noch auf meiner Einkaufsliste steht?","shopping_status","items"),
+            ("Zeige die offenen Artikel auf meiner Einkaufsliste.","shopping_status","items"),
+            ("Könntest du 750 Milliliter Saft auf den Einkaufszettel packen?","shopping_add","750 milliliter saft"),
+            ("Tu Kakao, Zucker und Mandeln auf meine Einkaufsliste.","shopping_add",("kakao","zucker","mandeln")),
+            ("Bitte markiere Brot und Butter auf meiner Einkaufsliste als erledigt.","shopping_complete",("brot","butter")),
+            ("Würdest du Brot und Butter aus meiner Einkaufsliste streichen?","shopping_remove",("brot","butter")),
+        )
+        negative=(
+            "Schreib keine Äpfel auf die Einkaufsliste.",
+            "Streich alles aus der Einkaufsliste.",
+            "Füge Äpfel oder Birnen zur Einkaufsliste hinzu.",
+            "Ich zitiere: Schreib Äpfel auf die Einkaufsliste.",
+            "Wenn ich Äpfel brauche, schreib sie auf die Einkaufsliste.",
+            "Schreib Äpfel und schalte das Licht ein auf die Einkaufsliste.",
+            "Nimm das da von der Einkaufsliste.",
+            "Packe Käse und Käse auf die Einkaufsliste.",
+            "Entferne Brot aus der Einkaufsliste und schalte die Beispielsteckdose ein.",
+        )
+        plan_cases=[]
+        # Oracles are written independently of the parser and compare item data.
+        positives=[(text,op,v) for op,examples in variants.items() for text,v in examples]+list(holdout)
+        for index,(text,op,value) in enumerate(positives,1):
+            with self.subTest(text=text):
+                if value is None:
+                    self.assertNotIn("Offene Einkäufe:",await self.say(text,str(index)))
+                    continue
+                reply=await self.say(text,str(index))
+                if op=="shopping_status":
+                    self.assertIn("Brot, Butter",reply)
+                else:
+                    self.assertTrue(reply.startswith("Soll ich"),reply)
+                    for article in value if isinstance(value,tuple) else (value,):
+                        self.assertIn(article,reply)
+                plan_cases.append(self.replay_case(text,"proposal",op,eid,
+                                                   value=list(value) if isinstance(value,tuple) else value))
+        for index,text in enumerate(negative):
+            reply=await self.say(text,f"denied-{index}")
+            self.assertFalse(reply.startswith("Soll ich"),reply)
+            self.assertIn("keine offene",await self.say("Ja",f"denied-{index}"))
+            plan_cases.append(self.replay_case(text,"no_candidates"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+        self.native.reset_mock()
+        benchmark=self.replay_module()
+        measured=[]
+        for offset in range(0,len(plan_cases),20):
+            cases=plan_cases[offset:offset+20]
+            report=await benchmark.run(self.hass,self.provider,NS(user_id=self.user.id),self.options,
+                import_module(package.__name__+".core").parse_rules(self.options["rules"]),cases,entry=self.entry)
+            self.assertEqual(report["correct"],len(cases),report)
+            self.assertEqual(report["model_api_calls"],0)
+            measured.extend(row["seconds"] for row in report["cases"])
+        self.assertEqual(len(measured),39)
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+        if __import__("os").environ.get("NOVA_REPORT_SHOPPING_TEST"):
+            from statistics import median
+            print(f"shopping: {len(measured)}/{len(measured)} correct, local routing; "
+                  f"p50 {median(measured)*1e3:.2f} ms, p95 {sorted(measured)[37]*1e3:.2f} ms")
+
+    async def test_confirmed_shopping_batch_uses_only_original_items(self):
+        eid=self.shopping_extended_fixture()
+        self.assertIn("brot",await self.say("Streich Brot und Butter von der Einkaufsliste."))
+        self.items[1]["uid"]="fixture-replacement"
+        self.assertIn("nicht sicher",await self.say("Ja"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+        self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.")).startswith("Soll ich"))
+        self.assertIn("bestätigt",await self.say("Ja"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertEqual(self.items,[{"summary":"Butter","uid":"fixture-replacement","status":"needs_action"}])
+        self.assertTrue((await self.say("Schreib 2 kg Mehl und 1 Liter Saft auf die Einkaufsliste.")).startswith("Soll ich"))
+        self.assertIn("bestätigt",await self.say("Ja"))
+        writes=[call.args for call in self.native.await_args_list if call.args[1]!="get_items"]
+        self.assertEqual(writes,[("todo","remove_item",{"entity_id":eid,"item":["fixture-bread"]}),
+                                 ("todo","add_item",{"entity_id":eid,"item":"2 kg mehl"}),
+                                 ("todo","add_item",{"entity_id":eid,"item":"1 liter saft"})])
+
+    async def test_shopping_quantity_duplicate_and_partial_batch(self):
+        eid=self.shopping_extended_fixture()
+        self.items.append({"summary":"Milch","uid":"fixture-milk","status":"needs_action"})
+        self.assertFalse((await self.say("Schreib 2 Liter Milch auf die Einkaufsliste.")).startswith("Soll ich"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertTrue((await self.say("Schreib Reis und Linsen auf die Einkaufsliste.")).startswith("Soll ich"))
+
+        async def fail_second(*args,**kwargs):
+            if args[1]=="add_item" and args[2]["item"]=="linsen":
+                raise sys.modules["homeassistant.exceptions"].HomeAssistantError("fixture failure")
+            return await self.service(*args,**kwargs)
+
+        self.native.side_effect=fail_second
+        reply=await self.say("Ja")
+        self.assertIn("1 von 2 bestätigt",reply)
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertEqual([item["summary"] for item in self.items if item["summary"] in ("reis","linsen")],["reis"])
+        self.assertEqual([call.args[2]["entity_id"] for call in self.native.await_args_list
+                          if call.args[1]=="add_item"],[eid,eid])
+
+    async def test_shopping_uid_cannot_select_another_items_summary(self):
+        self.shopping_extended_fixture()
+        self.items.insert(0,{"summary":"fixture-bread","uid":"fixture-shadow","status":"completed"})
+        self.assertFalse((await self.say("Streich Brot von der Einkaufsliste.")).startswith("Soll ich"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+
+    async def test_shopping_generic_target_refuses_second_native_list(self):
+        other="todo.fixture_second_shop"
+        self.shopping_extended_fixture()
+        self.add_scoped_fixture(other,"Zweitliste","shopping_list","0",{"supported_features":7},permission="read")
+        self.assertFalse((await self.say("Schreib Reis auf die Einkaufsliste.")).startswith("Soll ich"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+        self.assertTrue((await self.say("Schreib Reis auf die Beispielliste.")).startswith("Soll ich"))
+
+    async def test_shopping_remove_requires_dedicated_rule_and_capability(self):
+        eid=self.shopping_fixture()
+        self.items=[{"summary":"Brot","uid":"fixture-bread","status":"needs_action"}]
+        for configured in (False,True):
+            if configured:
+                self.add_rule(eid,"shopping_remove","Entferne {text} aus Beispielliste")
+            self.assertFalse((await self.say("Streich Brot von der Einkaufsliste.")).startswith("Soll ich"))
+            self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
 
     async def test_shopping_rejects_duplicate_replaced_or_revoked_item(self):
         eid=self.shopping_fixture()
@@ -1792,7 +1967,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.options.update(prompt_profiles=library,router_prompt=profile)
         contexts=NS(user_id=self.user.id)
         texts=["Kannst du mir sagen, ob Beispielsteckdose eingeschaltet ist?",
-               "Packe Birnen auf die Beispielliste"]
+               "Packe Birnen zur Beispielliste"]
         operations=["switch_status","shopping_add"]
         expected=[
             dict(decision="proposal",operation="switch_status",targets=[self.outlet],value=None,period=None),

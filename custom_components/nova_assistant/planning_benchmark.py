@@ -22,6 +22,7 @@ from .light_pilot import CONFIRM_TTL, review as review_light
 from .light_regular import requires_confirmation, review_regular_request
 from .semantic_contract import ModelSelectionError
 from .semantic_query import review_focus
+from .shopping_intent import valid_items
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .executor import allowed, eligible
 from .intent_router import ReadIssue, local_model_url, plan_hybrid
@@ -50,7 +51,10 @@ def validate_cases(cases):
                 or not all(isinstance(target,str) and len(target)<=255 for target in expected["targets"])
                 or any(value is not None and not isinstance(value,str)
                        for value in (expected["operation"],expected["period"]))
-                or type(expected["value"]) not in (type(None),int,float,str,dict)):
+                or (type(expected["value"]) not in (type(None),int,float,str,dict)
+                    and not (isinstance(expected["value"],list)
+                             and expected["operation"] in device_commands.SHOPPING_OPS
+                             and valid_items(tuple(expected["value"]))))):
             raise Invalid("Invalid expected benchmark result")
 
 
@@ -64,7 +68,7 @@ def _result(decision, proposal=None):
 
 
 def _wire(operation,targets,value=None,period=None):
-    return dict(decision="proposal",operation=operation,targets=list(targets),value=value,period=period)
+    return dict(decision="proposal",operation=operation,targets=list(targets),value=list(value) if isinstance(value,tuple) else value,period=period)
 
 
 def _window(window):
@@ -72,7 +76,7 @@ def _window(window):
 
 
 async def _device(hass,entry,context,options,match):
-    if match.rule.operation in device_commands.SHOPPING_OPS:
+    if match.rule.operation in device_commands.SHOPPING_OPS or (match.rule.operation=="shopping_status" and match.value=="items"):
         # Shopping contents are resolved during execution review via HA services.
         if not await allowed(hass,context,match.rule,options,device_command=True):
             raise ReadIssue("policy_denied")
@@ -164,6 +168,8 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
         if len(routing.device_candidates)!=1 or routing.legacy_exact:
             return _result("collision")
         return await _device(hass,entry,context,options,routing.device_candidates[0])
+    if local.kind=="shopping_clarify":
+        return _result("no_candidates")
     if local.kind=="clarify_room":
         if options["history"]:
             turn.reads.clarify_room(turn.key,turn.read_token,routing.room_missing,turn.fingerprint)

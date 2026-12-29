@@ -8,6 +8,7 @@ import re
 from .approvals import ApprovalError
 from .core import VACUUM_OPS
 from .data_quality import timestamp
+from .shopping_intent import article_key, item_key, items
 
 VACUUM_PLATFORMS = frozenset({"roborock", "ecovacs", "xiaomi_miio", "irobot"})
 _VACUUM_STATES = {
@@ -86,53 +87,111 @@ def type_preview(state, operation, value, unit):
     return ("Öffnen simuliert.","Opening simulated.") if opening else ("Schließen simuliert.","Closing simulated.")
 
 
-async def shopping_matches(hass, context, eid, value, *, status="needs_action"):
-    """Return exact matching stable IDs from the reviewed local list only."""
+def shopping_feature(operation):
+    from homeassistant.components.todo import TodoListEntityFeature
+    feature = {"shopping_add":"CREATE_TODO_ITEM","shopping_complete":"UPDATE_TODO_ITEM",
+               "shopping_remove":"DELETE_TODO_ITEM"}[operation]
+    return getattr(TodoListEntityFeature,feature,0)
+
+
+async def shopping_items(hass, context, eid, *, status="needs_action"):
+    """Read one native list and validate the identities of every returned row."""
     from homeassistant.exceptions import HomeAssistantError
 
+    data={"entity_id":eid}
+    if status is not None:
+        data["status"]=status
     try:
         async with asyncio.timeout(5):
-            result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":status},
+            result=await hass.services.async_call("todo","get_items",data,
                                                  blocking=True,return_response=True,context=context)
     except (TimeoutError,HomeAssistantError):
         raise ApprovalError("Shopping list read failed") from None
     entry=result.get(eid) if isinstance(result,dict) else None
-    items=entry.get("items") if isinstance(entry,dict) else None
-    if not isinstance(items,list) or len(items)>200:
+    raw=entry.get("items") if isinstance(entry,dict) else None
+    if not isinstance(raw,list) or len(raw)>200:
         raise ApprovalError("Shopping list response unavailable or too large")
-    matches=[]
-    for item in items:
-        if not isinstance(item,dict) or not isinstance(item.get("summary"),str) or item.get("status")!=status:
+    rows={}
+    for item in raw:
+        if (not isinstance(item,dict) or item.get("status") not in ("needs_action","completed")
+                or (status is not None and item.get("status")!=status)):
             raise ApprovalError("Invalid shopping item")
-        if " ".join(item["summary"].casefold().split())!=value:
-            continue
-        uid=item.get("uid")
-        if not isinstance(uid,str) or not 1<=len(uid)<=128 or not uid.isprintable() or uid in matches:
+        uid,summary=item.get("uid"),item.get("summary")
+        if (not isinstance(uid,str) or not 1<=len(uid)<=128 or not uid.isprintable() or uid in rows
+                or not isinstance(summary,str) or not 1<=len(summary)<=160 or not summary.isprintable()):
             raise ApprovalError("Shopping item identity unavailable")
-        matches.append(uid)
-    return tuple(matches)
+        rows[uid]=(summary,item["status"])
+    if status is None:
+        return tuple((uid,summary,item_status) for uid,(summary,item_status) in rows.items())
+    return tuple((uid,summary) for uid,(summary,_) in rows.items())
+
+
+async def shopping_review(hass,context,eid,state,operation,value):
+    feature=shopping_feature(operation)
+    if not has_feature(state,feature):
+        raise ApprovalError("Shopping list capability unavailable")
+    rows=await shopping_items(hass,context,eid,status=None)
+    open_items=tuple((uid,summary) for uid,summary,status in rows if status=="needs_action")
+    matched=[]
+    key=article_key if operation=="shopping_add" else item_key
+    for name in items(value):
+        ids=[uid for uid,summary in open_items if key(summary)==key(name)]
+        if (operation=="shopping_add" and ids) or (operation!="shopping_add" and len(ids)!=1):
+            raise ApprovalError("Shopping item already open or not unique")
+        if ids and any(uid!=ids[0] and summary==ids[0] for uid,summary,_ in rows):
+            # HA accepts a summary as well as a UID and returns the first match.
+            raise ApprovalError("Another item summary shadows the confirmed identity")
+        matched.append(ids[0] if ids else None)
+    if operation=="shopping_add":
+        return None
+    return matched[0] if len(matched)==1 else tuple(matched)
+
 
 async def execute_shopping(hass, context, rule, reviewed, options, language):
-    """Use the confirmed item UID. Only the approved local list may be written."""
+    """Dispatch each confirmed entry once and report verified partial progress."""
+    from homeassistant.exceptions import HomeAssistantError
     from .executor import allowed, msg
 
     eid=rule.entities[0]
-    if rule.operation=="shopping_add":
-        await hass.services.async_call("todo","add_item",{"entity_id":eid,"item":reviewed.value},
-                                       blocking=True,context=context)
-        status="needs_action"
-    elif rule.operation=="shopping_complete" and reviewed.item_uid:
-        await hass.services.async_call("todo","update_item",{"entity_id":eid,"item":reviewed.item_uid,
-                                                            "status":"completed"},blocking=True,context=context)
-        status="completed"
-    else:
-        raise ApprovalError("Shopping confirmation missing")
-    verified=False
-    if await allowed(hass,context,rule,options,device_command=True):
+    op=rule.operation
+    confirmed=items(reviewed.item_uid)
+    names=items(reviewed.value)
+    verified=0
+    for i,name in enumerate(names):
+        state=hass.states.get(eid)
+        if not state or not await allowed(hass,context,rule,options,device_command=True):
+            break
         try:
-            matches=await shopping_matches(hass,context,eid,reviewed.value,status=status)
-            verified=(len(matches)==1 if rule.operation=="shopping_add" else reviewed.item_uid in matches)
-        except ApprovalError:
-            pass
-    return rule.label+": "+(msg(language,"Zielzustand bestätigt.","Target state verified.") if verified
-                            else msg(language,"Zielzustand nicht bestätigt.","Target state not verified."))
+            uid=await shopping_review(hass,context,eid,state,op,name)
+            expected=None if op=="shopping_add" else confirmed[i]
+            if (uid!=expected or hass.states.get(eid) is not state
+                    or not has_feature(state,shopping_feature(op)) or not await allowed(hass,context,rule,options,device_command=True)):
+                break
+            if op=="shopping_add":
+                service,data="add_item",{"item":name}
+            elif op=="shopping_complete":
+                service,data="update_item",{"item":uid,"status":"completed"}
+            else:
+                service,data="remove_item",{"item":[uid]}
+            async with asyncio.timeout(5):
+                await hass.services.async_call("todo",service,{"entity_id":eid,**data},
+                                               blocking=True,context=context)
+            if not await allowed(hass,context,rule,options,device_command=True):
+                break
+            status={"shopping_complete":"completed","shopping_add":"needs_action","shopping_remove":None}[op]
+            current=await shopping_items(hass,context,eid,status=status)
+            if op=="shopping_add":
+                ok=sum(item_key(summary)==item_key(name) for _,summary in current)==1
+            elif op=="shopping_complete":
+                ok=any(row_uid==uid and item_key(summary)==item_key(name) for row_uid,summary in current)
+            else:
+                ok=all(row_uid!=uid for row_uid,_,_ in current)
+            if not ok:
+                break
+            verified+=1
+        except (ApprovalError,TimeoutError,HomeAssistantError):
+            break
+    if verified==len(names):
+        return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified.")
+    return rule.label+": "+msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
+                              f"{verified} of {len(names)} verified. Remaining changes not verified.")

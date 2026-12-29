@@ -13,7 +13,8 @@ from .core import (
     Rule, command_matches, confirmation_answer, exact_read, explicit_control, looks_like_read_command,
 )
 from .data_quality import age_seconds, timestamp
-from .device_types import has_feature, shopping_matches, type_preview, vacuum_review
+from .device_types import has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
+from .shopping_intent import interpret as shopping_intent, valid_items
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -48,7 +49,7 @@ class AmbiguousCommand(ApprovalError):
 @dataclass(frozen=True)
 class Match:
     rule: Rule
-    value: int | float | str | None
+    value: int | float | str | tuple[str, ...] | None
     template: str = ""
     spoken: str = field(default="",compare=False)
     semantic_read: bool = False
@@ -56,14 +57,14 @@ class Match:
 
 @dataclass(frozen=True)
 class Review:
-    value: int | float | str | None
+    value: int | float | str | tuple[str, ...] | None
     policy: bytes
     label: str
     state_stamp: tuple | None
     template: str
     reading: tuple[str, str] | None = None
     spoken: str = ""
-    item_uid: str | None = None
+    item_uid: str | tuple[str, ...] | None = None
 
 
 def _polite_phrase(phrase):
@@ -129,6 +130,11 @@ def candidates(text, rules):
     for rule in rules:
         if rule.operation not in DEVICE_COMMAND_OPS:
             continue
+        if rule.operation in SHOPPING_OPS | {"shopping_status"} and rule.commands:
+            natural=shopping_intent(text,rule.label)
+            if natural and natural[0]==rule.operation:
+                value=natural[1]
+                matches.setdefault((rule,value),Match(rule,value,rule.commands[0],spoken))
         if rule.operation in DEVICE_READ_DOMAINS:
             if (looks_like_read_command(text) or looks_like_read_command(phrase)
                     or explicit_control(phrase,scoped=True)):
@@ -150,6 +156,10 @@ def candidates(text, rules):
 
 
 def _valid_value(rule, value):
+    if rule.operation in SHOPPING_OPS:
+        return valid_items(value)
+    if rule.operation=="shopping_status":
+        return value in (None,"items")
     if rule.operation in _TEXT_SLOTS:
         return isinstance(value,str) and 1<=len(value)<=80 and value.isprintable()
     if rule.operation in {"climate_setpoint_preview","number_preview"}:
@@ -374,7 +384,12 @@ async def review(hass, entry, context, options, match):
                                       qualified=qualified,exact_only=not match.semantic_read) if match.spoken else target
     except ApprovalError as err:
         raise AmbiguousCommand("Ambiguous device name") from err
-    if target is None or spoken_target is None or target.entity!=eid or spoken_target.entity!=eid:
+    list_intent=shopping_intent(match.spoken,rule.label) if domain=="todo" else None
+    generic_list=(list_intent==(rule.operation,value) and spoken_target is None
+                  and {row.entity_id for row in registry.entities.values()
+                       if row.entity_id.startswith("todo.") and row.platform=="shopping_list"}=={eid})
+    if target is None or target.entity!=eid or (not generic_list and
+                                                (spoken_target is None or spoken_target.entity!=eid)):
         raise ApprovalError("Explicit unique device name required")
     if rule.operation in SWITCH_OPS | RELAY_OPS:
         start,end=target.span
@@ -386,23 +401,20 @@ async def review(hass, entry, context, options, match):
             raise ApprovalError("Explicit outlet direction required")
 
     if rule.operation in SHOPPING_OPS:
-        from homeassistant.components.todo import TodoListEntityFeature
-
-        feature=TodoListEntityFeature.CREATE_TODO_ITEM if rule.operation=="shopping_add" else TodoListEntityFeature.UPDATE_TODO_ITEM
-        if not has_feature(state,feature):
-            raise ApprovalError("Shopping list capability unavailable")
-        matches=await shopping_matches(hass,context,eid,value)
-        if (rule.operation=="shopping_add" and matches) or (rule.operation=="shopping_complete" and len(matches)!=1):
-            raise ApprovalError("Shopping item already open or not unique")
+        item_uid=await shopping_review(hass,context,eid,state,rule.operation,value)
+    elif rule.operation=="shopping_status" and value=="items":
+        open_items=await shopping_items(hass,context,eid)
+        entries=", ".join(summary for _,summary in open_items[:20])
+        if len(open_items)>20:
+            entries+=f" (+{len(open_items)-20})"
+        reading=(f"Offene Einkäufe: {entries}.",f"Open shopping items: {entries}.") if entries else (
+            "Die Einkaufsliste ist leer.","The shopping list is empty.")
+    if rule.operation in SHOPPING_OPS or (rule.operation=="shopping_status" and value=="items"):
         if (not await allowed(hass,context,rule,options,device_command=True)
                 or {**DEFAULTS,**entry.data,**entry.options}!=options
-                or getattr(entry.state,"value",None)!="loaded"):
-            raise ApprovalError("Shopping list permission changed")
-        current=hass.states.get(eid)
-        if (current is not state or current.state in {"unknown","unavailable"}
-                or not has_feature(current,feature)):
-            raise ApprovalError("Shopping list state changed")
-        item_uid=matches[0] if matches else None
+                or getattr(entry.state,"value",None)!="loaded" or hass.states.get(eid) is not state
+                or (rule.operation in SHOPPING_OPS and not has_feature(state,shopping_feature(rule.operation)))):
+            raise ApprovalError("Shopping list permission or state changed")
 
     policy=hashlib.sha256(repr(options).encode()).digest()
     return Review(value,policy,state.name,state_stamp,match.template,reading,match.spoken,item_uid)

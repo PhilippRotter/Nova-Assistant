@@ -305,6 +305,10 @@ class NovaConversation(ConversationEntity):
                 except ApprovalError:
                     outcome="policy_rejected"
                     answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")
+            elif local.kind=="shopping_clarify":
+                timings["source"]="clarification"
+                answer=msg(language,"Welchen Artikel und welche Aktion meinst du? Bitte nenne eine freigegebene Aktion für diese Einkaufsliste.",
+                           "Which item and operation do you mean? Please name an approved operation for this shopping list.")
             elif local.kind=="clarify_room":
                 timings["source"]="clarification"
                 if options["history"] and token is not None:
