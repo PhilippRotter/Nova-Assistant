@@ -25,7 +25,7 @@ from .semantic_query import measurement_cues, review_focus
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .read_names import has_light_location
 from .device_types import execute_shopping, update_shopping_quantity
-from .shopping_intent import (QuantityChoice, ShoppingAnchor, implicit_items, model_agrees,
+from .shopping_intent import (QuantityChoice, ShoppingAnchor, ShoppingRead, implicit_items, model_agrees,
                               quantity_answer, quantity_options)
 from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
@@ -540,7 +540,12 @@ class NovaConversation(ConversationEntity):
                         answer=msg(language,"Für diesen Zeitraum sind keine ausreichend belastbaren historischen Statistikwerte verfügbar.","No reliable historical statistics are available for this period.")
             elif local.kind=="denied":
                 outcome="policy_rejected"
-                answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
+                unresolved=legacy_exact[0][1] if legacy_exact else None
+                if isinstance(unresolved,ShoppingRead) and unresolved.kind=="context_count":
+                    answer=msg(language,"Meinst du die Einkaufsliste? Frage nach der Zahl auf der Einkaufsliste.",
+                               "Do you mean the shopping list? Ask how many items are on the shopping list.")
+                else:
+                    answer=msg(language,"Diese Abfrage ist nicht eindeutig freigegeben.","This request is not uniquely approved.")
             elif local.kind=="dynamic_history":
                 query=local.history
                 stage="execution"
@@ -763,7 +768,9 @@ class NovaConversation(ConversationEntity):
                                 and timings["source"]=="exact_read"):
                             rule=rules[plan[0][0]]
                             fixed=fixed_read_request(self.hass,parse_catalog(options["approval_catalog"]),rule)
-                            if fixed is not None:
+                            if rule.operation=="list":
+                                self._remember_shopping(key,token,rule,options)
+                            elif fixed is not None:
                                 turn.measurement(MeasurementContext(fixed,rule.entities[0],
                                     route=rule.id if rule.history_phrases else None))
             _LOGGER.debug("Nova routing finished in %.2fs; routes=%d",time.monotonic()-start,len(plan))

@@ -240,12 +240,18 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
             assert await snapshot()==baseline
             added=await member_assist(phrase)
-            assert "Zielzustand bestätigt" in speech(added),added
+            assert "hinzugefügt" in speech(added),added
             initial=await snapshot()
             assert set(initial)=={key,"probebirne"} and initial[key]==baseline[key] and initial["probebirne"][1]=="needs_action",initial
             read=await member("conversation/process",agent_id=agent,language="de",
                               text="Zeig mir die Einkaufsliste.")
             assert "probebirne" in speech(read).casefold(),read
+            lookup=await member("conversation/process",agent_id=agent,language="de",
+                                text="Steht Probebirne schon auf der Liste?")
+            assert "probebirne" in speech(lookup) and "noch offen" in speech(lookup),lookup
+            count=await member("conversation/process",agent_id=agent,language="de",
+                               text="Wie viele Artikel stehen auf der Einkaufsliste?")
+            assert "Ein Eintrag ist noch offen" in speech(count),count
             assert await snapshot()==initial
             asked=await member_assist("Hake auf der Einkaufsliste Probebirne ab.")
             assert "Möchtest du wirklich" in speech(asked) and "probebirne" in speech(asked),asked
@@ -258,7 +264,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert done=={**baseline,"probebirne":(initial["probebirne"][0],"completed")},done
 
             added=await admin_assist("Setze eine Testpflaume auf die Einkaufsliste.")
-            assert "Zielzustand bestätigt" in speech(added),added
+            assert "hinzugefügt" in speech(added),added
             before_delete=await snapshot()
             assert set(before_delete)=={key,"probebirne","testpflaume"} and before_delete[key]==baseline[key] and before_delete["testpflaume"][1]=="needs_action"
             denied=await outsider_assist("Streiche Testpflaume von der Einkaufsliste.")
@@ -270,7 +276,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             await outsider_assist("Ja",dialog,expected_error="intent-unauthorized")
             assert await snapshot()==before_delete
             confirmed=await member_assist("Ja",dialog)
-            assert "Zielzustand bestätigt" in speech(confirmed),confirmed
+            assert "entfernt" in speech(confirmed),confirmed
             assert await snapshot()==done
             repeated=await member_assist("Ja",dialog)
             assert "keine offene" in speech(repeated),repeated

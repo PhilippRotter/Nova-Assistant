@@ -166,6 +166,31 @@ async def model_agrees(provider,text,value):
 
 
 @dataclass(frozen=True)
+class ShoppingRead:
+    kind: str
+    item: str | None = None
+
+
+def read_query(text):
+    """Identify bounded list questions without inferring a write or a product."""
+    if re.search(r'[;"„“”«»\n]',text):
+        return None
+    phrase=re.sub(_COURTESY,"",frame(text),count=1)
+    target=r"(?:der |meiner |unserer )?(?:einkaufsliste|einkaufszettel|liste)"
+    if re.fullmatch(rf"wie viele (?:offene )?(?:artikel|einträge|einkäufe|dinge) "
+                    rf"(?:stehen|sind) (?:noch )?(?:auf|in) {target}(?: offen)?",phrase):
+        return ShoppingRead("count")
+    if re.fullmatch(r"wie viele (?:artikel|einträge|einkäufe|dinge) (?:fehlen noch|sind noch offen)",phrase):
+        return ShoppingRead("context_count")
+    match=re.fullmatch(rf"(?:steht|stehen|ist|sind) (.+?) (?:auf|in) {target}",phrase)
+    if match:
+        item=re.sub(r" (?:schon|bereits|noch)$","",match[1])
+        if _literal_batch(item)==item:
+            return ShoppingRead("item",item)
+    return None
+
+
+@dataclass(frozen=True)
 class ShoppingAnchor:
     rule: object
     fingerprint: bytes

@@ -17,7 +17,7 @@ from .light_pilot import command as light_command
 from .light_regular import active_policy, resolve_label
 from .light_settings import canonical, effect_name
 from .semantic_contract import Target
-from .shopping_intent import ShoppingAnchor, followup_items, implicit_items, interpret, list_only, reporting_only
+from .shopping_intent import ShoppingAnchor, followup_items, implicit_items, interpret, list_only, read_query, reporting_only
 from .utterance_intent import action_form, non_executable
 from .semantic_query import candidate as semantic_candidate, is_setpoint_read, missing_scope, refine_parsed_room, review_focus
 
@@ -66,18 +66,29 @@ def scope_turn(hass,text,options,configured,now,anchor=None):
     legacy_exact=exact_read(text,configured_enabled) if strict_catalog else None
     device_candidates=(device_commands.candidates(text,configured)
                        if strict_catalog and not options["allow_control"] and not non_executable(text) else ())
-    if (strict_catalog and not legacy_exact and not device_candidates and not non_executable(text)
-            and interpret(text,"Einkaufsliste")==("shopping_status","items")):
+    if strict_catalog and not legacy_exact and not device_candidates and not non_executable(text):
+        shopping_query=read_query(text)
+        shopping_overview=interpret(text,"Einkaufsliste")==("shopping_status","items")
+    else:
+        shopping_query=None
+        shopping_overview=False
+    if shopping_query or shopping_overview:
         from homeassistant.helpers import entity_registry as er
 
         native_lists={row.entity_id for row in er.async_get(hass).entities.values()
                       if row.platform=="shopping_list" and row.entity_id.startswith("todo.")}
         matches=[r.id for r in configured_enabled.values()
                  if r.operation=="list" and len(r.entities)==1 and r.entities[0] in native_lists]
-        if matches:
-            legacy_exact=[(matches[0],None)] if len(native_lists)==len(matches)==1 else [("unknown",None)]
+        if shopping_query and shopping_query.kind=="context_count":
+            if (not options["history"] or not isinstance(anchor,ShoppingAnchor)
+                    or not matches or configured_enabled.get(matches[0])!=anchor.rule):
+                matches=[]
+        if matches or shopping_query:
+            legacy_exact=([(matches[0],shopping_query)] if len(native_lists)==len(matches)==1
+                          else [("unknown",shopping_query)])
     if (strict_catalog and options["history"] and not device_candidates and not legacy_exact
-            and isinstance(anchor,ShoppingAnchor) and configured_enabled.get(anchor.rule.id)==anchor.rule
+            and isinstance(anchor,ShoppingAnchor) and anchor.rule.operation=="shopping_add"
+            and configured_enabled.get(anchor.rule.id)==anchor.rule
             and (value:=followup_items(text)) is not None):
         device_candidates=(device_commands.Match(anchor.rule,value,anchor.rule.commands[0],text,
                                                  shopping_origin="followup"),)

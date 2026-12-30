@@ -5,6 +5,9 @@ Nova verwendet die bestehende native Home-Assistant-Einkaufsliste. Der Pfad ben�
 | Beispiel | Verhalten |
 |---|---|
 | Was steht auf meiner Einkaufsliste? | Offene Einträge lesen. Die Antwort nennt bis zu 20 und die Zahl weiterer Einträge. |
+| Steht Milch schon auf der Liste? | Passende offene Einträge mit eingetragener Menge nennen. Mehrere Treffer, erledigte Einträge und fehlende Einträge werden unterschieden. |
+| Wie viele Artikel stehen auf der Einkaufsliste? | Offene Einträge zählen. Mengen werden dabei nicht addiert. |
+| Wie viele Dinge fehlen noch? | Nur mit einer zuvor eindeutig gelesenen Liste im selben authentifizierten Dialog beantworten. Der Bezug verfällt nach 45 Sekunden oder bei einem Themenwechsel. |
 | Schreib zwei Liter Milch und 500 Gramm Nudeln auf die Einkaufsliste. | Eindeutigen Auftrag direkt bearbeiten. Mengen und Einheiten bleiben im Eintrag erhalten. |
 | Und noch Eier und Butter. | Direkt ergänzen, wenn derselbe Nutzer und Dialog in den letzten 45 Sekunden erfolgreich hinzugefügt haben und keine andere Anfrage dazwischenlag. |
 | Uns fehlen Eier. | Ein eng begrenzter Modellentscheid darf nur die wörtlich erkannten Artikel bestätigen. Nova fragt ausdrücklich nach, bevor eine Änderung möglich ist. |
@@ -13,7 +16,7 @@ Nova verwendet die bestehende native Home-Assistant-Einkaufsliste. Der Pfad ben�
 
 Ein schon offenes Produkt wird nicht doppelt ergänzt. Bei gleicher Menge oder wenn keine neue Menge vorliegt, meldet Nova den vorhandenen Eintrag. Bei unterschiedlichen expliziten Mengen derselben Einheit fragt Nova nach „ersetzen“ oder „erhöhen“. Fehlt die alte Menge, bietet Nova nur das Ersetzen an. Inkompatible Einheiten werden nicht umgerechnet. Eine Mengenänderung braucht die vorhandene Schreibberechtigung, die Updatefähigkeit und eine unveränderte ID mit unverändertem Inhalt. Mögliche Mehrmengen werden vor der Wahl genannt. Ein bloßes „Ja“ wählt keine Menge. Bei mehreren Artikeln mit einem Konflikt bleibt der Auftrag unverändert. Bitte den Konflikt einzeln klären.
 
-„Einkaufsliste“ ohne speziellen Namen darf nur auf eine eindeutig gebundene native Liste verweisen. Vor dem Schreiben prüft Nova erneut Regel, Registry-Bindung, Benutzerberechtigung, Fähigkeit und Eintrags-ID. Home Assistant bietet für mehrere Einkaufsänderungen keine atomare Transaktion. Bei Teilfehlern nennt Nova die Zahl verifizierter Einträge und wiederholt den offenen Teil nicht automatisch. Eine andere Einkaufsanfrage beendet eine offene Löschfrage ausdrücklich. Negation, Zitate, pauschales Löschen und widersprüchliche oder ungeklärte Ziele lösen keine Änderung aus.
+„Einkaufsliste“ ohne speziellen Namen darf nur auf eine eindeutig gebundene native Liste verweisen. Vor dem Schreiben prüft Nova erneut Regel, Registry-Bindung, Benutzerberechtigung, Fähigkeit und Eintrags-ID. Home Assistant bietet für mehrere Einkaufsänderungen keine atomare Transaktion. Nach einer Änderung nennt Nova die tatsächlich verifizierten Artikel und die ausgeführte Aktion. Bei Teilfehlern meldet Nova zusätzlich, wie viele Einträge bestätigt wurden, und wiederholt den offenen Teil nicht automatisch. Eine andere Einkaufsanfrage beendet eine offene Löschfrage ausdrücklich. Negation, Zitate, pauschales Löschen und widersprüchliche oder ungeklärte Ziele lösen keine Änderung aus.
 
 Der automatische Test nutzt synthetische Artikel und simulierte HA-Dienste. Der Planning-Benchmark prüft den Vorschlag und Dialogwechsel ohne Dienste oder Zugriff auf Listeninhalte. Er prüft keine tatsächlich gespeicherten Eintragsmengen. Qualität des echten Modells, Gesprochenes und Weitergabe an die angebundene Oberfläche brauchen eine separate praktische Abnahme.
 

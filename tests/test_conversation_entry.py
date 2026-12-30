@@ -738,21 +738,21 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         add="Schreib Äpfel auf die Einkaufsliste."
         for uid in (None,self.user.id,system.id):
             with self.subTest(uid=uid):
-                self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=uid))
+                self.assertNotIn("hinzugefügt",await self.say(add,user_id=uid))
         self.native.assert_not_called()
         for denied_policy in ("read","control"):
             self.denied.add((eid,denied_policy))
-            self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=tablet.id))
+            self.assertNotIn("hinzugefügt",await self.say(add,user_id=tablet.id))
             self.native.assert_not_called()
             self.denied.clear()
 
-        self.assertIn("bestätigt",await self.say(add,user_id=tablet.id))
+        self.assertIn("hinzugefügt",await self.say(add,user_id=tablet.id))
         self.assertIn("wirklich",await self.say("Hak Äpfel auf der Einkaufsliste ab.",user_id=tablet.id))
         self.assertIn("abgehakt",await self.say("Ja",user_id=tablet.id))
         self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.",user_id=tablet.id)).startswith("Soll ich"))
         self.assertIn("keine offene",await self.say("Ja",user_id=self.user.id))
         self.assertIn("keine offene",await self.say("Ja",session="another",user_id=tablet.id))
-        self.assertIn("bestätigt",await self.say("Ja",user_id=tablet.id))
+        self.assertIn("entfernt",await self.say("Ja",user_id=tablet.id))
         self.assertIn("keine offene",await self.say("Ja",user_id=tablet.id))
         self.assertEqual([(c.args[1],c.args[2]["entity_id"],c.kwargs["context"].user_id)
                           for c in self.native.await_args_list if c.args[1]!="get_items"],
@@ -760,7 +760,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
 
         self.native.reset_mock()
         self.rows[eid].unique_id="fixture-replaced-list"
-        self.assertNotIn("Zielzustand bestätigt",await self.say("Schreib Reis auf die Einkaufsliste.",user_id=tablet.id))
+        self.assertNotIn("hinzugefügt",await self.say("Schreib Reis auf die Einkaufsliste.",user_id=tablet.id))
         self.native.assert_not_called()
 
     async def test_shopping_read_works_before_both_native_write_gates_are_enabled(self):
@@ -794,15 +794,15 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Brot",await self.say("Was steht auf der Einkaufsliste?",user_id=user.id))
                 self.native.reset_mock()
                 if native and guard:
-                    self.assertIn("Zielzustand bestätigt",await self.say(add,user_id=people[0].id))
+                    self.assertIn("hinzugefügt",await self.say(add,user_id=people[0].id))
                     self.assertTrue((await self.say(remove,user_id=people[1].id)).startswith("Soll ich"))
                     self.assertIn("keine offene",await self.say("Ja",user_id=people[2].id))
-                    self.assertIn("Zielzustand bestätigt",await self.say("Ja",user_id=people[1].id))
+                    self.assertIn("entfernt",await self.say("Ja",user_id=people[1].id))
                     writes=[(call.args[1],call.kwargs["context"].user_id)
                             for call in self.native.await_args_list if call.args[1]!="get_items"]
                     self.assertEqual(writes,[("add_item",people[0].id),("remove_item",people[1].id)])
                     self.native.reset_mock()
-                    self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=people[2].id))
+                    self.assertNotIn("hinzugefügt",await self.say(add,user_id=people[2].id))
                     self.native.assert_not_called()
                 else:
                     for user in people[:2]:
@@ -871,6 +871,33 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.native.assert_not_called()
         self.provider._chat.assert_not_called()
 
+    async def test_shopping_count_and_item_lookup_use_read_rule_and_dialog(self):
+        eid=self.shopping_extended_fixture()
+        self.options["history"]=1
+        self.options["rules"]=[r for r in self.options["rules"] if r.get("operation")!="shopping_status"]
+        self.options["rules"].append(dict(id="fixture_list_lookup",operation="list",label="Beispielliste",
+            entities=[eid],fast_aliases=["Was steht auf der Einkaufsliste?"],users=[self.user.id]))
+        self.items=[
+            {"summary":"2 Liter Probesirup","uid":"fixture-one","status":"needs_action"},
+            {"summary":"1 Liter Probesirup","uid":"fixture-two","status":"needs_action"},
+            {"summary":"Probekeks","uid":"fixture-done","status":"completed"},
+        ]
+        followup="Wie viele Dinge fehlen noch?"
+        self.assertNotIn("2 Einträge",await self.say(followup))
+        reply=await self.say("Steht Probesirup schon auf der Liste?")
+        self.assertIn("2 passende offene Einträge",reply)
+        self.assertIn("2 Liter",reply)
+        self.assertIn("1 Liter",reply)
+        self.assertNotIn("2 Einträge",await self.say(followup,session="anderer-dialog"))
+        self.assertIn("2 Einträge",await self.say(followup))
+        self.assertIn("2 Einträge",await self.say("Wie viele Artikel stehen auf der Einkaufsliste?"))
+        self.assertIn("bereits erledigt",await self.say("Steht Probekeks auf der Einkaufsliste?"))
+        self.assertIn("keinen Eintrag",await self.say("Steht 3 Liter Probesirup auf der Einkaufsliste?"))
+        self.native.reset_mock()
+        self.assertNotIn("Probesirup",await self.say("Steht Probesirup auf der Liste?",user_id=None))
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
     async def test_shopping_selection_clarifies_before_any_write(self):
         self.shopping_extended_fixture()
         self.items=[
@@ -889,7 +916,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.items.pop(1)
         self.assertIn("Soll ich",await self.say("Streich eine Probebirne von der Einkaufsliste."))
         self.assertEqual(len(self.items),2)
-        self.assertIn("Zielzustand bestätigt",await self.say("Ja"))
+        self.assertIn("entfernt",await self.say("Ja"))
         self.assertEqual([row["uid"] for row in self.items],["fixture-done"])
         self.provider._chat.assert_not_called()
 
@@ -899,7 +926,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         existing = {"summary": summary, "uid": "fixture-long", "status": "completed"}
         self.items = [existing.copy()]
         reply = await self.say("Schreib einen Testkeks auf die Einkaufsliste.")
-        self.assertIn("Zielzustand bestätigt", reply)
+        self.assertIn("hinzugefügt", reply)
         self.assertEqual(self.items[0], existing)
         self.assertEqual(self.items[1]["summary"], "testkeks")
         self.assertEqual([call.args[1] for call in self.native.await_args_list
@@ -917,7 +944,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(stored=stored):
                 reply=await self.say(f"Setze {spoken} auf die Einkaufsliste.")
-                self.assertIn("Zielzustand bestätigt",reply)
+                self.assertIn("hinzugefügt",reply)
                 self.assertIn(stored,[row["summary"] for row in self.items])
         self.assertIn("wirklich",await self.say("Hake auf der Einkaufsliste die Probebirne ab."))
         self.assertIn("abgehakt",await self.say("Ja"))
@@ -927,7 +954,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Offene Einkäufe: 0",await self.say("Wie viele Einkäufe sind auf Beispielliste offen?"))
         self.native.assert_not_called()
         self.assertEqual((await self.preview("Füge Äpfel zu Beispielliste hinzu"))["status"],"ready")
-        self.assertIn("bestätigt",await self.say("Füge Äpfel zu Beispielliste hinzu"))
+        self.assertIn("hinzugefügt",await self.say("Füge Äpfel zu Beispielliste hinzu"))
         self.assertEqual((await self.preview("Füge Äpfel zu Beispielliste hinzu"))["status"],"rejected")
         self.assertIn("wirklich",await self.say("Erledige Äpfel auf Beispielliste"))
         self.assertIn("abgehakt",await self.say("Ja"))
@@ -1026,7 +1053,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
                         self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
                         self.assertIn("abgehakt",await self.say("Ja",str(index)))
                     else:
-                        self.assertIn("Zielzustand bestätigt",reply)
+                        self.assertIn("hinzugefügt",reply)
                     observed=[call.args[2] for call in self.native.await_args_list if call.args[1]!="get_items"]
                     wanted=value if isinstance(value,tuple) else (value,)
                     if op=="shopping_add":
@@ -1066,17 +1093,17 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.shopping_extended_fixture()
         clock=[400.0]
         self.provider.followups.clock=lambda:clock[0]
-        self.assertIn("bestätigt",await self.say("Setz Milch auf die Einkaufsliste."))
-        self.assertNotIn("bestätigt",await self.say("Und noch Pflaumen.","other-dialog"))
-        self.assertNotIn("bestätigt",await self.say("Und noch Trauben.",user_id="fixture-stranger"))
-        self.assertIn("bestätigt",await self.say("Und noch Eier und Butterkekse."))
+        self.assertIn("hinzugefügt",await self.say("Setz Milch auf die Einkaufsliste."))
+        self.assertNotIn("hinzugefügt",await self.say("Und noch Pflaumen.","other-dialog"))
+        self.assertNotIn("hinzugefügt",await self.say("Und noch Trauben.",user_id="fixture-stranger"))
+        self.assertIn("hinzugefügt",await self.say("Und noch Eier und Butterkekse."))
         self.assertIn("21,4 °C",await self.say("Wie warm ist es im Beispielraum?"))
-        self.assertNotIn("bestätigt",await self.say("Und noch Zucker."))
-        self.assertIn("bestätigt",await self.say("Schreib Joghurt auf die Einkaufsliste."))
+        self.assertNotIn("hinzugefügt",await self.say("Und noch Zucker."))
+        self.assertIn("hinzugefügt",await self.say("Schreib Joghurt auf die Einkaufsliste."))
         clock[0]+=46
-        self.assertNotIn("bestätigt",await self.say("Und noch Heidelbeeren."))
-        self.assertIn("bestätigt",await self.say("Setz Sahne auf die Einkaufsliste."))
-        self.assertNotIn("bestätigt",await self.say("Und noch Licht im Beispielraum."))
+        self.assertNotIn("hinzugefügt",await self.say("Und noch Heidelbeeren."))
+        self.assertIn("hinzugefügt",await self.say("Setz Sahne auf die Einkaufsliste."))
+        self.assertNotIn("hinzugefügt",await self.say("Und noch Licht im Beispielraum."))
         self.assertEqual([r["summary"] for r in self.items if r["uid"].startswith("fixture-added")],
                          ["milch","eier","butterkekse","joghurt","sahne"])
 
@@ -1089,7 +1116,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Abgebrochen",await self.say("Nein"))
         self.assertIn("keine offene",await self.say("Ja"))
         self.assertIn("0,5 liter haferdrink",await self.say("Wir brauchen noch 0,5 Liter Haferdrink und Bananen."))
-        self.assertIn("bestätigt",await self.say("Ja"))
+        self.assertIn("hinzugefügt",await self.say("Ja"))
         self.assertIn("keine offene",await self.say("Ja"))
         self.native.reset_mock()
         model.return_value='{"choice":"1","article":"erfunden"}'
@@ -1134,7 +1161,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Löschfrage wurde abgebrochen",await self.say("Und noch Kekse."))
         self.assertIn("keine offene",await self.say("Ja"))
         self.assertTrue(all(c.args[1]=="get_items" for c in self.native.await_args_list))
-        self.assertIn("bestätigt",await self.say("Setz Kekse auf die Einkaufsliste."))
+        self.assertIn("hinzugefügt",await self.say("Setz Kekse auf die Einkaufsliste."))
 
     async def test_shopping_dry_run_confirmation_and_context_never_read_the_list(self):
         eid=self.shopping_extended_fixture()
@@ -1167,10 +1194,10 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("nicht sicher",await self.say("Ja"))
         self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
         self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.")).startswith("Soll ich"))
-        self.assertIn("bestätigt",await self.say("Ja"))
+        self.assertIn("entfernt",await self.say("Ja"))
         self.assertIn("keine offene",await self.say("Ja"))
         self.assertEqual(self.items,[{"summary":"Butter","uid":"fixture-replacement","status":"needs_action"}])
-        self.assertIn("bestätigt",await self.say("Schreib 2 kg Mehl und 1 Liter Saft auf die Einkaufsliste."))
+        self.assertIn("hinzugefügt",await self.say("Schreib 2 kg Mehl und 1 Liter Saft auf die Einkaufsliste."))
         writes=[call.args for call in self.native.await_args_list if call.args[1]!="get_items"]
         self.assertEqual(writes,[("todo","remove_item",{"entity_id":eid,"item":["fixture-bread"]}),
                                  ("todo","add_item",{"entity_id":eid,"item":"2 kg mehl"}),
@@ -1190,6 +1217,8 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.native.side_effect=fail_second
         reply=await self.say("Schreib Reis und Linsen auf die Einkaufsliste.")
         self.assertIn("1 von 2 bestätigt",reply)
+        self.assertIn("„reis“ wurde zur Einkaufsliste hinzugefügt",reply)
+        self.assertNotIn("linsen",reply)
         self.assertIn("keine offene",await self.say("Ja"))
         self.assertEqual([item["summary"] for item in self.items if item["summary"] in ("reis","linsen")],["reis"])
         self.assertEqual([call.args[2]["entity_id"] for call in self.native.await_args_list
@@ -1209,7 +1238,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.say("Schreib Reis auf die Einkaufsliste.")).startswith("Soll ich"))
         self.assertIn("keine offene",await self.say("Ja"))
         self.native.assert_not_called()
-        self.assertIn("bestätigt",await self.say("Schreib Reis auf die Beispielliste."))
+        self.assertIn("hinzugefügt",await self.say("Schreib Reis auf die Beispielliste."))
 
     async def test_shopping_remove_requires_dedicated_rule_and_capability(self):
         eid=self.shopping_fixture()
@@ -1448,12 +1477,12 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
 
         tablet=users[2].id
         self.assertIn("Brot",await self.say("Was steht auf der Einkaufsliste?",user_id=tablet))
-        self.assertIn("bestätigt",await self.say("Schreib Äpfel auf die Einkaufsliste.",user_id=tablet))
+        self.assertIn("hinzugefügt",await self.say("Schreib Äpfel auf die Einkaufsliste.",user_id=tablet))
         self.assertIn("wirklich",await self.say("Hak Äpfel auf der Einkaufsliste ab.",user_id=users[1].id))
         self.assertIn("abgehakt",await self.say("Ja",user_id=users[1].id))
         self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.",user_id=tablet)).startswith("Soll ich"))
         self.assertIn("keine offene",await self.say("Ja",user_id=users[3].id))
-        self.assertIn("bestätigt",await self.say("Ja",user_id=tablet))
+        self.assertIn("entfernt",await self.say("Ja",user_id=tablet))
         self.assertIn("keine offene",await self.say("Ja",user_id=tablet))
         self.assertIn("nicht eindeutig",await self.say("Schreib Birnen auf die Einkaufsliste.",user_id=users[3].id))
         self.assertIn("nicht eindeutig",await self.say("Schalte Beispielsteckdose ein",user_id=tablet))
@@ -1535,7 +1564,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             result=await first
-        self.assertIn("bestätigt",result)
+        self.assertIn("hinzugefügt",result)
         self.assertEqual(len(self.items),1)
 
     async def test_read_area_rebind_validates_and_reseals_wrapper_without_expanding_it(self):
@@ -1678,7 +1707,7 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
     async def test_hybrid_native_shopping_vacuum_and_simulations(self):
         eid=self.shopping_fixture()
         self.semantic_choice("shopping_add")
-        self.assertIn("bestätigt",await self.say("Packe Birnen zur Beispielliste"))
+        self.assertIn("hinzugefügt",await self.say("Packe Birnen zur Beispielliste"))
         self.provider._chat.assert_awaited_once()
         self.assertEqual([a.args for a in self.native.await_args_list if a.args[1]=="add_item"],
                          [("todo","add_item",{"entity_id":eid,"item":"birnen"})])

@@ -22,7 +22,7 @@ from .light_pilot import CONFIRM_TTL, review as review_light
 from .light_regular import requires_confirmation, review_regular_request
 from .semantic_contract import ModelSelectionError
 from .semantic_query import review_focus
-from .shopping_intent import ShoppingAnchor, implicit_items, model_agrees, valid_items
+from .shopping_intent import ShoppingAnchor, ShoppingRead, implicit_items, model_agrees, valid_items
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .executor import allowed, eligible
 from .intent_router import ReadIssue, local_model_url, plan_hybrid
@@ -254,6 +254,15 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
             return await _device(hass,entry,context,options,plan.proposal.match)
         return _result("proposal",plan.proposal)
 
+    if local.kind=="exact_read" and all(reads[rid].operation=="list" for rid,_ in routing.legacy_exact):
+        rid,value=routing.legacy_exact[0]
+        rule=reads[rid]
+        if not await allowed(hass,context,rule,options):
+            return _result("policy_denied")
+        if options["history"]:
+            turn.reads.remember_shopping(turn.key,turn.read_token,ShoppingAnchor(rule,turn.fingerprint))
+        return _wire("list",rule.entities,{"kind":value.kind,"item":value.item}
+                     if isinstance(value,ShoppingRead) else None)
     legacy=await provider.classify(text,reads,history_text,configured_rules=routing.module_configured)
     if len(legacy)>1:
         if any(rid not in reads for rid,_ in legacy):

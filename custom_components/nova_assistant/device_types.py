@@ -9,7 +9,7 @@ import re
 from .approvals import ApprovalError
 from .core import VACUUM_OPS
 from .data_quality import timestamp
-from .shopping_intent import article_key, item_key, items, new_item_summary
+from .shopping_intent import article_key, item_key, items, new_item_summary, quantity
 
 VACUUM_PLATFORMS = frozenset({"roborock", "ecovacs", "xiaomi_miio", "irobot"})
 _VACUUM_STATES = {
@@ -181,6 +181,39 @@ async def shopping_review(hass,context,eid,state,operation,value):
     return matched[0] if len(matched)==1 else tuple(matched)
 
 
+def shopping_read_answer(rows,query,language):
+    from .executor import msg
+
+    if query.kind in {"count","context_count"}:
+        count=len(rows)
+        return msg(language,"Ein Eintrag ist noch offen." if count==1 else f"{count} Einträge sind noch offen.",
+                   "One item is still open." if count==1 else f"{count} items are still open.")
+    requested=shopping_selection_key(query.item)
+    requested_quantity=quantity(requested)
+    def matches(summary):
+        key=shopping_selection_key(summary)
+        if requested_quantity is not None:
+            return key==requested or quantity(key)==requested_quantity
+        return key==requested or article_key(key)==requested
+
+    opened=[summary for _,summary,status in rows if status=="needs_action" and matches(summary)]
+    completed=sum(status=="completed" and matches(summary) for _,summary,status in rows)
+    if opened:
+        labels=", ".join("„"+summary[:100]+("…" if len(summary)>100 else "")+"“" for summary in opened[:10])
+        if len(opened)==1:
+            return msg(language,f"Auf der Einkaufsliste ist {labels} noch offen.",
+                       f"{labels} is still open on the shopping list.")
+        return msg(language,f"Es gibt {len(opened)} passende offene Einträge: {labels}.",
+                   f"There are {len(opened)} matching open items: {labels}.")
+    if completed:
+        return msg(language,"Der passende Eintrag ist bereits erledigt." if completed==1
+                   else f"Alle {completed} passenden Einträge sind bereits erledigt.",
+                   "The matching item is already complete." if completed==1
+                   else f"All {completed} matching items are already complete.")
+    return msg(language,"Dazu gibt es keinen Eintrag auf der Einkaufsliste.",
+               "There is no matching item on the shopping list.")
+
+
 async def execute_shopping(hass, context, rule, reviewed, options, language, *, current_turn=lambda:True):
     """Dispatch each confirmed entry once and report verified partial progress."""
     from homeassistant.exceptions import HomeAssistantError
@@ -190,8 +223,7 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
     op=rule.operation
     confirmed=items(reviewed.item_uid)
     names=items(reviewed.value)
-    verified=0
-    completed_names=[]
+    verified_names=[]
     for i,name in enumerate(names):
         state=hass.states.get(eid)
         if not state or not await allowed(hass,context,rule,options,device_command=True):
@@ -223,25 +255,30 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
                 completed_summary=next((summary for row_uid,summary in current
                                         if row_uid==uid and shopping_selection_key(summary)==shopping_selection_key(name)),None)
                 ok=completed_summary is not None
-                if ok:
-                    completed_names.append(completed_summary)
             else:
                 ok=all(row_uid!=uid for row_uid,_,_ in current)
             if not ok:
                 break
-            verified+=1
+            verified_names.append(summary_to_add if op=="shopping_add" else
+                                  completed_summary if op=="shopping_complete" else name)
         except (ApprovalError,TimeoutError,HomeAssistantError):
             break
+    message=""
+    if verified_names:
+        labels=", ".join(f"„{name}“" for name in verified_names)
+        verb="wurde" if len(verified_names)==1 else "wurden"
+        de,en={
+            "shopping_add":(f"{labels} {verb} zur Einkaufsliste hinzugefügt.","Added to the shopping list:"),
+            "shopping_complete":(f"{labels} {verb} abgehakt.","Marked complete:"),
+            "shopping_remove":(f"{labels} {verb} von der Einkaufsliste entfernt.","Removed from the shopping list:"),
+        }[op]
+        message=msg(language,de,f"{en} {labels}.")
+    verified=len(verified_names)
     if verified==len(names):
-        if op=="shopping_complete":
-            labels=", ".join(f"„{name}“" for name in completed_names)
-            verb="wurde" if len(completed_names)==1 else "wurden"
-            return msg(language,f"{labels} {verb} abgehakt.",
-                       f"Marked {', '.join(completed_names)} complete."),"success"
-        return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified."),"success"
-    answer=rule.label+": "+msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
-                              f"{verified} of {len(names)} verified. Remaining changes not verified.")
-    return answer,"partial_success" if verified else "unverified"
+        return message,"success"
+    status=msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
+               f"{verified} of {len(names)} verified. Remaining changes not verified.")
+    return " ".join(filter(None,(message,status))),"partial_success" if verified else "unverified"
 
 
 async def update_shopping_quantity(hass,context,rule,existing,value,options,current_turn):

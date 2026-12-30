@@ -342,6 +342,14 @@ async def execute(hass, context, rule, value, options, text, language, *, confir
                 return f"{rule.label}: {condition}, {f.get('templow','–')} bis {f.get('temperature','–')} {unit}." if language.startswith("de") else f"{rule.label}: {condition}, {f.get('templow','–')} to {f.get('temperature','–')} {unit}."
         raise Invalid("No forecast for requested day")
     if op == "list":
+        from .device_types import shopping_items, shopping_read_answer
+        from .shopping_intent import ShoppingRead
+
+        if isinstance(value,ShoppingRead):
+            rows=await shopping_items(hass,context,eid,status=None if value.kind=="item" else "needs_action")
+            if not await allowed(hass,context,rule,options):
+                raise Invalid("Permission denied")
+            return shopping_read_answer(rows,value,language)
         result=await hass.services.async_call("todo","get_items",{"entity_id":eid,"status":"needs_action"},blocking=True,return_response=True,context=context)
         if not await allowed(hass,context,rule,options):
             raise Invalid("Permission denied")
