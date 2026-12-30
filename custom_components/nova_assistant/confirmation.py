@@ -13,6 +13,15 @@ class Pending:
         self._clean()
         if not key[0] or not key[1] or rule.operation not in ((DEVICE_COMMAND_OPS & CONTROL_OPS)-DEVICE_PREVIEW_OPS if device_command else CONFIRMABLE_OPS):
             raise Invalid("Confirmation cannot be bound to a user/session")
+        self._store(key,rule,value)
+
+    def set_export(self,key,rule,value):
+        self._clean()
+        if not key[0] or not key[1] or rule.operation!="list":
+            raise Invalid("Export confirmation cannot be bound to a user/session")
+        self._store(key,rule,value)
+
+    def _store(self,key,rule,value):
         if len(self.items)>=100:
             self.items.pop(next(iter(self.items)))
         self.items[key]=(time.monotonic()+45,rule,value)

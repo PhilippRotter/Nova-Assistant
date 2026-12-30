@@ -30,7 +30,7 @@ from .shopping_intent import (QuantityChoice, ShoppingAnchor, ShoppingRead, impl
 from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
 from .light_settings import EffectUnavailable
-from . import device_commands, intent_router, semantic_light
+from . import device_commands, intent_router, semantic_light, shopping_telegram
 from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
 
@@ -122,6 +122,50 @@ class NovaConversation(ConversationEntity):
             fingerprint=hashlib.sha256(repr(options).encode()).digest()
             self.provider.followups.remember_shopping(key,token,ShoppingAnchor(rule,fingerprint))
 
+    async def _telegram_turn(self, user_input, options, key, token, target, pending, decision, language):
+        from homeassistant.exceptions import HomeAssistantError
+
+        context=user_input.context
+        current=lambda:(self._shopping_current(key,token)
+                        and options=={**DEFAULTS,**self.entry.data,**self.entry.options})
+        try:
+            if self.provider.light_pilot.arm or self.provider.light_pilot.running:
+                raise ApprovalError("Another action is armed")
+            if target is None:
+                if not decision:
+                    return msg(language,"Versand abgebrochen.","Sending cancelled."),False,"cancelled"
+                rule,export=pending
+                if not current() or (rule,export)!=(
+                        await shopping_telegram.resolve(self.hass,context,options,export.alias))[:2]:
+                    raise ApprovalError("Telegram confirmation changed")
+            else:
+                rule,export,_,is_self=await shopping_telegram.resolve(self.hass,context,options,target)
+                if not current():
+                    raise ApprovalError("Telegram turn changed")
+                if not is_self:
+                    self.provider.pending.set_export(key,rule,export)
+                    return msg(language,f"Soll ich die offenen Einkaufsartikel per Telegram an „{export.alias}“ senden?",
+                               f"Send the open shopping items to “{export.alias}” via Telegram?"),False,"confirmation_required"
+            busy=self.provider.native_busy
+            if "notify" in busy:
+                raise ApprovalError("Telegram export busy")
+            busy.add("notify")
+            try:
+                await shopping_telegram.send(self.hass,context,options,rule,export,current=current)
+            finally:
+                busy.remove("notify")
+            return msg(language,"Die Einkaufsliste wurde an Telegram übergeben.",
+                       "The shopping list was sent to Telegram."),True,"success"
+        except shopping_telegram.ExportReadError:
+            return msg(language,"Ich konnte die Einkaufsliste nicht lesen. Es wurde nichts gesendet.",
+                       "I could not read the shopping list. Nothing was sent."),False,"data_unavailable"
+        except (ApprovalError,Invalid):
+            return msg(language,"Für diesen Versand ist kein eindeutiger freigegebener Telegram-Empfänger verfügbar. Nenne gegebenenfalls den freigegebenen Namen.",
+                       "No unique approved Telegram recipient is available for this request. Specify an approved name if applicable."),False,"policy_rejected"
+        except (TimeoutError,HomeAssistantError):
+            return msg(language,"Der Telegram-Versand konnte nicht bestätigt werden.",
+                       "The Telegram send could not be verified."),False,"unverified"
+
     async def _shopping_update_rule(self,context,options,eid):
         found=[r for r in parse_rules(options["rules"])
                if r.operation=="shopping_complete" and r.entities==(eid,) and r.enabled and r.commands]
@@ -212,6 +256,8 @@ class NovaConversation(ConversationEntity):
         quality_details=[]
         outcome='unresolved'
         stage='eligibility'
+        export_target=shopping_telegram.request(user_input.text)
+        private_export=export_target is not None
         try:
             # Consume old context before the first await. Concurrent or
             # unsuccessful turns must not restore a superseded anchor.
@@ -224,6 +270,8 @@ class NovaConversation(ConversationEntity):
             pilot_seq,pilot_pending=pilot.begin(key)
             pilot_generation=pilot.seq
             pending=self.provider.pending.pop(key)
+            export_pending=pending and isinstance(pending[1],shopping_telegram.Export)
+            private_export=private_export or bool(export_pending)
             configured=parse_rules(options["rules"])
             rules=await eligible(self.hass,user_input.context,configured,options)
             now=dt_util.now()
@@ -248,7 +296,12 @@ class NovaConversation(ConversationEntity):
             if decision is None and not (semantic_rejected or semantic_target is not None or light_request is not None):
                 local=plan_local(self.hass,user_input.text,routing,rules,now)
             quantity_index=quantity_answer(user_input.text)
-            if pending and isinstance(pending[1],QuantityChoice) and (decision is not None or quantity_index is not None):
+            if export_target is not None or (export_pending and decision is not None):
+                timings["source"]="device_command"
+                stage="execution"
+                answer,success,outcome=await self._telegram_turn(
+                    user_input,options,key,token,export_target,pending,decision,language)
+            elif pending and isinstance(pending[1],QuantityChoice) and (decision is not None or quantity_index is not None):
                 timings["source"]="device_command"
                 if quantity_index is None:
                     outcome="cancelled"
@@ -702,7 +755,8 @@ class NovaConversation(ConversationEntity):
                     timings.setdefault("routing_seconds",time.monotonic()-started)
                     add_model_timings(timings,self.provider)
             else:
-                history=legacy_history((c.content for c in chat_log.content[:-1] if c.role=="user"),
+                history=legacy_history((c.content for c in chat_log.content[:-1]
+                                        if c.role=="user" and shopping_telegram.request(c.content) is None),
                                        options["history"])
                 stage="routing"
                 route_start=time.monotonic()
@@ -797,6 +851,8 @@ class NovaConversation(ConversationEntity):
             answer=msg(language,"Die Anfrage konnte nicht sicher ausgeführt oder ausgelesen werden.","The request could not be safely executed or read.")
         elapsed=time.monotonic()-start
         timings["response_seconds"]=max(0,elapsed-timings.get("eligibility_seconds",0)-timings.get("routing_seconds",0))
-        self.provider.record(elapsed,[rid for rid,_ in plan],success,user_input.text,answer,timings=timings,outcome=outcome,quality_details=quality_details)
+        self.provider.record(elapsed,[rid for rid,_ in plan],success,
+                             "" if private_export else user_input.text,"" if private_export else answer,
+                             timings=timings,outcome=outcome,quality_details=quality_details)
         chat_log.async_add_assistant_content_without_tools(AssistantContent(agent_id=user_input.agent_id or self.entity_id,content=answer))
         return conversation.async_get_result_from_chat_log(user_input,chat_log)

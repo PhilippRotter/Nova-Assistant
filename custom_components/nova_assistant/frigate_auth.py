@@ -19,8 +19,8 @@ def auth_ready(options):
 
 
 def public_options(options):
-    """Panel responses must never contain Frigate login credentials."""
-    return {**{k:v for k,v in options.items() if k not in {"frigate_username","frigate_password"}},
+    """Panel options omit private login and Telegram recipient configuration."""
+    return {**{k:v for k,v in options.items() if k not in {"frigate_username","frigate_password","shopping_telegram"}},
             "frigate_auth_configured":auth_ready(options)}
 
 

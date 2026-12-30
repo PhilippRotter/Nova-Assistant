@@ -281,6 +281,9 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             repeated=await member_assist("Ja",dialog)
             assert "keine offene" in speech(repeated),repeated
             assert await snapshot()==done
+            no_export=await member_assist("Schick mir die Einkaufsliste.")
+            assert "kein eindeutiger freigegebener Telegram-Empfänger" in speech(no_export),no_export
+            assert await snapshot()==done
             assert len(CALLS)==calls_start
     print("PASS: authenticated HA Assist shopping migration, CRUD, scoped denial and one-time confirmation")
 

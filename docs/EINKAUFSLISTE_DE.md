@@ -86,3 +86,16 @@ Erwartet wird `status: reviewed` mit `review_sha256` und `planned_active_sha256`
 Erwartet wird `status: activated`. Der zurückgegebene `active_sha256` muss dem zuvor geprüften Zielwert entsprechen. Die Migration lässt alle gespeicherten Regeln und Nutzerfilter bestehen. Sie setzt den maschinenlesbaren Schutzschlüssel nur auf der schon freigegebenen Liste und aktiviert Gerätebefehle nur bei zuvor leerem nativen Umfang. Einträge, Identitäten und bestehende Licht- und Wrapper-Berechtigungen bleiben bis auf ihre Katalog-Digests erhalten. Ein anderer nativer Schutzschlüssel, unklare Liste, abweichende Registry-Bindung, veränderte Rechte, ein ungeprüftes Lichtprofil, ein veralteter Digest oder eine laufende bzw. vorbereitete Aktion blockiert die Migration. Die Live-Prüfung kann bei einem vorübergehend nicht prüfbaren Ziel fehlschlagen.
 
 **Rücknahme der Schreibfunktion:** Die drei betroffenen Regelobjekte über den normalen Regeleditor mit aktueller Regelprüfsumme auf `enabled: false` setzen. So bleiben Lesen, die übrigen Regeln und die Lichtbindungen erhalten. Der gezielte Aktivierungsaufruf überschreibt keine einmal migrierte Konfiguration. Eine exakte Rücknahme des alten Katalog-Digests benötigt einen gesondert geprüften Rückweg.
+
+## Optionaler Telegram-Export
+
+Ohne eine administrativ geprüfte private Konfiguration bleibt der Versand gesperrt. Für die lokale Einrichtung dient der Admin-WebSocket-Aufruf `nova_assistant/shopping_telegram`. `config` enthält die ID der bestehenden Leseregel unter `list_rule` und genau drei Objekte unter `recipients`. Jedes Objekt enthält:
+
+- `alias` als eindeutigen kleingeschriebenen Namen für „Schick die Einkaufsliste an …“.
+- `entity_id` als bereits verifizierte native Telegram-Notify-Entität.
+- `owner` als authentifizierte HA-Nutzer-ID für genau zwei persönliche Ziele. Für den einzeln geprüften Gruppenchat ist `owner` null. Ein geteiltes Konto wird keinem persönlichen Ziel als Eigentümer zugeordnet.
+- `senders` als ausdrückliche Liste zulässiger HA-Nutzer. Diese brauchen zudem die bestehenden Listenleserechte und HA-Kontrollrechte für das jeweilige Notify-Ziel.
+
+Der erste Aufruf mit `config` liefert `review_sha256` und sendet nichts. Nach Prüfung der Empfänger durch den Administrator dieselbe Konfiguration mit `expected_review` und `confirm: "VERIFY_PRIVATE_TELEGRAM_TARGETS"` übergeben. Die Anbindung prüft Telegram-Plattform, Registry, Konfiguration und Chattyp. Zur Deaktivierung dieselben Schritte mit `config: null` ausführen. Empfängerdaten nur privat in Home Assistant eingeben.
+
+„Schick mir die Einkaufsliste“ sendet direkt, wenn der aktuelle authentifizierte Nutzer genau ein eigenes Ziel hat. Ein anderer benannter Empfänger und der freigegebene Gruppenchat erfordern ein einmaliges Ja im selben Dialog. Gesendet werden ausschließlich offene Einträge samt eingetragener Mengen. Bei Zeitüberschreitung wird kein zweiter Versand gestartet. Die Antwort bestätigt die erfolgreiche Übergabe an Telegram. Eine Lesebestätigung vom Empfänger gibt es dabei nicht.

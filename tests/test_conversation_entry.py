@@ -898,6 +898,107 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.native.assert_not_called()
         self.provider._chat.assert_not_called()
 
+    async def telegram_fixture(self):
+        telegram=import_module(package.__name__+".shopping_telegram")
+        eid=self.shopping_extended_fixture()
+        self.options["rules"].append(dict(id="fixture_export_list",operation="list",label="Beispielliste",
+            entities=[eid],fast_aliases=["Was steht auf der Einkaufsliste?"]))
+        other=NS(id="fixture-other",is_active=True,is_admin=False,permissions=self.user.permissions)
+        shared=NS(id="fixture-shared",is_active=True,is_admin=False,permissions=self.user.permissions)
+        users={u.id:u for u in (self.user,other,shared)}
+        self.hass.auth.async_get_user.side_effect=users.get
+        config=NS(domain="telegram_bot",state=NS(value="loaded"),
+                  options={"parse_mode":"html"},subentries={})
+        self.hass.config_entries.async_get_entry=lambda key:config if key=="bot-fixture" else None
+        profiles=[]
+        for alias,owner,chat in (("testperson",self.user.id,101),("gast",other.id,102),("testgruppe",None,-103)):
+            target=f"notify.{alias}"
+            self.rows[target]=NS(entity_id=target,id=target,unique_id=alias,device_id=None,
+                                  config_entry_id="bot-fixture",config_subentry_id=alias,
+                                  platform="telegram_bot",area_id=None,disabled_by=None)
+            self.states[target]=NS(entity_id=target,state="unknown",name=alias,attributes={})
+            config.subentries[alias]=NS(data={"chat_id":chat})
+            profiles.append(dict(alias=alias,entity_id=target,owner=owner,senders=list(users)))
+        self.hass.services.has_service=lambda domain,service:(domain,service)==("notify","send_message")
+
+        async def service(domain,action,data,**kwargs):
+            if domain=="notify":
+                if action!="send_message" or not kwargs["blocking"]:
+                    raise AssertionError("Unexpected notify call")
+                return None
+            return await self.service(domain,action,data,**kwargs)
+
+        self.native.side_effect=service
+        return telegram,config,{"list_rule":"fixture_export_list","recipients":profiles},shared
+
+    async def test_shopping_telegram_sends_only_reviewed_recipient_once(self):
+        telegram,config,proposed,shared=await self.telegram_fixture()
+        self.items=[
+            {"summary":"2 Liter A&B","uid":"fixture-open","status":"needs_action"},
+            {"summary":"Erledigter Testartikel","uid":"fixture-closed","status":"completed"},
+        ]
+        self.assertIn("kein eindeutiger",await self.say("Schick mir die Einkaufsliste"))
+        self.native.assert_not_called()
+        _,approved=await telegram.review(self.hass,self.entry,self.user,proposed)
+        self.options[telegram.KEY]=approved
+        self.assertIn("kein eindeutiger",await self.say("Schick mir die Einkaufsliste",user_id=shared.id))
+        self.native.assert_not_called()
+        self.assertIn("übergeben",await self.say("Schick mir die Einkaufsliste"))
+        first,second=self.native.await_args_list
+        self.assertEqual(first.args,("todo","get_items",{"entity_id":"todo.fixture_shop","status":"needs_action"}))
+        self.assertEqual(second.args,("notify","send_message",
+                         {"entity_id":"notify.testperson","message":"Einkaufsliste\n• 2 Liter A&amp;B"}))
+        self.native.reset_mock()
+        self.assertIn("testgruppe",await self.say("Schick die Einkaufsliste an Testgruppe"))
+        self.assertIn("keine offene",await self.say("Ja",session="fremder-dialog"))
+        self.native.assert_not_called()
+        self.assertIn("übergeben",await self.say("Ja"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        sends=[call for call in self.native.await_args_list if call.args[0]=="notify"]
+        self.assertEqual(len(sends),1)
+        self.assertEqual(sends[0].args[2]["entity_id"],"notify.testgruppe")
+        self.provider._chat.assert_not_called()
+
+    async def test_shopping_telegram_rechecks_recipient_and_list(self):
+        telegram,config,proposed,_=await self.telegram_fixture()
+        _,approved=await telegram.review(self.hass,self.entry,self.user,proposed)
+        self.options[telegram.KEY]=approved
+        self.assertIn("gast",await self.say("Schick die Einkaufsliste an Gast"))
+        config.subentries["gast"].data["chat_id"]=104
+        self.assertIn("kein eindeutiger",await self.say("Ja"))
+        self.native.assert_not_called()
+        config.subentries["gast"].data["chat_id"]=102
+        self.assertIn("gast",await self.say("Schick die Einkaufsliste an Gast"))
+        self.assertIn("abgebrochen",await self.say("Nein"))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.denied.add(("todo.fixture_shop","read"))
+        self.assertIn("kein eindeutiger",await self.say("Schick mir die Einkaufsliste"))
+        self.native.assert_not_called()
+        from nova_conversation_entry_test.frigate_auth import public_options
+        self.assertNotIn(telegram.KEY,public_options(self.options))
+        proposed["recipients"][2]["entity_id"]="notify.gast"
+        with self.assertRaises(ApprovalError):
+            await telegram.review(self.hass,self.entry,self.user,proposed)
+
+    async def test_shopping_telegram_does_not_retry_or_claim_failed_send(self):
+        telegram,_,proposed,_=await self.telegram_fixture()
+        _,approved=await telegram.review(self.hass,self.entry,self.user,proposed)
+        self.options[telegram.KEY]=approved
+
+        async def fail(domain,action,data,**kwargs):
+            if domain=="notify":
+                raise sys.modules["homeassistant.exceptions"].HomeAssistantError("synthetic failure")
+            return await self.service(domain,action,data,**kwargs)
+
+        self.native.side_effect=fail
+        self.assertIn("nicht bestätigt",await self.say("Schick mir die Einkaufsliste"))
+        self.assertEqual(sum(call.args[0]=="notify" for call in self.native.await_args_list),1)
+        self.native.reset_mock()
+        self.items=[{"summary":"Ungültiger Testeintrag","uid":"","status":"needs_action"}]
+        self.assertIn("nicht lesen",await self.say("Schick mir die Einkaufsliste"))
+        self.assertEqual([call.args[0] for call in self.native.await_args_list],["todo"])
+        self.provider._chat.assert_not_called()
+
     async def test_shopping_selection_clarifies_before_any_write(self):
         self.shopping_extended_fixture()
         self.items=[

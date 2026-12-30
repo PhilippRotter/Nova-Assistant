@@ -62,6 +62,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_approval_active_get)
     websocket_api.async_register_command(hass,ws_read_area_rebind)
     websocket_api.async_register_command(hass,ws_shopping_activate)
+    websocket_api.async_register_command(hass,ws_shopping_telegram)
     websocket_api.async_register_command(hass,ws_approval_activate)
     websocket_api.async_register_command(hass,ws_approval_suspend)
     websocket_api.async_register_command(hass,ws_approval_revoke)
@@ -842,6 +843,42 @@ async def ws_shopping_activate(hass,connection,message):
     except (ApprovalError,Invalid):
         connection.send_error(message["id"],"shopping_activation_rejected",
                               "Shopping scope, registry, users, lighting proof or current review unavailable")
+        return
+    connection.send_result(message["id"],result)
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/shopping_telegram",
+    vol.Required("config"):vol.Any(None,dict),
+    vol.Optional("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Optional("confirm"):vol.In(["VERIFY_PRIVATE_TELEGRAM_TARGETS"]),
+})
+@websocket_api.async_response
+async def ws_shopping_telegram(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry is None:
+        return
+    from .approvals import ApprovalError
+    from .shopping_telegram import KEY, review
+
+    runtime=entry.runtime_data
+    expected=message.get("expected_review")
+    try:
+        if (expected is None)!=("confirm" not in message):
+            raise ApprovalError("Telegram review confirmation incomplete")
+        proof, config=await review(hass,entry,connection.user,message["config"])
+        if expected is None:
+            result={"status":"reviewed","review_sha256":proof}
+        else:
+            if (expected!=proof or runtime is not entry.runtime_data or runtime.native_busy
+                    or runtime.light_pilot.running):
+                raise ApprovalError("Telegram review changed or busy")
+            options=profile_options(entry)
+            options[KEY]=config
+            commit_profile_options(hass,entry,options)
+            result={"status":"active" if config else "disabled"}
+    except (ApprovalError,Invalid):
+        connection.send_error(message["id"],"shopping_telegram_rejected","Telegram export review unavailable")
         return
     connection.send_result(message["id"],result)
 
