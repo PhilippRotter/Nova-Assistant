@@ -65,6 +65,200 @@ async def wait_ready(session,process):
         await asyncio.sleep(1)
     raise RuntimeError("HA onboarding readiness timed out")
 
+async def shopping_auth_e2e(session, req, owner_token, agent):
+    """Exercise the production shopping migration through real HA user sessions."""
+    from contextlib import asynccontextmanager
+    from itertools import count
+
+    @asynccontextmanager
+    async def connect(access_token):
+        async with session.ws_connect(BASE+"/api/websocket") as socket:
+            assert (await socket.receive_json())["type"]=="auth_required"
+            await socket.send_json({"type":"auth","access_token":access_token})
+            assert (await socket.receive_json())["type"]=="auth_ok"
+            ids=count(1)
+
+            async def command(kind, **data):
+                mid=next(ids)
+                await socket.send_json({"id":mid,"type":kind,**data})
+                result=await socket.receive_json(timeout=20)
+                assert result.get("id")==mid and result.get("success"),result
+                return result["result"]
+
+            async def assist(text, conversation_id=None):
+                mid=next(ids)
+                await socket.send_json({"id":mid,"type":"assist_pipeline/run","pipeline":pipeline_id,
+                                        "start_stage":"intent","end_stage":"intent",
+                                        "input":{"text":text},"conversation_id":conversation_id})
+                response=None
+                async with asyncio.timeout(20):
+                    while True:
+                        message=await socket.receive_json()
+                        assert message.get("id")==mid,message
+                        if message["type"]=="result":
+                            assert message["success"],message
+                            continue
+                        event=message["event"]
+                        if event["type"]=="intent-start":
+                            assert event["data"]["engine"]==agent,event
+                        elif event["type"]=="intent-end":
+                            response=event["data"]["intent_output"]
+                        elif event["type"]=="error":
+                            raise AssertionError(event)
+                        elif event["type"]=="run-end":
+                            assert response is not None,event
+                            return response
+
+            yield command,assist
+
+    async def create_member(command, name):
+        user=(await command("config/auth/create",name=name,group_ids=["system-users"]))["user"]
+        assert not user["is_admin"] and user["is_active"],user
+        username="nova_ci_"+name.lower()
+        password="ci-only-shopping-password"
+        await command("config/auth_provider/homeassistant/create",user_id=user["id"],
+                      username=username,password=password)
+        client=BASE+"/"
+        flow=await req("POST","/auth/login_flow",json={"client_id":client,
+                       "redirect_uri":client,"handler":["homeassistant",None]})
+        login=await req("POST","/auth/login_flow/"+flow["flow_id"],
+                        json={"client_id":client,"username":username,"password":password})
+        assert login["type"]=="create_entry"
+        token=await req("POST","/auth/token",data={"grant_type":"authorization_code",
+                        "client_id":client,"code":login["result"]})
+        return user["id"],token["access_token"]
+
+    def speech(response):
+        return response["response"]["speech"]["plain"]["speech"]
+
+    headers={"Authorization":"Bearer "+owner_token}
+    flow=await req("POST","/api/config/config_entries/flow",headers=headers,json={"handler":"shopping_list"})
+    if flow["type"]=="form":
+        flow=await req("POST","/api/config/config_entries/flow/"+flow["flow_id"],headers=headers,json={})
+    assert flow["type"]=="create_entry",flow
+    lists=[]
+    for _ in range(20):
+        states=await req("GET","/api/states",headers=headers)
+        lists=[state["entity_id"] for state in states if state["entity_id"].startswith("todo.")]
+        if lists:
+            break
+        await asyncio.sleep(1)
+    assert len(lists)==1,lists
+    target=lists[0]
+
+    async def snapshot():
+        response=await req("POST","/api/services/todo/get_items?return_response",headers=headers,
+                           json={"entity_id":target})
+        return {row["summary"].casefold(): (row["uid"],row["status"])
+                for row in response["service_response"][target]["items"]}
+
+    async with connect(owner_token) as (admin,admin_assist):
+        owner=await admin("auth/current_user")
+        assert owner["is_admin"],owner
+        # Onboarding uses English, while the production-style commands and list name are German.
+        await admin("config/entity_registry/update",entity_id=target,name="Einkaufsliste")
+        member_id,member_token=await create_member(admin,"Member")
+        outsider_id,outsider_token=await create_member(admin,"Outsider")
+
+        pipeline=await admin("assist_pipeline/pipeline/create",name="Nova CI Shopping",language="de",
+                             conversation_engine=agent,conversation_language="de",prefer_local_intents=False,
+                             stt_engine=None,stt_language=None,tts_engine=None,tts_language=None,tts_voice=None,
+                             wake_word_entity=None,wake_word_id=None)
+        pipeline_id=pipeline["id"]
+        subjects=[owner["id"],member_id]
+        rules=[{"id":"ci_shopping_read","operation":"list","label":"Einkaufsliste",
+                "entities":[target],"fast_aliases":["Was steht auf der Einkaufsliste?"]}]
+        for operation,command in (
+            ("shopping_add","Setze {text} auf die Einkaufsliste"),
+            ("shopping_complete","Hak {text} auf der Einkaufsliste ab"),
+            ("shopping_remove","Streiche {text} von der Einkaufsliste"),
+        ):
+            rules.append({"id":"ci_"+operation,"operation":operation,"label":"Einkaufsliste",
+                          "entities":[target],"users":subjects,"commands":[command]})
+        before=await admin("nova_assistant/get")
+        await admin("nova_assistant/save",rules=rules,expected_rules_sha256=before["rules_sha256"])
+
+        draft={"schema":"nova.phase3.approval_draft.v1","status":"draft_not_active","default_permission":"none",
+               "entity_permissions":{target:{"area":"ci_kitchen","permission":"control",
+                                             "implementation_guard":"CI reviewed shopping list rule scope"}}}
+        stored=await admin("nova_assistant/approval_draft_get")
+        review=await admin("nova_assistant/approval_preview",catalog=draft)
+        draft_saved=await admin("nova_assistant/approval_draft_save",catalog=draft,
+                                expected_revision=stored["revision"],expected_sha256=review["sha256"])
+        current=await admin("nova_assistant/approval_active_get")
+        active=await admin("nova_assistant/approval_activate",revision=draft_saved["revision"],
+                           sha256=review["sha256"],registry_sha256=review["registry_sha256"],
+                           expected_active=current["sha256"],confirm="ACTIVATE_READ_ONLY")
+        assert active["status"]=="active_read_only",active
+        pre_migration=await admin("nova_assistant/get")
+
+        async with connect(member_token) as (member,member_assist), connect(outsider_token) as (outsider,outsider_assist):
+            member_user=await member("auth/current_user")
+            outsider_user=await outsider("auth/current_user")
+            assert member_user["id"]==member_id and not member_user["is_admin"]
+            assert outsider_user["id"]==outsider_id and not outsider_user["is_admin"]
+
+            calls_start=len(CALLS)
+            phrase="Setze eine Probebirne auf die Einkaufsliste."
+            assert await snapshot()=={}
+            denied=await member_assist(phrase)
+            assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
+            assert await snapshot()=={}
+
+            preview=await admin("nova_assistant/shopping_activate",entity_id=target)
+            assert preview["status"]=="reviewed",preview
+            applied=await admin("nova_assistant/shopping_activate",entity_id=target,
+                                expected_review=preview["review_sha256"],confirm="ACTIVATE_EXISTING_SHOPPING_LIST")
+            assert applied["status"]=="activated" and applied["active_sha256"]==preview["planned_active_sha256"],applied
+            current=await admin("nova_assistant/approval_active_get")
+            assert current["status"]=="active_device_commands" and current["sha256"]==applied["active_sha256"],current
+            post_migration=await admin("nova_assistant/get")
+            options=post_migration["options"]
+            assert not options["allow_control"] and not options["allow_routines"]
+            assert post_migration["rules_sha256"]==pre_migration["rules_sha256"]
+            assert options["approval_registry_bindings"]==pre_migration["options"]["approval_registry_bindings"]
+            grants=options["approval_catalog"]["entity_permissions"]
+            assert set(grants)=={target} and grants[target]["implementation_guard"]=="nova_device_commands_v1",grants
+
+            denied=await outsider_assist(phrase)
+            assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
+            assert await snapshot()=={}
+            added=await member_assist(phrase)
+            assert "Zielzustand bestätigt" in speech(added),added
+            initial=await snapshot()
+            assert set(initial)=={"probebirne"} and initial["probebirne"][1]=="needs_action",initial
+            read=await member("conversation/process",agent_id=agent,language="de",
+                              text="Was steht auf der Einkaufsliste?")
+            assert "probebirne" in speech(read).casefold(),read
+            assert await snapshot()==initial
+            completed=await member_assist("Hak Probebirne auf der Einkaufsliste ab.")
+            assert "Zielzustand bestätigt" in speech(completed),completed
+            done=await snapshot()
+            assert done=={"probebirne":(initial["probebirne"][0],"completed")},done
+
+            added=await admin_assist("Setze eine Testpflaume auf die Einkaufsliste.")
+            assert "Zielzustand bestätigt" in speech(added),added
+            before_delete=await snapshot()
+            assert set(before_delete)=={"probebirne","testpflaume"} and before_delete["testpflaume"][1]=="needs_action"
+            denied=await outsider_assist("Streiche Testpflaume von der Einkaufsliste.")
+            assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
+            pending=await member_assist("Streiche Testpflaume von der Einkaufsliste.")
+            assert speech(pending).startswith("Soll ich"),pending
+            assert await snapshot()==before_delete
+            dialog=pending["conversation_id"]
+            stolen=await outsider_assist("Ja",dialog)
+            assert "keine offene" in speech(stolen),stolen
+            assert await snapshot()==before_delete
+            confirmed=await member_assist("Ja",dialog)
+            assert "Zielzustand bestätigt" in speech(confirmed),confirmed
+            assert await snapshot()==done
+            repeated=await member_assist("Ja",dialog)
+            assert "keine offene" in speech(repeated),repeated
+            assert await snapshot()==done
+            assert len(CALLS)==calls_start
+    print("PASS: authenticated HA Assist shopping migration, CRUD, scoped denial and one-time confirmation")
+
+
 async def main():
     # Verify the actual HA colour conversion used by the XY pilot in the
     # disposable HA image, independent of the unit-test mock.
@@ -94,6 +288,7 @@ async def main():
 config:
 api:
 conversation:
+assist_pipeline:
 recorder:
 http:
   server_host: 127.0.0.1
@@ -792,6 +987,7 @@ template:
                             assert "frigate_password" not in o and "frigate_username" not in o
                             assert o["allow_control"] is False and not o["approval_catalog"]["entity_permissions"]
                             assert o["rules"][0]["id"]=="legacy_temp"
+                        await shopping_auth_e2e(session,req,token["access_token"],agent)
                         print("PASS: HA setup/options/reload, dedicated Frigate login, real template light confirmation, active registry-bound catalog, semantic/dynamic reads and suspension")
                 except Exception:
                     stream.flush()

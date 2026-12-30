@@ -34,6 +34,37 @@ from . import device_commands, intent_router, semantic_light
 from .light_pilot import review as review_light, phrases as light_phrases
 _LOGGER=logging.getLogger(__name__)
 
+_SHOPPING_DENIAL_CATEGORIES = {
+    "catalog_missing": "catalog_policy",
+    "device_grant": "device_grant",
+    "catalog_policy": "catalog_policy",
+    "missing_user_context": "missing_user_context",
+    "inactive_or_unknown_user": "inactive_or_unknown_user",
+    "user_outside_rule_scope": "user_outside_rule_scope",
+    "system_user": "system_user",
+    "exposure_policy": "exposure_policy",
+    "ha_entity_permission": "ha_entity_permission",
+    "registry_policy": "registry_policy",
+    "invalid_command_value": "invalid_command_value",
+    "Device policy changed": "policy_changed",
+    "Device unavailable": "state_unavailable",
+    "Device state is stale": "state_stale",
+    "Device groups require separate review": "group_policy",
+    "Local shopping list required": "list_platform",
+    "Explicit unique device name required": "list_target",
+    "Shopping list capability unavailable": "list_capability",
+    "Shopping list read failed": "list_read_failed",
+    "Shopping list response unavailable or too large": "list_response_size_or_shape",
+    "Invalid shopping item": "list_response_status",
+    "Shopping item identity unavailable": "list_item_identity",
+    "Shopping item not unique": "list_item_not_unique",
+    "Another item summary shadows the confirmed identity": "list_item_identity",
+    "Shopping list permission or state changed": "permission_or_state_changed",
+    "Command turn changed": "turn_changed",
+    "Shopping list is busy": "list_busy",
+}
+
+
 def light_feedback(result,reviewed,language):
     """Separate service acceptance from physical state verification."""
     count=len(reviewed.members)
@@ -409,8 +440,11 @@ class NovaConversation(ConversationEntity):
                     outcome="policy_rejected"
                     answer=msg(language,"Welches einzelne Gerät meinst du? Bitte nenne einen eindeutigen Namen.",
                                "Which individual device do you mean? Please give an unambiguous name.")
-                except ApprovalError:
+                except ApprovalError as exc:
                     outcome="policy_rejected"
+                    if match.rule.operation in device_commands.SHOPPING_OPS:
+                        category=_SHOPPING_DENIAL_CATEGORIES.get(str(exc),"other_policy")
+                        _LOGGER.warning("Shopping command rejected (%s)",category)
                     answer=msg(language,"Der Gerätebefehl ist nicht eindeutig, freigegeben oder verfügbar.","The device command is ambiguous, unapproved or unavailable.")
             elif local.kind=="shopping_implicit":
                 timings["source"]="hybrid_intent"

@@ -230,7 +230,15 @@ async def review(hass, entry, context, options, match, *, shopping_snapshot=True
     from .executor import allowed
 
     rule,value=match.rule,match.value
-    if not _valid_value(rule,value) or not await allowed(hass,context,rule,options,device_command=True):
+    if not _valid_value(rule,value):
+        raise ApprovalError("invalid_command_value")
+    if rule.operation in SHOPPING_OPS:
+        from .executor import permission_denial
+
+        denial=await permission_denial(hass,context,rule,options,device_command=True)
+        if denial is not None:
+            raise ApprovalError(denial)
+    elif not await allowed(hass,context,rule,options,device_command=True):
         raise ApprovalError("Device command not permitted")
     if ({**DEFAULTS,**entry.data,**entry.options}!=options
             or getattr(entry.state,"value",None)!="loaded"):

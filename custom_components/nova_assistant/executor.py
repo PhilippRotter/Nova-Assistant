@@ -78,36 +78,46 @@ def quality_failure(rule,err,details,language):
         return None
     return "; ".join(parts)+(msg(language,"; Bilanz nicht berechnet.","; balance not calculated.") if rule.operand_quality else ".")
 
-async def allowed(hass, context, rule, options, *, preview=False, device_command=False):
+async def permission_denial(hass, context, rule, options, *, preview=False, device_command=False):
+    """Return a fixed authorization category, or None if allowed."""
     # An explicitly installed catalog is authoritative. A malformed/draft
     # catalog never falls back to legacy permissions.
     if getattr(rule,"module","") and "approval_catalog" not in options:
-        return False
+        return "catalog_missing"
     if device_command:
         if not device_command_granted(options,rule):
-            return False
+            return "device_grant"
     elif rule.operation in SCOPED_ONLY_OPS or (
             "approval_catalog" in options and not legacy_read_allowed(options["approval_catalog"], rule)):
-        return False
+        return "catalog_policy"
     # Fail closed for callers without an authenticated HA user.
     if not context or not context.user_id:
-        return False
+        return "missing_user_context"
     user = await hass.auth.async_get_user(context.user_id)
-    if not user or not user.is_active or (rule.users and user.id not in rule.users):
-        return False
+    if not user or not user.is_active:
+        return "inactive_or_unknown_user"
+    if rule.users and user.id not in rule.users:
+        return "user_outside_rule_scope"
     if device_command and getattr(user,"system_generated",False):
-        return False
+        return "system_user"
     if rule.operation=="routine" and (not user.is_admin or not options["allow_routines"]):
-        return False
+        return "routine_policy"
     if rule.operation=="frigate_events" and (not options["frigate_url"] or (rule.module and not auth_ready(options)) or (not user.is_admin and not rule.users)):
-        return False
+        return "camera_policy"
     entities=rule.required_entities
     for index,entity in enumerate(entities):
         if options["exposure"] == "assist" and not async_should_expose(hass,"conversation",entity):
-            return False
+            return "exposure_policy"
         if not user.permissions.check_entity(entity,POLICY_READ) or (rule.operation in CONTROL_OPS and (rule.operation!="routine" or index==0) and not user.permissions.check_entity(entity,POLICY_CONTROL)):
-            return False
-    return preview or current_policy_matches(hass,options,rule)
+            return "ha_entity_permission"
+    if not preview and not current_policy_matches(hass,options,rule):
+        return "registry_policy"
+    return None
+
+async def allowed(hass, context, rule, options, *, preview=False, device_command=False):
+    return await permission_denial(hass,context,rule,options,preview=preview,
+                                   device_command=device_command) is None
+
 
 async def execute_native_device(hass, context, rule, value, language, *, already_satisfied=False):
     """Dispatch a validated action. Callers apply their own permission boundary."""

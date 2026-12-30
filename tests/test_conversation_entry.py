@@ -830,6 +830,30 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             requests.append((messages,schema))
         self.assertEqual(requests[0],requests[1])
 
+    async def test_shopping_conversation_diagnoses_denial_without_disclosing_context(self):
+        self.shopping_extended_fixture()
+        rule=next(rule for rule in self.options["rules"] if rule.get("operation")=="shopping_add")
+        rule["users"]=[self.user.id]
+        outsider=NS(id="fixture-outsider",is_active=True,is_admin=False,permissions=self.user.permissions)
+        lookup=self.hass.auth.async_get_user.side_effect
+        async def get_user(user_id):
+            return outsider if user_id==outsider.id else lookup(user_id)
+        self.hass.auth.async_get_user.side_effect=get_user
+
+        for user_id, category in ((None,"missing_user_context"),(outsider.id,"user_outside_rule_scope")):
+            with self.subTest(category=category), self.assertLogs(package.__name__+".conversation",level="WARNING") as logs:
+                self.assertIn("Gerätebefehl ist nicht eindeutig",
+                              await self.say("Füge Probebirne zu Beispielliste hinzu",user_id=user_id))
+                self.assertEqual(logs.output,[f"WARNING:{package.__name__}.conversation:Shopping command rejected ({category})"])
+        self.native.assert_not_called()
+
+        self.items=[{"summary":"Synthetisch","uid":str(i),"status":"completed"} for i in range(201)]
+        with self.assertLogs(package.__name__+".conversation",level="WARNING") as logs:
+            self.assertIn("Gerätebefehl ist nicht eindeutig",
+                          await self.say("Füge Probebirne zu Beispielliste hinzu"))
+        self.assertEqual(logs.output,[f"WARNING:{package.__name__}.conversation:Shopping command rejected (list_response_size_or_shape)"])
+        self.assertEqual([call.args[1] for call in self.native.await_args_list],["get_items"])
+
     async def test_shopping_add_read_and_complete_use_one_confirmed_uid(self):
         eid=self.shopping_fixture()
         self.assertIn("Offene Einkäufe: 0",await self.say("Wie viele Einkäufe sind auf Beispielliste offen?"))
