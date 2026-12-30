@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.65 – Einkaufslisten-Abfragen, Bestätigung und Telegram-Export
+
+- Nova beantwortet Fragen nach vorhandenen Artikeln samt Mengen und zählt offene Einträge über die bestehende Leseregel. Kurze Folgefragen nutzen den Listenbezug im authentifizierten Dialog.
+- Abhaken und Entfernen erfordern eine einmalige Bestätigung. Hinzufügen bleibt direkt. Nova nennt nur verifizierte Änderungen.
+- Der optionale Telegram-Export bleibt ohne private Admin-Freigabe deaktiviert. Er bindet die bestehende Einkaufsliste an fest geprüfte Telegram-Ziele. Andere Empfänger und der freigegebene Gruppenchat erfordern eine einmalige Bestätigung.
+
 ## 0.1.64 – Einkaufsliste vorlesen und Artikel eindeutig auswählen
 
 - Gängige Listenfragen wie „Zeig mir die Einkaufsliste“ nutzen bei eindeutigem Ziel die vorhandene freigegebene Leseregel ohne Modellaufruf.
