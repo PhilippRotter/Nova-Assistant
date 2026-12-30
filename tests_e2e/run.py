@@ -201,7 +201,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert outsider_user["id"]==outsider_id and not outsider_user["is_admin"]
 
             calls_start=len(CALLS)
-            phrase="Setze mir bitte eine Probebirne auf die Einkaufsliste."
+            phrase="Setze mir bitte eine Probebirne auf die Einkaufs Liste."
             assert await snapshot()=={}
             # A native list can already contain completed labels longer than Nova's input limits.
             long_summary = "Synthetischer erledigter Artikel für Assist. " * 4
@@ -284,6 +284,13 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             no_export=await member_assist("Schick mir die Einkaufsliste.")
             assert "kein eindeutiger freigegebener Telegram-Empfänger" in speech(no_export),no_export
             assert await snapshot()==done
+            spelling=await member_assist("Auf die Einkaufsliste bitte Maisgrieß schreiben.")
+            assert "maisgrieß" in speech(spelling) and "hinzugefügt" in speech(spelling),spelling
+            spelled=await snapshot()
+            assert set(spelled)==set(done)|{"maisgriess"},spelled
+            stored=(await req("POST","/api/services/todo/get_items?return_response",headers=headers,
+                              json={"entity_id":target}))["service_response"][target]["items"]
+            assert any(row["summary"]=="maisgrieß" and row["status"]=="needs_action" for row in stored),stored
             assert len(CALLS)==calls_start
     print("PASS: authenticated HA Assist shopping migration, CRUD, scoped denial and one-time confirmation")
 

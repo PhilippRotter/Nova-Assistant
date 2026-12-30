@@ -1,26 +1,30 @@
 """Ground shopping wording in explicit list grammar and literal item spans."""
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import Decimal
 
 from .language_fragments import frame
 
 LIST_DETERMINER = r"(?:(?:die|der|den|dem|mein(?:e|en|er|em)|unser(?:e|en|er|em)) )?"
-_LIST = LIST_DETERMINER + r"(?:einkaufsliste|einkaufszettel|{name})"
+_LIST_NAME = r"ein ?kaufs ?(?:liste|zettel)"
+_LIST = LIST_DETERMINER + rf"(?:{_LIST_NAME}|{{name}})"
+_READ_LIST = LIST_DETERMINER + rf"(?:{_LIST_NAME}|liste|{{name}})"
 _LIST_IN = r"(?:auf|in|auf['’]n)"
 _LIST_TO = r"(?:zu|zum|zur|auf)"
-_ADD = r"(?:schreib(?:e)?|schreip|setz(?:e|ma)?|pack(?:e)?|notier(?:e)?|tu|leg(?:e)?)"
+_ADD = r"(?:schreib(?:e)?|schreip|setz(?:e|ma)?|pack(?:e)?|notier(?:e)?|tu|leg(?:e)?|gib)"
 _FILLER = r"(?:bitte|mal|doch|noch|mir)"
 _FILLER_ONLY = re.compile(rf"^{_FILLER}(?: {_FILLER})*$")
 _FILLER_IN_ITEM = re.compile(rf"\b{_FILLER}\b")
 _ITEM_LEAD = re.compile(rf"^(?:(?:{_FILLER})[ ,]+)+")
 _ITEM_TAIL = re.compile(r"(?:[ ,]+)(?:bitte|mit)$")
+_BEFORE_LIST = r"(?:(?:bitte|mal|doch) )*"
 _COURTESY = (
     r"^(?:bitte[, ]+|(?:kannst|könntest|würdest) du (?:bitte )?|"
     r"ich (?:hätte gerne?|möchte) )"
 )
 _UNSAFE = re.compile(
-    r"\b(?:nicht|nie|weder|ohne|kein\w*|keinesfalls|bloß nicht|alle|alles|komplett|sämtlich\w*|"
+    r"\b(?:nicht|nie|weder|ohne|kein\w*|keinesfalls|bloß nicht|alle|alles|nichts|statt|komplett|sämtlich\w*|"
     r"oder|wenn|falls|angenommen|zitiere|ignoriere|dann|danach|morgen|später|"
     r"schalte|ausschalten|einschalten|lösche|entferne|streiche|füge|packe|"
     r"setze|schreibe|notiere|abhaken|abhak\w*|markiere)\b"
@@ -30,33 +34,45 @@ _SEPARATOR = re.compile(r",(?=\s)|\s+und\s+")
 _PATTERNS = {
     "shopping_add": (
         _ADD + r" (.+?) " + _LIST_IN + r" {list}",
-        _ADD + r" " + _LIST_IN + r" {list} (.+)",
+        _ADD + " " + _BEFORE_LIST + _LIST_IN + r" {list} (.+)",
         r"füg(?:e)? (.+?) " + _LIST_TO + r" {list} hinzu",
         r"füg(?:e)? " + _LIST_TO + r" {list} (.+?) hinzu",
         r"trag(?:e)? (.+?) (?:auf|in) {list} ein",
-        r"(.+?) (?:auf|in) {list} (?:setzen|schreiben|packen|notieren)",
+        r"(.+?) (?:auf|in) {list} (?:setzen|schreiben|packen|notieren|eintragen)",
+        r"(?:auf|in) {list} (.+?) (?:setzen|schreiben|packen|notieren|eintragen)",
         r"(?:(?:noch )?auf|in) {list}(?: damit)?: (.+)",
     ),
     "shopping_complete": (
         r"hac?k(?:e)? (.+?) (?:auf|in) {list} ab",
-        r"hac?k(?:e)? (?:auf|in) {list} (.+?) ab",
+        r"hac?k(?:e)? " + _BEFORE_LIST + r"(?:auf|in) {list} (.+?) ab",
         r"(?:markier(?:e)?|erledig(?:e)?) (.+?) (?:auf|in) {list}(?: als (?:erledigt|gekauft))?",
-        r"markier(?:e)? (?:auf|in) {list} (.+?) als (?:erledigt|gekauft)",
+        r"markier(?:e)? " + _BEFORE_LIST + r"(?:auf|in) {list} (.+?) als (?:erledigt|gekauft)",
         r"erledig(?:e)? (?:auf|in) {list} (.+?)",
         r"(.+?) (?:auf|in) {list} (?:abhaken|als (?:gekauft|erledigt) markieren)",
     ),
     "shopping_remove": (
         r"(?:streich(?:e)?|entfern(?:e)?|lösch(?:e)?) (.+?) (?:vom |(?:von|aus) ){list}",
         r"(.+?) (?:vom |(?:von|aus) ){list} (?:streichen|entfernen|löschen)",
-        r"(?:streich(?:e)?|entfern(?:e)?|lösch(?:e)?) (?:auf|aus|von) {list} (.+)",
-        r"nimm (.+?) (?:aus|von) {list}(?: raus| runter)?",
+        r"(?:streich(?:e)?|entfern(?:e)?|lösch(?:e)?) " + _BEFORE_LIST + r"(?:auf|aus|von) {list} (.+)",
+        r"nimm (.+?)(?: raus,?)? (?:aus|von) {list}(?: raus| runter)?",
     ),
 }
 _READ = (
-    r"(?:(?:mir sagen[, ]+|mir verraten[, ]+))?(?:was (?:steht|ist) (?:noch )?(?:auf|in)|was (?:fehlt|brauchen wir) (?:noch )?(?:auf|in)|"
-    r"(?:zeig(?:e)?|lies|nenn(?:e)?) (?:mir )?(?:bitte )?(?:die offenen (?:artikel|einkäufe) (?:auf|in) )?)"
-    r" ?{list}(?: vor| steht| ist)?"
+    r"(?:(?:mir sagen[, ]+|mir verraten[, ]+))?(?:was (?:steht|ist) (?:noch )?(?:auf|in)|"
+    r"was (?:fehlt|brauchen wir) (?:noch )?(?:auf|in|laut)|"
+    r"was haben wir (?:momentan |gerade |noch )?(?:auf|in)|"
+    r"welche (?:artikel|einträge|einkäufe|sachen) (?:stehen|sind) (?:noch )?(?:auf|in)|"
+    r"(?:zeig(?:e)?|lies|nenn(?:e)?) (?:(?:mir|bitte|doch|mal) )*"
+    r"(?:die offenen (?:artikel|einkäufe) (?:auf|in) )?)"
+    r" ?{list}(?: vor| an| steht| ist)?"
 )
+
+
+def shopping_frame(text):
+    """Keep lexical spelling in captured items; casefold only comparison keys."""
+    if not frame(text):
+        return ""
+    return " ".join(unicodedata.normalize("NFC", text).lower().split()).rstrip(".?!").strip()
 
 
 def items(value):
@@ -97,13 +113,15 @@ def interpret(text, label):
     """Return an exact operation and literal value, or no grounded interpretation."""
     if re.search(r'[;"„“”«»\n]', text):
         return None
-    original = frame(text)
+    original = shopping_frame(text)
     wish = re.match(r"^ich (?:hätte gerne?|möchte) ", original)
     plain = re.sub(_COURTESY, "", original, count=1)
     plain = re.sub(r"[, ]+(?:bitte|gerne?)$", "", plain, count=1)
-    list_pattern = _LIST.format(name=re.escape(frame(label)))
+    label_pattern=re.escape(shopping_frame(label))
+    list_pattern=_LIST.format(name=label_pattern)
+    read_pattern=_READ_LIST.format(name=label_pattern)
     report = r"(?:mir (?:sagen|verraten)[, ]+)?was (?:noch )?(?:auf|in) {list} (?:steht|ist)"
-    if any(re.fullmatch(pattern.replace("{list}",list_pattern),plain) for pattern in (_READ,report)):
+    if any(re.fullmatch(pattern.replace("{list}",read_pattern),plain) for pattern in (_READ,report)):
         return "shopping_status", "items"
     for operation, patterns in _PATTERNS.items():
         if wish and operation=="shopping_add":
@@ -119,7 +137,7 @@ def interpret(text, label):
 
 def list_only(text):
     """Reserve list edits and readings for list handling when no plan survived."""
-    return bool(re.search(r"\b(?:einkaufsliste|einkaufszettel)\b", frame(text)))
+    return bool(re.search(rf"\b{_LIST_NAME}\b", frame(text)))
 
 
 def reporting_only(text):
@@ -133,7 +151,7 @@ def _literal_batch(span, *, command=False):
     if command:
         # Drop courtesy only at item boundaries. A standalone courtesy
         # fragment cannot become an item; interior discourse is ambiguous.
-        batch=tuple(_ITEM_TAIL.sub("",_ITEM_LEAD.sub("",part)).strip()
+        batch=tuple(_ITEM_TAIL.sub("",_ITEM_LEAD.sub("",part)).strip(" ,")
                     for part in parts if not _FILLER_ONLY.fullmatch(part))
         batch=tuple(re.sub(r"^nen (?=[^\W\d_]+$)","",part) for part in batch)
     else:
@@ -152,14 +170,14 @@ def implicit_items(text):
     if re.search(r'[?;"„“”«»\n]',text):
         return None
     match=re.fullmatch(r"(?:wir brauchen(?: noch)?|uns fehlt|uns fehlen|"
-                       r"ich brauche noch|wir haben zu wenig) (.+)",frame(text))
+                       r"ich brauche noch|wir haben zu wenig) (.+)",shopping_frame(text))
     return _literal_batch(match[1]) if match else None
 
 
 def followup_items(text):
     if re.search(r'[?;"„“”«»\n]',text):
         return None
-    match=re.fullmatch(r"(?:(?:und |auch |ach,? )?(?:bitte )?noch(?: dazu)?|und (?:dazu|zusätzlich|auch noch)) (.+)",frame(text))
+    match=re.fullmatch(r"(?:(?:und |auch |ach,? )?(?:bitte )?noch(?: dazu)?|und (?:dazu|zusätzlich|auch noch)) (.+)",shopping_frame(text))
     return _literal_batch(match[1]) if match else None
 
 
@@ -197,7 +215,7 @@ def read_query(text):
     if re.search(r'[;"„“”«»\n]',text):
         return None
     phrase=re.sub(_COURTESY,"",frame(text),count=1)
-    target=LIST_DETERMINER + r"(?:einkaufsliste|einkaufszettel|liste)"
+    target=LIST_DETERMINER + rf"(?:{_LIST_NAME}|liste)"
     phrase=re.sub(r"^(?:mir )?(?:sag(?:e)?|nenn(?:e)?) (?:mir )?(?:bitte )?","",phrase,count=1)
     if re.fullmatch(rf"(?:die )?anzahl der offenen (?:artikel|einträge|einkäufe)(?: (?:auf|in) {target})?",phrase):
         return ShoppingRead("count")
@@ -206,9 +224,14 @@ def read_query(text):
     if re.fullmatch(rf"wie viele (?:offene )?(?:artikel|einträge|einkäufe|dinge) "
                     rf"(?:stehen|sind) (?:noch )?(?:auf|in) {target}(?: offen)?",phrase):
         return ShoppingRead("count")
-    if re.fullmatch(r"wie viele (?:artikel|einträge|einkäufe|dinge) (?:fehlen noch|sind noch offen)",phrase):
+    if re.fullmatch(rf"wie viele (?:offene )?(?:artikel|einträge|einkäufe|dinge) hat {target}",phrase):
+        return ShoppingRead("count")
+    if re.fullmatch(r"(?:und )?wie viele (?:artikel|einträge|einkäufe|dinge) (?:fehlen noch|sind noch offen)",phrase):
         return ShoppingRead("context_count")
     match=re.fullmatch(rf"(?:steht|stehen|ist|sind) (.+?) (?:auf|in) {target}",phrase)
+    if not match:
+        match=re.fullmatch(rf"(?:mir )?(?:(?:bitte )?ob |(?:checken|sagen|prüfen)[, ]+ob )"
+                           rf"(.+?) (?:auf|in) {target} (?:steht|stehen|ist|sind)",phrase)
     if match:
         item=re.sub(r" (?:schon|bereits|noch)$","",match[1])
         if _literal_batch(item)==item:
@@ -287,7 +310,7 @@ def new_item_summary(value):
 
 
 def quantity_options(old,new):
-    before,after=quantity(old),quantity(new)
+    before,after=quantity(old),quantity(new_item_summary(new))
     if not before and after and not _QUANTITY_PREFIX.match(item_key(old)) and item_key(old)==after[2]:
         return new,None
     if not before or not after or before[1:]!=after[1:] or before[0]==after[0]:
@@ -295,7 +318,8 @@ def quantity_options(old,new):
     total=before[0]+after[0]
     if total>10000:
         return None
-    unit,article=before[1:]
+    unit,_=before[1:]
+    article=_QUANTITY_PREFIX.sub("",shopping_frame(old))
     rendered=f"{total:f}".replace(".",",")
     return new," ".join(x for x in (rendered,unit,article) if x)
 

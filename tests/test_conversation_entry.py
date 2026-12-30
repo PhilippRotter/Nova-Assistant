@@ -1015,6 +1015,18 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("keine offene",await self.say("Ja"))
         self.native.assert_not_called()
 
+    async def test_shopping_spelling_survives_capture_and_quantity_update(self):
+        self.shopping_extended_fixture()
+        phrase="Setz bitte zwei Packungen Maisgrieß auf den Einkaufs Zettel."
+        self.assertIn("maisgrieß",await self.say(phrase))
+        item=next(x for x in self.items if "mais" in x["summary"])
+        self.assertEqual(item["summary"],"zwei packungen maisgrieß")
+        self.assertIn("steht schon",await self.say("Schreib Maisgriess auf die Einkaufsliste."))
+        self.assertIn("erhöhen",await self.say("Schreib eine Packung Maisgrieß auf die Einkaufsliste."))
+        self.assertIn("Mengenänderung bestätigt",await self.say("erhöhen"))
+        self.assertEqual(item["summary"],"3 packung maisgrieß")
+        self.assertFalse(any("griess" in x["summary"] for x in self.items))
+
     async def test_shopping_quantity_candidate_blocks_plural_append_without_selecting_item(self):
         self.shopping_extended_fixture()
         self.items=[

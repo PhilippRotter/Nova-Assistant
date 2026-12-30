@@ -14,9 +14,9 @@ from .executor import allowed
 from .language_fragments import frame
 
 KEY = "shopping_telegram"
-_LIST = r"(?:(?:die|den|meine|meinen|unsere|unseren) )?(?:einkaufsliste|einkaufszettel)"
+_LIST = r"(?:(?:die|den|meine|meinen|unsere|unseren) )?(?:ein ?kaufs ?liste|ein ?kaufs ?zettel)"
 _ADDRESS = rf"(?:mir (?:bitte |mal )?{_LIST}|{_LIST} an (?P<alias>.+?))"
-_COMMAND = re.compile(rf"(?:bitte )?(?:(?:schick(?:e|t)?|send(?:e|et)?) (?:bitte |mal )?{_ADDRESS})(?: rüber)?")
+_COMMAND = re.compile(rf"(?:bitte )?(?:(?:schick(?:e|t)?|send(?:e|et)?) (?:bitte |mal )?{_ADDRESS})(?: rüber)?(?: bitte)?")
 _POLITE_COMMAND = re.compile(rf"(?:kannst|könntest|würdest) du (?:bitte )?{_ADDRESS} (?:schicken|senden)")
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _ALIAS = re.compile(r"[^\W\d_]+(?:[ -][^\W\d_]+){0,4}")

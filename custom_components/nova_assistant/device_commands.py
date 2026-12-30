@@ -14,7 +14,7 @@ from .core import (
 )
 from .data_quality import age_seconds, timestamp
 from .device_types import ShoppingDuplicate, ShoppingItemUnresolved, has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
-from .shopping_intent import followup_items, implicit_items, interpret as shopping_intent, valid_items
+from .shopping_intent import followup_items, implicit_items, interpret as shopping_intent, shopping_frame, valid_items
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number
 from .semantic_contract import identify_target, words
@@ -78,7 +78,7 @@ def _polite_phrase(phrase):
 
 
 def _matches_template(text, rule, template):
-    template=_polite_phrase(frame(template))
+    template=_polite_phrase(shopping_frame(template) if rule.operation in SHOPPING_OPS else frame(template))
     if rule.operation in _TEXT_SLOTS:
         placeholder=_TEXT_SLOTS[rule.operation]
         if template.count(placeholder)!=1:
@@ -136,7 +136,8 @@ def candidates(text, rules):
             natural=shopping_intent(text,rule.label)
             if natural and natural[0]==rule.operation:
                 value=natural[1]
-                matches.setdefault((rule,value),Match(rule,value,rule.commands[0],spoken))
+                matches.setdefault((rule,value),Match(rule,value,rule.commands[0],shopping_frame(text)))
+                continue
         if rule.operation in DEVICE_READ_DOMAINS:
             if (looks_like_read_command(text) or looks_like_read_command(phrase)
                     or explicit_control(phrase,scoped=True)):
@@ -145,8 +146,9 @@ def candidates(text, rules):
             continue
         if rule.operation not in _NUMERIC and _MULTI_OR_IMPLICIT.search(phrase):
             continue
+        literal_phrase=_polite_phrase(shopping_frame(text)) if rule.operation in SHOPPING_OPS else phrase
         for template in rule.commands:
-            for value in _matches_template(phrase,rule,template):
+            for value in _matches_template(literal_phrase,rule,template):
                 value=float(value) if isinstance(value,(Decimal,int)) else value
                 # Equivalent wording within one rule does not name another action.
                 matches.setdefault((rule,value),Match(rule,value,template,spoken))
