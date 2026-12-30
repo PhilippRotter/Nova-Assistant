@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.61 – Gezielte Aktivierung der Einkaufsliste
+
+- Ein neuer Admin-Aufruf prüft die Aktivierung einer bereits zugelassenen Einkaufsliste. Nur die drei bestehenden Regeln zum Hinzufügen, Abhaken und Entfernen werden für ihre bisherigen Nutzer aktiviert.
+- Regeln, Registry-Bindungen und übrige Gerätefreigaben bleiben bestehen. Lichtprofile und Wrapper-Bindungen werden nur nach erneuter Prüfung an den neuen Katalog-Digest gebunden. [Aufruf und Rücknahme](docs/EINKAUFSLISTE_DE.md).
+
 ## 0.1.60 – Platz für die Einkaufslisten-Regeln
 
 - Der gespeicherte Nova-Regelkatalog fasst bis zu 120 Einträge. Drei gezielte Einkaufslisten-Regeln können zu 60 bereits konfigurierten Regeln hinzukommen. Die vorhandenen Berechtigungen und Registry-Bindungen werden weiter geprüft.
