@@ -157,7 +157,7 @@ class NovaConversation(ConversationEntity):
             if match.rule.operation in device_commands.DEVICE_PREVIEW_OPS:
                 return msg(language,"Simulation. ","Simulation. ")+answer,False,"simulation"
             return answer,True,"success"
-        if match.rule.operation in {"shopping_add","shopping_complete"} and match.shopping_origin!="implicit":
+        if match.rule.operation=="shopping_add" and match.shopping_origin!="implicit":
             eid=match.rule.entities[0]
             if eid in self.provider.native_busy:
                 raise ApprovalError("Shopping list is busy")

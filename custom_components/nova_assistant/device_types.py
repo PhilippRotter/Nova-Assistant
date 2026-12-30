@@ -149,7 +149,9 @@ class ShoppingItemUnresolved(ApprovalError):
 
 
 def shopping_selection_key(value):
-    return new_item_summary(item_key(value))
+    text = item_key(value)
+    definite = re.fullmatch(r"(?:der|die|das|den|dem) ([^\W\d_]+)", text)
+    return definite[1] if definite else new_item_summary(text)
 
 
 async def shopping_review(hass,context,eid,state,operation,value):
@@ -189,6 +191,7 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
     confirmed=items(reviewed.item_uid)
     names=items(reviewed.value)
     verified=0
+    completed_names=[]
     for i,name in enumerate(names):
         state=hass.states.get(eid)
         if not state or not await allowed(hass,context,rule,options,device_command=True):
@@ -217,7 +220,11 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
             if op=="shopping_add":
                 ok=sum(item_key(summary)==item_key(summary_to_add) for _,summary in current)==1
             elif op=="shopping_complete":
-                ok=any(row_uid==uid and shopping_selection_key(summary)==shopping_selection_key(name) for row_uid,summary in current)
+                completed_summary=next((summary for row_uid,summary in current
+                                        if row_uid==uid and shopping_selection_key(summary)==shopping_selection_key(name)),None)
+                ok=completed_summary is not None
+                if ok:
+                    completed_names.append(completed_summary)
             else:
                 ok=all(row_uid!=uid for row_uid,_,_ in current)
             if not ok:
@@ -226,6 +233,11 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
         except (ApprovalError,TimeoutError,HomeAssistantError):
             break
     if verified==len(names):
+        if op=="shopping_complete":
+            labels=", ".join(f"„{name}“" for name in completed_names)
+            verb="wurde" if len(completed_names)==1 else "wurden"
+            return msg(language,f"{labels} {verb} abgehakt.",
+                       f"Marked {', '.join(completed_names)} complete."),"success"
         return rule.label+": "+msg(language,"Zielzustand bestätigt.","Target state verified."),"success"
     answer=rule.label+": "+msg(language,f"{verified} von {len(names)} bestätigt. Rest nicht bestätigt.",
                               f"{verified} of {len(names)} verified. Remaining changes not verified.")

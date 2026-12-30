@@ -457,7 +457,7 @@ async def preview(hass, entry, context, options, rules, text):
         except ApprovalError:
             result["status"]="rejected"
         else:
-            status="ready" if match.rule.operation in {"shopping_add","shopping_complete"} else "confirmation_required"
+            status="ready" if match.rule.operation=="shopping_add" else "confirmation_required"
             if match.rule.operation in DEVICE_PREVIEW_OPS:
                 status="simulation_only"
             elif reviewed.reading is not None:

@@ -8,7 +8,7 @@ Nova verwendet die bestehende native Home-Assistant-Einkaufsliste. Der Pfad ben�
 | Schreib zwei Liter Milch und 500 Gramm Nudeln auf die Einkaufsliste. | Eindeutigen Auftrag direkt bearbeiten. Mengen und Einheiten bleiben im Eintrag erhalten. |
 | Und noch Eier und Butter. | Direkt ergänzen, wenn derselbe Nutzer und Dialog in den letzten 45 Sekunden erfolgreich hinzugefügt haben und keine andere Anfrage dazwischenlag. |
 | Uns fehlen Eier. | Ein eng begrenzter Modellentscheid darf nur die wörtlich erkannten Artikel bestätigen. Nova fragt ausdrücklich nach, bevor eine Änderung möglich ist. |
-| Hak Brot auf der Einkaufsliste ab. | Einen eindeutig zugeordneten offenen Eintrag direkt abhaken. |
+| Hak Brot auf der Einkaufsliste ab. | Nova nennt den eindeutig zugeordneten offenen Eintrag und hakt ihn nach einem einmaligen Ja ab. |
 | Streich Brot von der Einkaufsliste. | Einen eindeutig zugeordneten offenen Eintrag erst nach einmaliger Bestätigung endgültig entfernen. Die Operation benötigt eine ausdrückliche Regel mit `shopping_remove` und Löschfähigkeit. |
 
 Ein schon offenes Produkt wird nicht doppelt ergänzt. Bei gleicher Menge oder wenn keine neue Menge vorliegt, meldet Nova den vorhandenen Eintrag. Bei unterschiedlichen expliziten Mengen derselben Einheit fragt Nova nach „ersetzen“ oder „erhöhen“. Fehlt die alte Menge, bietet Nova nur das Ersetzen an. Inkompatible Einheiten werden nicht umgerechnet. Eine Mengenänderung braucht die vorhandene Schreibberechtigung, die Updatefähigkeit und eine unveränderte ID mit unverändertem Inhalt. Mögliche Mehrmengen werden vor der Wahl genannt. Ein bloßes „Ja“ wählt keine Menge. Bei mehreren Artikeln mit einem Konflikt bleibt der Auftrag unverändert. Bitte den Konflikt einzeln klären.

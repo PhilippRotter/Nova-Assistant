@@ -173,7 +173,7 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
             return _result("collision")
         match=routing.device_candidates[0]
         result=await _device(hass,entry,context,options,match)
-        if match.rule.operation=="shopping_remove":
+        if match.rule.operation in {"shopping_complete","shopping_remove"}:
             pending[turn.key]=(time.monotonic()+45,match,None)
             result["decision"]="confirmation_required"
         elif match.rule.operation=="shopping_add" and options["history"]:

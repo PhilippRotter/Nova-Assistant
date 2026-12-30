@@ -26,7 +26,10 @@ _PATTERNS = {
     ),
     "shopping_complete": (
         r"hak(?:e)? (.+?) (?:auf|in) {list} ab",
+        r"hak(?:e)? (?:auf|in) {list} (.+?) ab",
         r"(?:markier(?:e)?|erledig(?:e)?) (.+?) (?:auf|in) {list}(?: als (?:erledigt|gekauft))?",
+        r"markier(?:e)? (?:auf|in) {list} (.+?) als (?:erledigt|gekauft)",
+        r"erledig(?:e)? (?:auf|in) {list} (.+?)",
         r"(.+?) (?:auf|in) {list} (?:abhaken|als (?:gekauft|erledigt) markieren)",
     ),
     "shopping_remove": (

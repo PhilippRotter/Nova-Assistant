@@ -247,8 +247,13 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
                               text="Zeig mir die Einkaufsliste.")
             assert "probebirne" in speech(read).casefold(),read
             assert await snapshot()==initial
-            completed=await member_assist("Hak Probebirne auf der Einkaufsliste ab.")
-            assert "Zielzustand bestätigt" in speech(completed),completed
+            asked=await member_assist("Hake auf der Einkaufsliste Probebirne ab.")
+            assert "Möchtest du wirklich" in speech(asked) and "probebirne" in speech(asked),asked
+            assert await snapshot()==initial
+            completed=await member_assist("Ja",asked["conversation_id"])
+            assert "probebirne" in speech(completed) and "wurde abgehakt" in speech(completed),completed
+            repeated=await member_assist("Ja",asked["conversation_id"])
+            assert "keine offene" in speech(repeated),repeated
             done=await snapshot()
             assert done=={**baseline,"probebirne":(initial["probebirne"][0],"completed")},done
 
