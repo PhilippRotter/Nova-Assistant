@@ -85,7 +85,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
                 assert result.get("id")==mid and result.get("success"),result
                 return result["result"]
 
-            async def assist(text, conversation_id=None):
+            async def assist(text, conversation_id=None, *, expected_error=None):
                 mid=next(ids)
                 await socket.send_json({"id":mid,"type":"assist_pipeline/run","pipeline":pipeline_id,
                                         "start_stage":"intent","end_stage":"intent",
@@ -104,9 +104,11 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
                         elif event["type"]=="intent-end":
                             response=event["data"]["intent_output"]
                         elif event["type"]=="error":
-                            raise AssertionError(event)
+                            assert expected_error is not None and event["data"]["code"]==expected_error,event
+                            assert response is None,event
+                            return
                         elif event["type"]=="run-end":
-                            assert response is not None,event
+                            assert expected_error is None and response is not None,event
                             return response
 
             yield command,assist
@@ -246,8 +248,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert speech(pending).startswith("Soll ich"),pending
             assert await snapshot()==before_delete
             dialog=pending["conversation_id"]
-            stolen=await outsider_assist("Ja",dialog)
-            assert "keine offene" in speech(stolen),stolen
+            await outsider_assist("Ja",dialog,expected_error="intent-unauthorized")
             assert await snapshot()==before_delete
             confirmed=await member_assist("Ja",dialog)
             assert "Zielzustand bestätigt" in speech(confirmed),confirmed
