@@ -999,6 +999,35 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call.args[0] for call in self.native.await_args_list],["todo"])
         self.provider._chat.assert_not_called()
 
+    async def test_shopping_add_keeps_only_grounded_items_from_courteous_command(self):
+        self.shopping_extended_fixture()
+        spoken="Könntest du Testmohn und Testquark mit auf den Einkaufszettel setzen?"
+        self.assertIn("hinzugefügt",await self.say(spoken))
+        self.assertIn("hinzugefügt",await self.say("Leg mir bitte Testmus, bitte auf die Einkaufsliste."))
+        writes=[call.args[2]["item"] for call in self.native.await_args_list
+                if call.args[1]=="add_item"]
+        self.assertEqual(writes,["testmohn","testquark","testmus"])
+        self.native.reset_mock()
+        for phrase in ("Schreib bitte und bitte auf die Einkaufsliste.",
+                       "Pack keinesfalls Testmus auf die Einkaufsliste.",
+                       "Streich Testmohn oder Testquark von der Einkaufsliste."):
+            await self.say(phrase)
+            self.assertIn("keine offene",await self.say("Ja"))
+        self.native.assert_not_called()
+
+    async def test_shopping_quantity_candidate_blocks_plural_append_without_selecting_item(self):
+        self.shopping_extended_fixture()
+        self.items=[
+            {"summary":"Probeflasche","uid":"fixture-one","status":"needs_action"},
+            {"summary":"2 Liter Testsaft","uid":"fixture-two","status":"needs_action"},
+        ]
+        self.assertIn("ähnlich benannter",await self.say("Schreib drei Probeflaschen auf die Einkaufsliste."))
+        self.assertIn("keine offene",await self.say("Ja"))
+        self.assertIn("ersetzen",await self.say("Setz mal 3 Liter Testsaft auf die Einkaufsliste."))
+        self.assertIn("Keine Menge geändert",await self.say("Ja"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+        self.assertEqual([x["summary"] for x in self.items],["Probeflasche","2 Liter Testsaft"])
+
     async def test_shopping_selection_clarifies_before_any_write(self):
         self.shopping_extended_fixture()
         self.items=[

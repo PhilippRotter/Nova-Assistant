@@ -22,7 +22,7 @@ from .light_pilot import CONFIRM_TTL, review as review_light
 from .light_regular import requires_confirmation, review_regular_request
 from .semantic_contract import ModelSelectionError
 from .semantic_query import review_focus
-from .shopping_intent import ShoppingAnchor, ShoppingRead, implicit_items, model_agrees, valid_items
+from .shopping_intent import ShoppingAnchor, ShoppingRead, confirmation_variant, implicit_items, model_agrees, valid_items
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .executor import allowed, eligible
 from .intent_router import ReadIssue, local_model_url, plan_hybrid
@@ -112,6 +112,9 @@ async def _plan_case(hass,entry,provider,context,options,rules,reads,text,turn,a
     lighting=route_lighting(hass,options,text,routing,user_id=turn.key[0],session_id=turn.key[1],
                             light_anchor=light_anchor)
     decision=confirmation_answer(text)
+    if (decision is None and prior_light and isinstance(prior_light[1],device_commands.Match)
+            and prior_light[1].rule.operation in device_commands.SHOPPING_OPS):
+        decision=confirmation_variant(text)
     if decision is not None:
         if prior_light is None or prior_light[0]<time.monotonic():
             return _result("confirmation_untracked")

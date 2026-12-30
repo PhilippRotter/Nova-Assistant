@@ -9,7 +9,7 @@ import re
 from .approvals import ApprovalError
 from .core import VACUUM_OPS
 from .data_quality import timestamp
-from .shopping_intent import article_key, item_key, items, new_item_summary, quantity
+from .shopping_intent import article_key, item_key, items, new_item_summary, possible_quantity_collision, quantity
 
 VACUUM_PLATFORMS = frozenset({"roborock", "ecovacs", "xiaomi_miio", "irobot"})
 _VACUUM_STATES = {
@@ -166,6 +166,9 @@ async def shopping_review(hass,context,eid,state,operation,value):
         ids=[uid for uid,summary in open_items if key(summary)==key(name)]
         if len(ids)>1:
             raise ShoppingItemUnresolved("ambiguous")
+        if operation=="shopping_add" and any(possible_quantity_collision(summary,name)
+                                              for _,summary in open_items):
+            raise ShoppingItemUnresolved("quantity_variant")
         if operation!="shopping_add" and not ids:
             completed=any(status=="completed" and key(summary)==key(name) for _,summary,status in rows)
             raise ShoppingItemUnresolved("completed" if completed else "missing")

@@ -25,7 +25,7 @@ from .semantic_query import measurement_cues, review_focus
 from .turn_planner import legacy_clauses, plan_local, route_lighting, scope_turn
 from .read_names import has_light_location
 from .device_types import execute_shopping, update_shopping_quantity
-from .shopping_intent import (QuantityChoice, ShoppingAnchor, ShoppingRead, implicit_items, model_agrees,
+from .shopping_intent import (QuantityChoice, ShoppingAnchor, ShoppingRead, confirmation_variant, implicit_items, model_agrees,
                               quantity_answer, quantity_options)
 from .light_pilot import prepare as prepare_light, execute_confirmed as execute_light, question as light_question, ExecutionResult
 from .light_regular import prepare_regular, requires_confirmation, options_for as light_options
@@ -284,6 +284,9 @@ class NovaConversation(ConversationEntity):
             fixed_history=routing.fixed_history
             timings["eligibility_seconds"]=time.monotonic()-start
             decision=confirmation_answer(user_input.text)
+            if (decision is None and pending and pilot_pending is None
+                    and (export_pending or pending[0].operation in device_commands.SHOPPING_OPS)):
+                decision=confirmation_variant(user_input.text)
             if pilot_pending is not None and decision is not True:
                 # A cancel or unrelated owner turn discards the one-shot arm.
                 pilot.clear()
@@ -497,6 +500,8 @@ class NovaConversation(ConversationEntity):
                     outcome="clarification"
                     _LOGGER.warning("Shopping item selection unresolved (%s)",exc.reason)
                     de,en={
+                        "quantity_variant":("Ein ähnlich benannter Artikel steht schon auf der Einkaufsliste. Meinst du denselben Artikel? Bitte nenne den genauen Namen und die gewünschte Menge.",
+                                            "A similarly named item is already on the shopping list. Is it the same item? Specify the exact name and quantity."),
                         "ambiguous":("Ich finde mehrere passende offene Einträge. Bitte nenne den Artikel mit seiner genauen Bezeichnung oder Menge.",
                                      "I found several matching open items. Please give the exact item name or quantity."),
                         "completed":("Der passende Eintrag ist bereits erledigt. Welchen offenen Artikel meinst du?",

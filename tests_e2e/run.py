@@ -201,7 +201,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert outsider_user["id"]==outsider_id and not outsider_user["is_admin"]
 
             calls_start=len(CALLS)
-            phrase="Setze eine Probebirne auf die Einkaufsliste."
+            phrase="Setze mir bitte eine Probebirne auf die Einkaufsliste."
             assert await snapshot()=={}
             # A native list can already contain completed labels longer than Nova's input limits.
             long_summary = "Synthetischer erledigter Artikel für Assist. " * 4
@@ -256,7 +256,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             asked=await member_assist("Hake auf der Einkaufsliste Probebirne ab.")
             assert "Möchtest du wirklich" in speech(asked) and "probebirne" in speech(asked),asked
             assert await snapshot()==initial
-            completed=await member_assist("Ja",asked["conversation_id"])
+            completed=await member_assist("Ja, mach das",asked["conversation_id"])
             assert "probebirne" in speech(completed) and "wurde abgehakt" in speech(completed),completed
             repeated=await member_assist("Ja",asked["conversation_id"])
             assert "keine offene" in speech(repeated),repeated

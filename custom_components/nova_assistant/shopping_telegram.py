@@ -14,8 +14,10 @@ from .executor import allowed
 from .language_fragments import frame
 
 KEY = "shopping_telegram"
-_COMMAND = re.compile(r"(?:bitte )?(?:schick(?:e)?|sende?) (?:mir (?:bitte )?(?:die |meine )?einkaufsliste|"
-                      r"(?:die |meine )?einkaufsliste an (.+))")
+_LIST = r"(?:(?:die|den|meine|meinen|unsere|unseren) )?(?:einkaufsliste|einkaufszettel)"
+_ADDRESS = rf"(?:mir (?:bitte |mal )?{_LIST}|{_LIST} an (?P<alias>.+?))"
+_COMMAND = re.compile(rf"(?:bitte )?(?:(?:schick(?:e|t)?|send(?:e|et)?) (?:bitte |mal )?{_ADDRESS})(?: rüber)?")
+_POLITE_COMMAND = re.compile(rf"(?:kannst|könntest|würdest) du (?:bitte )?{_ADDRESS} (?:schicken|senden)")
 _ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 _ALIAS = re.compile(r"[^\W\d_]+(?:[ -][^\W\d_]+){0,4}")
 _MARKDOWN = re.compile(r"([\\_\*\[\]`])")
@@ -37,10 +39,12 @@ class Export:
 def request(text):
     if re.search(r'[;:"„“”«»\n]', text):
         return None
-    match = _COMMAND.fullmatch(frame(text))
+    phrase = frame(text)
+    match = _COMMAND.fullmatch(phrase) or _POLITE_COMMAND.fullmatch(phrase)
     if not match:
         return None
-    return match[1] or "mir"
+    alias = match["alias"]
+    return "mir" if alias in {None,"mich","mir"} else alias
 
 
 def _human(user):
