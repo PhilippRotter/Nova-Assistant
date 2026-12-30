@@ -854,6 +854,22 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(logs.output,[f"WARNING:{package.__name__}.conversation:Shopping command rejected (list_response_size_or_shape)"])
         self.assertEqual([call.args[1] for call in self.native.await_args_list],["get_items"])
 
+    async def test_shopping_add_normalizes_simple_articles_but_preserves_quantities(self):
+        self.shopping_extended_fixture()
+        for spoken, stored in (
+            ("eine Probebirne", "probebirne"),
+            ("einen Probetaler", "probetaler"),
+            ("ein Probebrot", "probebrot"),
+            ("eine Flasche Probesaft", "eine flasche probesaft"),
+            ("1 Probekeks", "1 probekeks"),
+            ("eine rote Probepflaume", "eine rote probepflaume"),
+        ):
+            with self.subTest(stored=stored):
+                reply=await self.say(f"Setze {spoken} auf die Einkaufsliste.")
+                self.assertIn("Zielzustand bestätigt",reply)
+                self.assertIn(stored,[row["summary"] for row in self.items])
+        self.assertIn("Zielzustand bestätigt",await self.say("Hak Probebirne auf der Einkaufsliste ab."))
+
     async def test_shopping_add_read_and_complete_use_one_confirmed_uid(self):
         eid=self.shopping_fixture()
         self.assertIn("Offene Einkäufe: 0",await self.say("Wie viele Einkäufe sind auf Beispielliste offen?"))

@@ -204,6 +204,14 @@ def quantity(summary):
     return count,unit,phrase[prefix.end():]
 
 
+def new_item_summary(value):
+    """Drop a grammatical article before a single product word in new entries."""
+    match = re.fullmatch(r"ein(?:e|en)? ([^\W\d_]+)", value)
+    if match and match[1] not in _UNITS:
+        return match[1]
+    return value
+
+
 def quantity_options(old,new):
     before,after=quantity(old),quantity(new)
     if not before and after and not _QUANTITY_PREFIX.match(item_key(old)) and item_key(old)==after[2]:

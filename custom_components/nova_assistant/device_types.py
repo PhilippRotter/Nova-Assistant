@@ -9,7 +9,7 @@ import re
 from .approvals import ApprovalError
 from .core import VACUUM_OPS
 from .data_quality import timestamp
-from .shopping_intent import article_key, item_key, items
+from .shopping_intent import article_key, item_key, items, new_item_summary
 
 VACUUM_PLATFORMS = frozenset({"roborock", "ecovacs", "xiaomi_miio", "irobot"})
 _VACUUM_STATES = {
@@ -187,7 +187,8 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
                     or not current_turn()):
                 break
             if op=="shopping_add":
-                service,data="add_item",{"item":name}
+                summary_to_add=new_item_summary(name)
+                service,data="add_item",{"item":summary_to_add}
             elif op=="shopping_complete":
                 service,data="update_item",{"item":uid,"status":"completed"}
             else:
@@ -200,7 +201,7 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
             status={"shopping_complete":"completed","shopping_add":"needs_action","shopping_remove":None}[op]
             current=await shopping_items(hass,context,eid,status=status)
             if op=="shopping_add":
-                ok=sum(item_key(summary)==item_key(name) for _,summary in current)==1
+                ok=sum(item_key(summary)==item_key(summary_to_add) for _,summary in current)==1
             elif op=="shopping_complete":
                 ok=any(row_uid==uid and item_key(summary)==item_key(name) for row_uid,summary in current)
             else:
