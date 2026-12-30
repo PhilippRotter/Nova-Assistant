@@ -142,6 +142,16 @@ class ShoppingDuplicate(ApprovalError):
         self.item=item
 
 
+class ShoppingItemUnresolved(ApprovalError):
+    def __init__(self, reason):
+        super().__init__("Shopping item not unique")
+        self.reason=reason
+
+
+def shopping_selection_key(value):
+    return new_item_summary(item_key(value))
+
+
 async def shopping_review(hass,context,eid,state,operation,value):
     feature=shopping_feature(operation)
     if not has_feature(state,feature):
@@ -149,11 +159,14 @@ async def shopping_review(hass,context,eid,state,operation,value):
     rows=await shopping_items(hass,context,eid,status=None)
     open_items=tuple((uid,summary) for uid,summary,status in rows if status=="needs_action")
     matched=[]
-    key=article_key if operation=="shopping_add" else item_key
+    key=article_key if operation=="shopping_add" else shopping_selection_key
     for name in items(value):
         ids=[uid for uid,summary in open_items if key(summary)==key(name)]
-        if len(ids)>1 or (operation!="shopping_add" and len(ids)!=1):
-            raise ApprovalError("Shopping item not unique")
+        if len(ids)>1:
+            raise ShoppingItemUnresolved("ambiguous")
+        if operation!="shopping_add" and not ids:
+            completed=any(status=="completed" and key(summary)==key(name) for _,summary,status in rows)
+            raise ShoppingItemUnresolved("completed" if completed else "missing")
         if ids and any(uid!=ids[0] and summary==ids[0] for uid,summary,_ in rows):
             # HA accepts a summary as well as a UID and returns the first match.
             raise ApprovalError("Another item summary shadows the confirmed identity")
@@ -204,7 +217,7 @@ async def execute_shopping(hass, context, rule, reviewed, options, language, *, 
             if op=="shopping_add":
                 ok=sum(item_key(summary)==item_key(summary_to_add) for _,summary in current)==1
             elif op=="shopping_complete":
-                ok=any(row_uid==uid and item_key(summary)==item_key(name) for row_uid,summary in current)
+                ok=any(row_uid==uid and shopping_selection_key(summary)==shopping_selection_key(name) for row_uid,summary in current)
             else:
                 ok=all(row_uid!=uid for row_uid,_,_ in current)
             if not ok:

@@ -13,7 +13,7 @@ from .core import (
     Rule, command_matches, confirmation_answer, exact_read, explicit_control, looks_like_read_command,
 )
 from .data_quality import age_seconds, timestamp
-from .device_types import ShoppingDuplicate, has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
+from .device_types import ShoppingDuplicate, ShoppingItemUnresolved, has_feature, shopping_feature, shopping_items, shopping_review, type_preview, vacuum_review
 from .shopping_intent import followup_items, implicit_items, interpret as shopping_intent, valid_items
 from .language_fragments import frame
 from .semantic_numbers import normalize_quantities, number

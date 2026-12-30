@@ -440,6 +440,18 @@ class NovaConversation(ConversationEntity):
                     outcome="policy_rejected"
                     answer=msg(language,"Welches einzelne Gerät meinst du? Bitte nenne einen eindeutigen Namen.",
                                "Which individual device do you mean? Please give an unambiguous name.")
+                except device_commands.ShoppingItemUnresolved as exc:
+                    outcome="clarification"
+                    _LOGGER.warning("Shopping item selection unresolved (%s)",exc.reason)
+                    de,en={
+                        "ambiguous":("Ich finde mehrere passende offene Einträge. Bitte nenne den Artikel mit seiner genauen Bezeichnung oder Menge.",
+                                     "I found several matching open items. Please give the exact item name or quantity."),
+                        "completed":("Der passende Eintrag ist bereits erledigt. Welchen offenen Artikel meinst du?",
+                                     "The matching item is already completed. Which open item do you mean?"),
+                        "missing":("Ich finde keinen passenden offenen Eintrag. Wie steht der Artikel auf der Einkaufsliste?",
+                                   "I found no matching open item. How is the item named on the shopping list?"),
+                    }[exc.reason]
+                    answer=msg(language,de,en)
                 except ApprovalError as exc:
                     outcome="policy_rejected"
                     if match.rule.operation in device_commands.SHOPPING_OPS:
@@ -690,7 +702,11 @@ class NovaConversation(ConversationEntity):
                 stage="routing"
                 route_start=time.monotonic()
                 try:
-                    plan=await self.provider.classify(user_input.text,rules,history,configured_rules=module_configured)
+                    if local.kind=="exact_read" and all(rules[rid].operation=="list" for rid,_ in legacy_exact):
+                        plan=legacy_exact
+                        self.provider.last_metrics={"source":"exact_read"}
+                    else:
+                        plan=await self.provider.classify(user_input.text,rules,history,configured_rules=module_configured)
                 finally:
                     timings["routing_seconds"]=time.monotonic()-route_start
                     metrics=dict(self.provider.last_metrics)

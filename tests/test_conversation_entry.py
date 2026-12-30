@@ -854,6 +854,44 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(logs.output,[f"WARNING:{package.__name__}.conversation:Shopping command rejected (list_response_size_or_shape)"])
         self.assertEqual([call.args[1] for call in self.native.await_args_list],["get_items"])
 
+    async def test_shopping_natural_read_with_only_legacy_list_rule(self):
+        eid=self.shopping_extended_fixture()
+        self.options["rules"]=[r for r in self.options["rules"] if r.get("operation")!="shopping_status"]
+        self.options["rules"].append(dict(id="fixture_legacy_shopping_list",operation="list",
+            label="Beispielliste",entities=[eid],fast_aliases=["Was steht auf der Einkaufsliste?"],
+            users=[self.user.id]))
+        self.items.append({"summary":"Müsli","uid":"fixture-done","status":"completed"})
+        for phrase in ("Zeig mir die Einkaufsliste.", "Lies mir den Einkaufszettel vor."):
+            answer=await self.say(phrase)
+            self.assertIn("Brot, Butter",answer)
+            self.assertNotIn("Müsli",answer)
+        self.native.reset_mock()
+        self.assertNotIn("Brot",await self.say("Zeig mir die Einkaufsliste.",user_id=None))
+        self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
+    async def test_shopping_selection_clarifies_before_any_write(self):
+        self.shopping_extended_fixture()
+        self.items=[
+            {"summary":"Probebirne","uid":"fixture-pear","status":"needs_action"},
+            {"summary":"eine Probebirne","uid":"fixture-other","status":"needs_action"},
+            {"summary":"Probekeks","uid":"fixture-done","status":"completed"},
+        ]
+        for phrase,reason in (
+            ("Streich eine Probebirne von der Einkaufsliste.","mehrere passende"),
+            ("Hak Probekeks auf der Einkaufsliste ab.","bereits erledigt"),
+            ("Streich Testpflaume von der Einkaufsliste.","keinen passenden"),
+        ):
+            self.assertIn(reason,await self.say(phrase))
+            self.assertIn("keine offene",await self.say("Ja"))
+        self.assertTrue(all(call.args[1]=="get_items" for call in self.native.await_args_list))
+        self.items.pop(1)
+        self.assertIn("Soll ich",await self.say("Streich eine Probebirne von der Einkaufsliste."))
+        self.assertEqual(len(self.items),2)
+        self.assertIn("Zielzustand bestätigt",await self.say("Ja"))
+        self.assertEqual([row["uid"] for row in self.items],["fixture-done"])
+        self.provider._chat.assert_not_called()
+
     async def test_shopping_add_with_long_completed_native_item(self):
         self.shopping_extended_fixture()
         summary = "Langer synthetischer Einkaufsartikel".ljust(169) + "X"

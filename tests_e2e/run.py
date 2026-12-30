@@ -244,7 +244,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             initial=await snapshot()
             assert set(initial)=={key,"probebirne"} and initial[key]==baseline[key] and initial["probebirne"][1]=="needs_action",initial
             read=await member("conversation/process",agent_id=agent,language="de",
-                              text="Was steht auf der Einkaufsliste?")
+                              text="Zeig mir die Einkaufsliste.")
             assert "probebirne" in speech(read).casefold(),read
             assert await snapshot()==initial
             completed=await member_assist("Hak Probebirne auf der Einkaufsliste ab.")
@@ -258,7 +258,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             assert set(before_delete)=={key,"probebirne","testpflaume"} and before_delete[key]==baseline[key] and before_delete["testpflaume"][1]=="needs_action"
             denied=await outsider_assist("Streiche Testpflaume von der Einkaufsliste.")
             assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
-            pending=await member_assist("Streiche Testpflaume von der Einkaufsliste.")
+            pending=await member_assist("Streiche eine Testpflaume von der Einkaufsliste.")
             assert speech(pending).startswith("Soll ich"),pending
             assert await snapshot()==before_delete
             dialog=pending["conversation_id"]
