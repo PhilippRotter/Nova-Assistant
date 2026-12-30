@@ -1,5 +1,11 @@
 # Änderungsprotokoll
 
+## 0.1.62 – Einkaufslisten-Diagnose und Assist-Tests
+
+- Neue Einträge mit einem einfachen unbestimmten Artikel vor einem einzelnen Produktwort erhalten den Produktnamen als Listentext. Ausdrückliche Mengen und Einheiten bleiben erhalten.
+- Abgelehnte Einkaufsbefehle protokollieren eine feste Fehlerkategorie ohne Benutzerkennungen, Artikel oder Sprachtext. Die Ursache einer Ablehnung in einer produktiven Assist-Sitzung bleibt offen, bis für einen echten authentifizierten Aufruf die Diagnosekategorie vorliegt.
+- Der isolierte HA-End-to-End-Test prüft mit authentifizierten Testkonten das Hinzufügen, Lesen, Abhaken, bestätigte Löschen und die Ablehnung unberechtigter Zugriffe.
+
 ## 0.1.61 – Gezielte Aktivierung der Einkaufsliste
 
 - Ein neuer Admin-Aufruf prüft die Aktivierung einer bereits zugelassenen Einkaufsliste. Nur die drei bestehenden Regeln zum Hinzufügen, Abhaken und Entfernen werden für ihre bisherigen Nutzer aktiviert.
