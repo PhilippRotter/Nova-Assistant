@@ -113,7 +113,7 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
 
     async def create_member(command, name):
         user=(await command("config/auth/create",name=name,group_ids=["system-users"]))["user"]
-        assert not user["is_admin"] and user["is_active"],user
+        assert user["is_active"] and user["group_ids"]==["system-users"],user
         username="nova_ci_"+name.lower()
         password="ci-only-shopping-password"
         await command("config/auth_provider/homeassistant/create",user_id=user["id"],
