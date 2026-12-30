@@ -203,9 +203,23 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             calls_start=len(CALLS)
             phrase="Setze eine Probebirne auf die Einkaufsliste."
             assert await snapshot()=={}
+            # A native list can already contain completed labels longer than Nova's input limits.
+            long_summary = "Synthetischer erledigter Artikel für Assist. " * 4
+            long_summary = long_summary.strip()
+            assert len(long_summary) > 160
+            await req("POST","/api/services/todo/add_item",headers=headers,
+                      json={"entity_id":target,"item":long_summary})
+            key = long_summary.casefold()
+            native_seed = await snapshot()
+            assert set(native_seed)=={key} and native_seed[key][1]=="needs_action",native_seed
+            uid = native_seed[key][0]
+            await req("POST","/api/services/todo/update_item",headers=headers,
+                      json={"entity_id":target,"item":uid,"status":"completed"})
+            baseline = {key:(uid,"completed")}
+            assert await snapshot()==baseline
             denied=await member_assist(phrase)
             assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
-            assert await snapshot()=={}
+            assert await snapshot()==baseline
 
             preview=await admin("nova_assistant/shopping_activate",entity_id=target)
             assert preview["status"]=="reviewed",preview
@@ -224,11 +238,11 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
 
             denied=await outsider_assist(phrase)
             assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
-            assert await snapshot()=={}
+            assert await snapshot()==baseline
             added=await member_assist(phrase)
             assert "Zielzustand bestätigt" in speech(added),added
             initial=await snapshot()
-            assert set(initial)=={"probebirne"} and initial["probebirne"][1]=="needs_action",initial
+            assert set(initial)=={key,"probebirne"} and initial[key]==baseline[key] and initial["probebirne"][1]=="needs_action",initial
             read=await member("conversation/process",agent_id=agent,language="de",
                               text="Was steht auf der Einkaufsliste?")
             assert "probebirne" in speech(read).casefold(),read
@@ -236,12 +250,12 @@ async def shopping_auth_e2e(session, req, owner_token, agent):
             completed=await member_assist("Hak Probebirne auf der Einkaufsliste ab.")
             assert "Zielzustand bestätigt" in speech(completed),completed
             done=await snapshot()
-            assert done=={"probebirne":(initial["probebirne"][0],"completed")},done
+            assert done=={**baseline,"probebirne":(initial["probebirne"][0],"completed")},done
 
             added=await admin_assist("Setze eine Testpflaume auf die Einkaufsliste.")
             assert "Zielzustand bestätigt" in speech(added),added
             before_delete=await snapshot()
-            assert set(before_delete)=={"probebirne","testpflaume"} and before_delete["testpflaume"][1]=="needs_action"
+            assert set(before_delete)=={key,"probebirne","testpflaume"} and before_delete[key]==baseline[key] and before_delete["testpflaume"][1]=="needs_action"
             denied=await outsider_assist("Streiche Testpflaume von der Einkaufsliste.")
             assert "nicht eindeutig, freigegeben oder verfügbar" in speech(denied),denied
             pending=await member_assist("Streiche Testpflaume von der Einkaufsliste.")

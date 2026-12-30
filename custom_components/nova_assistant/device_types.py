@@ -118,8 +118,9 @@ async def shopping_items(hass, context, eid, *, status="needs_action"):
                 or (status is not None and item.get("status")!=status)):
             raise ApprovalError("Invalid shopping item")
         uid,summary=item.get("uid"),item.get("summary")
+        # Native lists may contain longer summaries than Nova accepts as new input.
         if (not isinstance(uid,str) or not 1<=len(uid)<=128 or not uid.isprintable() or uid in rows
-                or not isinstance(summary,str) or not 1<=len(summary)<=160 or not summary.isprintable()):
+                or not isinstance(summary,str) or not summary or not summary.isprintable()):
             raise ApprovalError("Shopping item identity unavailable")
         rows[uid]=(summary,item["status"])
     if status is None:
