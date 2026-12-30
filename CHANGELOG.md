@@ -1,5 +1,9 @@
 # Änderungsprotokoll
 
+## 0.1.63 – Lange vorhandene Einkaufslisteneinträge
+
+- Lange vorhandene Artikelnamen blockieren das Hinzufügen neuer Einträge zur Home-Assistant-Einkaufsliste nicht mehr. Der authentifizierte Assist-End-to-End-Test deckt einen langen erledigten Eintrag und die bestehenden Berechtigungsprüfungen ab.
+
 ## 0.1.62 – Einkaufslisten-Diagnose und Assist-Tests
 
 - Neue Einträge mit einem einfachen unbestimmten Artikel vor einem einzelnen Produktwort erhalten den Produktnamen als Listentext. Ausdrückliche Mengen und Einheiten bleiben erhalten.
