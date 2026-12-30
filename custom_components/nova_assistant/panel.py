@@ -61,6 +61,7 @@ async def async_setup_panel(hass):
     websocket_api.async_register_command(hass,ws_dynamic_preview)
     websocket_api.async_register_command(hass,ws_approval_active_get)
     websocket_api.async_register_command(hass,ws_read_area_rebind)
+    websocket_api.async_register_command(hass,ws_shopping_activate)
     websocket_api.async_register_command(hass,ws_approval_activate)
     websocket_api.async_register_command(hass,ws_approval_suspend)
     websocket_api.async_register_command(hass,ws_approval_revoke)
@@ -808,6 +809,39 @@ async def ws_read_area_rebind(hass,connection,message):
             raise ApprovalError("Exact reviewed confirmation required")
     except ApprovalError:
         connection.send_error(message["id"],"rebind_rejected","Read identity, approved room or lighting proof unavailable")
+        return
+    connection.send_result(message["id"],result)
+
+
+@websocket_api.websocket_command({
+    "type":"nova_assistant/shopping_activate",
+    vol.Required("entity_id"):vol.All(str,vol.Length(min=3,max=255)),
+    vol.Optional("expected_review"):vol.All(str,vol.Length(min=64,max=64)),
+    vol.Optional("confirm"):vol.In(["ACTIVATE_EXISTING_SHOPPING_LIST"]),
+})
+@websocket_api.async_response
+async def ws_shopping_activate(hass,connection,message):
+    entry=profile_entry(hass,connection,message)
+    if entry is None:
+        return
+    from .approval_activation import active_digest, commit_shopping_activation, shopping_activation_review
+    from .approvals import ApprovalError
+
+    eid=message["entity_id"]
+    expected=message.get("expected_review")
+    confirm=message.get("confirm")
+    try:
+        if expected is not None and confirm is not None:
+            active=await commit_shopping_activation(hass,entry,eid,connection.user,expected)
+            result={"status":"activated","active_sha256":active}
+        elif expected is None and confirm is None:
+            review,updated=await shopping_activation_review(hass,entry,eid,connection.user)
+            result={"status":"reviewed","review_sha256":review,"planned_active_sha256":active_digest(updated)}
+        else:
+            raise ApprovalError("Exact reviewed confirmation required")
+    except (ApprovalError,Invalid):
+        connection.send_error(message["id"],"shopping_activation_rejected",
+                              "Shopping scope, registry, users, lighting proof or current review unavailable")
         return
     connection.send_result(message["id"],result)
 

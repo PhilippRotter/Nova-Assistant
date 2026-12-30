@@ -1251,6 +1251,149 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
             activation.commit_read_area_rebind(self.hass,self.entry,self.temp,self.user,review)
         self.native.assert_not_called()
 
+    def shopping_activation_fixture(self):
+        from unittest.mock import Mock
+        activation=import_module(package.__name__+".approval_activation")
+        regular=import_module(package.__name__+".light_regular")
+        wrappers=import_module(package.__name__+".light_wrappers")
+        eid=self.shopping_extended_fixture()
+        self.options.pop("device_commands_enabled",None)
+        for grant in self.options["approval_catalog"]["entity_permissions"].values():
+            if grant.get("implementation_guard")==DEVICE_COMMAND_GUARD:
+                grant["implementation_guard"]="Previously reviewed individual device"
+        self.options["rules"]=[r for r in self.options["rules"] if r.get("operation")!="shopping_status"]
+        self.options["rules"].append(dict(id="fixture_list",operation="list",label="Beispielliste",
+                                         entities=[eid],fast_aliases=["Was steht auf der Einkaufsliste?"]))
+        subjects=[self.user]+[
+            NS(id=f"fixture-{name}",is_active=True,is_admin=False,system_generated=False,permissions=self.user.permissions)
+            for name in ("member","tablet","outsider")
+        ]
+        self.hass.auth.async_get_user.side_effect={p.id:p for p in subjects}.get
+        for rule in self.options["rules"]:
+            if rule.get("operation") in ("shopping_add","shopping_complete","shopping_remove"):
+                rule["users"]=[p.id for p in subjects[:3]]
+        group,_,_=self.setup_light_group()
+        wrapper,source="light.fixture_wrapper","switch.fixture_wrapper_source"
+        self.add_scoped_fixture(wrapper,"Beispielwrapper","switch_as_x","off",{"supported_color_modes":["onoff"]},guard="")
+        self.add_scoped_fixture(source,"Beispielquellrelais","shelly","off",{},guard="")
+        self.rows[wrapper].config_entry_id="fixture-wrapper-config"
+        self.options["approval_registry_bindings"][wrapper]=activation.binding(self.hass,wrapper)
+        config=NS(domain="switch_as_x",state=NS(value="loaded"),data={"entity_id":source,"invert":False,
+                                                                    "target_domain":"light"},options={})
+        self.hass.config_entries.async_get_entry=lambda _:config
+        self.options[wrappers.KEY]={wrapper:wrappers.review(self.hass,self.options,self.user,wrapper)}
+        profiles={p.id:regular.build(self.hass,self.options,p,{group:["on","brightness"],wrapper:["on"]},
+                                    delegated=True,confirmation_required=p.is_admin) for p in subjects[:2]}
+        self.options[regular.KEY]=profiles[self.user.id]
+        self.options[regular.PROFILES]=profiles
+        self.hass.config_entries.async_update_entry=Mock(side_effect=lambda entry,options:setattr(entry,"options",options))
+        return activation,regular,wrappers,eid,wrapper,config,subjects
+
+    async def test_shopping_activation_is_atomic_and_keeps_light_and_other_device_scope(self):
+        from copy import deepcopy
+        activation,regular,wrappers,eid,wrapper,_,users=self.shopping_activation_fixture()
+        core=import_module(package.__name__+".core")
+        before=deepcopy(self.options)
+        old_digest=activation.active_digest(before)
+        self.assertIn("Brot",await self.say("Was steht auf der Einkaufsliste?",user_id=users[2].id))
+        self.assertIn("nicht eindeutig",await self.say("Schreib Äpfel auf die Einkaufsliste.",user_id=users[2].id))
+        self.native.reset_mock()
+        proof,planned=await activation.shopping_activation_review(self.hass,self.entry,eid,self.user)
+        self.assertEqual(before,self.entry.options)
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        active=await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.hass.config_entries.async_update_entry.assert_called_once()
+        updated=self.entry.options
+        self.assertEqual(updated,planned)
+        self.assertNotEqual(active,old_digest)
+        self.assertEqual(active,activation.active_digest(updated))
+        self.assertEqual(updated["approval_registry_bindings"],before["approval_registry_bindings"])
+        self.assertEqual(updated["rules"],before["rules"])
+        self.assertFalse(updated["allow_control"])
+        self.assertFalse(updated["allow_routines"])
+        for target,grant in before["approval_catalog"]["entity_permissions"].items():
+            expected=dict(grant,implementation_guard=DEVICE_COMMAND_GUARD) if target==eid else grant
+            self.assertEqual(updated["approval_catalog"]["entity_permissions"][target],expected)
+        for owner,profile in before[regular.PROFILES].items():
+            self.assertEqual(regular.active_policy(updated,owner),dict(profile,catalog_sha256=active))
+        self.assertEqual(updated[regular.KEY],dict(before[regular.KEY],catalog_sha256=active))
+        self.assertEqual(wrappers.approved(self.hass,updated,self.user,wrapper),
+                         dict(before[wrappers.KEY][wrapper],catalog_sha256=active))
+        rules=core.parse_rules(updated["rules"])
+        self.assertFalse(any(activation.device_command_granted(before,r) for r in rules))
+        self.assertEqual({r.operation for r in rules if activation.device_command_granted(updated,r)},
+                         {"shopping_add","shopping_complete","shopping_remove"})
+        self.native.assert_not_called()
+
+        tablet=users[2].id
+        self.assertIn("Brot",await self.say("Was steht auf der Einkaufsliste?",user_id=tablet))
+        self.assertIn("bestätigt",await self.say("Schreib Äpfel auf die Einkaufsliste.",user_id=tablet))
+        self.assertIn("bestätigt",await self.say("Hak Äpfel auf der Einkaufsliste ab.",user_id=users[1].id))
+        self.assertTrue((await self.say("Streich Brot von der Einkaufsliste.",user_id=tablet)).startswith("Soll ich"))
+        self.assertIn("keine offene",await self.say("Ja",user_id=users[3].id))
+        self.assertIn("bestätigt",await self.say("Ja",user_id=tablet))
+        self.assertIn("keine offene",await self.say("Ja",user_id=tablet))
+        self.assertIn("nicht eindeutig",await self.say("Schreib Birnen auf die Einkaufsliste.",user_id=users[3].id))
+        self.assertIn("nicht eindeutig",await self.say("Schalte Beispielsteckdose ein",user_id=tablet))
+        self.assertTrue((await self.say("Ich hätte gerne das seitliche Licht im Beispielraum auf 50 Prozent.")).endswith("?"))
+        self.assertIn("abgebrochen",await self.say("Nein"))
+        self.assertEqual([(call.args[0],call.args[1]) for call in self.native.await_args_list if call.args[1]!="get_items"],
+                         [("todo","add_item"),("todo","update_item"),("todo","remove_item")])
+        self.provider._chat.assert_not_called()
+
+    async def test_shopping_activation_rejects_scope_drift_and_busy_runtime_without_saving(self):
+        activation,regular,wrappers,eid,wrapper,config,users=self.shopping_activation_fixture()
+        proof,_=await activation.shopping_activation_review(self.hass,self.entry,eid,self.user)
+        rule=next(r for r in self.options["rules"] if r.get("operation")=="shopping_add")
+        grant=self.options["approval_catalog"]["entity_permissions"][self.outlet]
+        profile=self.options[regular.PROFILES][self.user.id]
+        saved=self.options[wrappers.KEY][wrapper]
+        changes=[
+            (grant,"implementation_guard",DEVICE_COMMAND_GUARD),
+            (self.options["approval_registry_bindings"],self.temp,"invalid-binding"),
+            (rule,"users",[self.user.id]),
+            (profile,"confirmation_required",False),
+            (saved,"source_identity","invalid-source-binding"),
+            (config.data,"invert",True),
+        ]
+        for obj,key,new in changes:
+            with self.subTest(key=key):
+                old=obj[key]
+                obj[key]=new
+                with self.assertRaises(ApprovalError):
+                    await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+                obj[key]=old
+        with self.assertRaises(ApprovalError):
+            await activation.shopping_activation_review(self.hass,self.entry,eid,users[2])
+        self.add_rule(eid,"shopping_status","Wie viele Einkäufe sind auf Beispielliste offen?")
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.options["rules"].pop()
+        permissions=users[1].permissions
+        users[1].permissions=NS(check_entity=lambda entity,policy: entity!=wrapper or policy!="control")
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        users[1].permissions=permissions
+        self.rows[eid].area_id="changed-area"
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.rows[eid].area_id="fixture"
+        self.denied.add((eid,"control"))
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.denied.clear()
+        self.provider.native_busy.add(eid)
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.provider.native_busy.clear()
+        self.provider.light_pilot.running=True
+        with self.assertRaises(ApprovalError):
+            await activation.commit_shopping_activation(self.hass,self.entry,eid,self.user,proof)
+        self.hass.config_entries.async_update_entry.assert_not_called()
+        self.native.assert_not_called()
+
     async def test_concurrent_shopping_confirmations_do_not_write_twice(self):
         import asyncio
         self.shopping_fixture()

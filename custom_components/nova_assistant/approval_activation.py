@@ -2,10 +2,10 @@
 import hashlib
 import json
 
-from .approvals import ApprovalError, NATIVE_GUARDS, device_command_granted, legacy_read_allowed, parse_catalog
+from .approvals import ApprovalError, DEVICE_COMMAND_GUARD, NATIVE_GUARDS, device_command_granted, legacy_read_allowed, parse_catalog
 from .approval_drafts import canonical_draft, digest
 from .const import DOMAIN, DEFAULTS
-from .core import CONTROL_OPS, DEVICE_READ_DOMAINS, Rule, parse_rules
+from .core import CONTROL_OPS, DEVICE_COMMAND_OPS, DEVICE_READ_DOMAINS, SHOPPING_OPS, Invalid, Rule, parse_rules
 
 
 def _registry_identity(hass, eid):
@@ -207,7 +207,6 @@ def _save_active(hass,entry,options):
 def build_read_area_rebind(hass, options, eid, admin):
     """Prove a single transition from unassigned to the already approved room."""
     from homeassistant.helpers import area_registry as ar, entity_registry as er
-    from . import light_regular, light_wrappers
 
     if not admin.is_admin or not admin.is_active or getattr(admin,"system_generated",False):
         raise ApprovalError("Active administrator required")
@@ -232,6 +231,13 @@ def build_read_area_rebind(hass, options, eid, admin):
         raise ApprovalError("Previous unassigned identity or approved room could not be proved")
 
     updated={**options,"approval_registry_bindings":{**bindings,eid:_fingerprint(identity,area)}}
+    return _rebind_lighting(hass,options,updated,catalog,bindings,eid,admin)
+
+
+def _rebind_lighting(hass,options,updated,catalog,bindings,eid,admin,owners=None):
+    from homeassistant.helpers import entity_registry as er
+    from . import light_regular, light_wrappers
+
     new_digest=active_digest(updated)
     old_digest=active_digest(options)
     profiles=options.get(light_regular.PROFILES,{})
@@ -256,6 +262,13 @@ def build_read_area_rebind(hass, options, eid, admin):
                     or not registry_policy_matches(hass,catalog,bindings,probe)
                     or (target_row.platform=="switch_as_x" and target not in wrappers)):
                 raise ApprovalError("Lighting target changed or cannot be proved")
+        if owners is not None:
+            if owner not in owners:
+                raise ApprovalError("Lighting owner unavailable")
+            reviewed=light_regular.build(hass,options,owners[owner],profile["targets"],delegated=True,
+                                         confirmation_required=profile.get("confirmation_required",True))
+            if reviewed is None or reviewed["targets"]!={target:sorted(ops) for target,ops in profile["targets"].items()}:
+                raise ApprovalError("Lighting operations changed")
         return {**profile,"catalog_sha256":new_digest}
 
     if light_regular.KEY in options:
@@ -281,6 +294,103 @@ def commit_read_area_rebind(hass, entry, eid, admin, expected_review):
     """Recompute the reviewed proof immediately before an atomic local write."""
     review,updated=read_rebind_review(hass,entry,eid,admin)
     if (review!=expected_review or entry.runtime_data.native_busy or entry.runtime_data.light_pilot.running):
+        raise ApprovalError("Review changed or a command is in progress")
+    _save_active(hass,entry,updated)
+    return active_digest(updated)
+
+
+
+def _shopping_activation_scope(hass,options,eid,admin):
+    """Validate one existing list and prove the only permission delta is its three rules."""
+    from homeassistant.helpers import entity_registry as er
+    from .device_types import has_feature, shopping_feature
+
+    if (not _active_human(admin) or not admin.is_admin or options["allow_control"] or options["allow_routines"]
+            or not all(admin.permissions.check_entity(eid,p) for p in ("read","control"))):
+        raise ApprovalError("An active administrator and scoped controls are required")
+    raw=options.get("approval_catalog")
+    catalog=parse_catalog(raw)
+    grant=catalog.entries.get(eid)
+    registry=er.async_get(hass)
+    row=registry.async_get(eid)
+    state=hass.states.get(eid)
+    if (catalog.status!="active" or not eid.startswith("todo.") or not grant or grant.permission!="control"
+            or not grant.guard or grant.members or any(eid in other.members or other.guard in NATIVE_GUARDS
+                                                       for other in catalog.entries.values())
+            or row is None or row.disabled_by is not None or row.platform!="shopping_list"
+            or state is None or state.state in ("unknown","unavailable")
+            or any(k in state.attributes for k in ("entity_id","members","group_members"))
+            or not all(has_feature(state,shopping_feature(op)) for op in SHOPPING_OPS)):
+        raise ApprovalError("A previously approved native individual shopping list is required")
+    bindings=options.get("approval_registry_bindings")
+    if (not isinstance(bindings,dict) or not all_binding_ids(catalog)<=bindings.keys()
+            or any(not saved or saved!=binding(hass,entity) for entity,saved in bindings.items())
+            or any(a.members and not group_members_match(hass,entity,a.members)
+                   for entity,a in catalog.entries.items())):
+        raise ApprovalError("Stored registry identity, area or group membership changed")
+    rules=parse_rules(options["rules"])
+    selected=[r for r in rules if r.operation in DEVICE_COMMAND_OPS and eid in r.required_entities]
+    if (len(selected)!=len(SHOPPING_OPS) or {r.operation for r in selected}!=SHOPPING_OPS
+            or any(not r.enabled or r.required_entities!=(eid,) or r.entities!=(eid,) or not r.users
+                   or len(r.users)!=len(set(r.users)) or set(r.users)!=set(selected[0].users)
+                   or any(command.count("{text}")!=1 for command in r.commands) for r in selected)):
+        raise ApprovalError("Three explicit shopping rules with the same authorized users are required")
+
+    grants=raw["entity_permissions"]
+    next_catalog={**raw,"entity_permissions":{**grants,eid:{**grants[eid],"implementation_guard":DEVICE_COMMAND_GUARD}}}
+    updated={**options,"approval_catalog":next_catalog,"device_commands_enabled":True}
+    if ({r.id for r in rules if device_command_granted(updated,r) and not device_command_granted(options,r)}
+            !={r.id for r in selected}
+            or any(legacy_read_allowed(raw,r)!=legacy_read_allowed(next_catalog,r) for r in rules)):
+        raise ApprovalError("Unintended permission change")
+    return updated,catalog,bindings,tuple(sorted(selected[0].users))
+
+
+def _active_human(user):
+    return user is not None and user.is_active and not getattr(user,"system_generated",False)
+
+
+async def shopping_activation_review(hass,entry,eid,admin):
+    """Re-read user rights and then prove the complete transition without yielding."""
+    from homeassistant.components.homeassistant.exposed_entities import async_should_expose
+    from . import light_regular
+
+    runtime=entry.runtime_data
+    if getattr(entry.state,"value",None)!="loaded" or not _active_human(admin) or not admin.is_admin:
+        raise ApprovalError("Active administrator and loaded configuration required")
+    options={**DEFAULTS,**entry.data,**entry.options}
+    before=digest(options)
+    _,_,_,subjects=_shopping_activation_scope(hass,options,eid,admin)
+    profiles=options.get(light_regular.PROFILES,{})
+    legacy=options.get(light_regular.KEY)
+    if (not isinstance(profiles,dict) or len(profiles)>32
+            or (light_regular.KEY in options and (not isinstance(legacy,dict)
+                or not isinstance(legacy.get("owner"),str) or not legacy["owner"]))):
+        raise ApprovalError("Lighting policies require manual review")
+    owners=set(profiles)
+    if legacy is not None:
+        owners.add(legacy["owner"])
+    users={uid:await hass.auth.async_get_user(uid) for uid in sorted(set(subjects)|owners|{admin.id})}
+    admin=users[admin.id]
+    if (any(not _active_human(user) or user.id!=uid for uid,user in users.items())
+            or not admin.is_admin or entry.runtime_data is not runtime or getattr(entry.state,"value",None)!="loaded"
+            or digest({**DEFAULTS,**entry.data,**entry.options})!=before):
+        raise ApprovalError("Users or configuration changed during review")
+    updated,catalog,bindings,subjects=_shopping_activation_scope(hass,options,eid,admin)
+    if (any(not all(users[uid].permissions.check_entity(eid,p) for p in ("read","control")) for uid in subjects)
+            or (options["exposure"]=="assist" and not async_should_expose(hass,"conversation",eid))):
+        raise ApprovalError("Existing shopping users must have live rights on this list")
+    updated=_rebind_lighting(hass,options,updated,catalog,bindings,eid,admin,owners=users)
+    proof=digest({"entry":entry.entry_id,"admin":admin.id,"entity":eid,"before":options,"after":updated,
+                  "scope":"shopping_list_native_v1"})
+    return proof,updated
+
+
+async def commit_shopping_activation(hass,entry,eid,admin,expected_review):
+    """Recompute the proof, then change options once on the event loop."""
+    review,updated=await shopping_activation_review(hass,entry,eid,admin)
+    runtime=entry.runtime_data
+    if (review!=expected_review or runtime.native_busy or runtime.light_pilot.running or runtime.light_pilot.arm):
         raise ApprovalError("Review changed or a command is in progress")
     _save_active(hass,entry,updated)
     return active_digest(updated)

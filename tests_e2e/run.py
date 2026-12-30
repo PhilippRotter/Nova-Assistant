@@ -209,6 +209,11 @@ template:
                                 command_id+=1
                                 await ws.send_json({"id":command_id,"type":"nova_assistant/"+kind,**data})
                                 return await ws.receive_json()
+                            rejected_shopping=await command("shopping_activate",entity_id=light)
+                            assert not rejected_shopping["success"],rejected_shopping
+                            assert rejected_shopping["error"]["code"]=="shopping_activation_rejected",rejected_shopping
+                            unchanged=await command("approval_active_get")
+                            assert unchanged["result"]["status"]=="legacy",unchanged
                             current_rules=await command("get")
                             padded_rules=rules+[
                                 {"id":f"capacity_{index}","label":f"CI capacity {index}","operation":"read",

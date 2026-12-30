@@ -64,3 +64,22 @@ Vor der Aktivierung den Entwurf vollständig mit dem aktiven Katalog vergleichen
 Bei einer Änderung des aktiven Katalog-Digests invalidiert die normale Aktivierung auch bestehende Lichtprofile und Wrapper-Bindungen. Wenn solche Bindungen benötigt werden, den Katalog erst aktivieren, wenn deren geprüfte identische Wiederherstellung bzw. eine gezielte sichere Migration separat freigegeben ist. Die normale Aktivierung allein genügt dann nicht.
 
 Für einen verbleibenden Fehler den vom Assist-Aufruf tatsächlich verwendeten Benutzer abgleichen. Eine sichtbare Pipeline-Auswahl allein belegt noch keinen authentifizierten Benutzerkontext. Nutzerfilter, HA-Lese-/Steuerrechte, Registry-Bindung und native Listenfähigkeit gelten auch nach korrekter Aktivierung.
+
+
+### Gezielte Migration des aktiven Katalogs
+
+Wenn die drei Regeln schon vorhanden sind und ausschließlich der native Aktivierungsschritt fehlt, kann ein angemeldeter Administrator den WebSocket-Aufruf `nova_assistant/shopping_activate` verwenden. Die Listenentität im Beispiel ist synthetisch. Die Prüfung liest Identitäten und Berechtigungen und ruft keine Listen- oder Gerätedienste auf.
+
+```json
+{"id":1,"type":"nova_assistant/shopping_activate","entity_id":"todo.beispielliste"}
+```
+
+Erwartet wird `status: reviewed` mit `review_sha256` und `planned_active_sha256`. Nach ausdrücklicher Freigabe den Prüfdigest unverändert zurückgeben.
+
+```json
+{"id":2,"type":"nova_assistant/shopping_activate","entity_id":"todo.beispielliste","expected_review":"<review_sha256>","confirm":"ACTIVATE_EXISTING_SHOPPING_LIST"}
+```
+
+Erwartet wird `status: activated`. Der zurückgegebene `active_sha256` muss dem zuvor geprüften Zielwert entsprechen. Die Migration lässt alle gespeicherten Regeln und Nutzerfilter bestehen. Sie setzt den maschinenlesbaren Schutzschlüssel nur auf der schon freigegebenen Liste und aktiviert Gerätebefehle nur bei zuvor leerem nativen Umfang. Einträge, Identitäten und bestehende Licht- und Wrapper-Berechtigungen bleiben bis auf ihre Katalog-Digests erhalten. Ein anderer nativer Schutzschlüssel, unklare Liste, abweichende Registry-Bindung, veränderte Rechte, ein ungeprüftes Lichtprofil, ein veralteter Digest oder eine laufende bzw. vorbereitete Aktion blockiert die Migration. Die Live-Prüfung kann bei einem vorübergehend nicht prüfbaren Ziel fehlschlagen.
+
+**Rücknahme der Schreibfunktion:** Die drei betroffenen Regelobjekte über den normalen Regeleditor mit aktueller Regelprüfsumme auf `enabled: false` setzen. So bleiben Lesen, die übrigen Regeln und die Lichtbindungen erhalten. Der gezielte Aktivierungsaufruf überschreibt keine einmal migrierte Konfiguration. Eine exakte Rücknahme des alten Katalog-Digests benötigt einen gesondert geprüften Rückweg.
