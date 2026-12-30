@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.64 – Einkaufsliste vorlesen und Artikel eindeutig auswählen
+
+- Gängige Listenfragen wie „Zeig mir die Einkaufsliste“ nutzen bei eindeutigem Ziel die vorhandene freigegebene Leseregel ohne Modellaufruf.
+- Beim Abhaken oder Entfernen unterscheidet Nova fehlende, erledigte und mehrdeutige Einträge und fragt gezielt nach. Einfache vorausgehende Artikel werden beim Abgleich berücksichtigt. Entfernen erfordert weiterhin eine einmalige Bestätigung.
+
 ## 0.1.63 – Lange vorhandene Einkaufslisteneinträge
 
 - Lange vorhandene Artikelnamen blockieren das Hinzufügen neuer Einträge zur Home-Assistant-Einkaufsliste nicht mehr. Der authentifizierte Assist-End-to-End-Test deckt einen langen erledigten Eintrag und die bestehenden Berechtigungsprüfungen ab.
