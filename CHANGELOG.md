@@ -1,5 +1,10 @@
 # Änderungsprotokoll
 
+## 0.1.66 – Stabilere Einkaufslisten-Sprache
+
+- Nova trennt Höflichkeitswörter von Artikelnamen. Mögliche Mengen- und Pluralkonflikte stoppen das Hinzufügen zur Klärung. Das ß bleibt beim Speichern und bei bestätigten Mengenänderungen erhalten.
+- Weitere klare Wortstellungen, Folgefragen und getrennt transkribierte Listennamen werden lokal erkannt. Telegram versteht zusätzliche Formulierungen für dieselben freigegebenen Empfänger. Nutzerbindung und einmalige Bestätigungen bleiben bestehen.
+
 ## 0.1.65 – Einkaufslisten-Abfragen, Bestätigung und Telegram-Export
 
 - Nova beantwortet Fragen nach vorhandenen Artikeln samt Mengen und zählt offene Einträge über die bestehende Leseregel. Kurze Folgefragen nutzen den Listenbezug im authentifizierten Dialog.
