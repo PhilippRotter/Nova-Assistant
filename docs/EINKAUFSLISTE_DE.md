@@ -51,3 +51,16 @@ Der Regeleditor speichert bis zu 120 Einträge. Die folgenden drei Beispielobjek
 ```
 
 Assist verwendet Nova als Konversationsagent und muss den Kontext des angemeldeten HA-Nutzers übergeben. Für die Bedienung genügt ein aktiver Nicht-Admin mit Lese- und Steuerrecht auf genau diese Liste, sofern die bereits aktivierte Nova-Gerätebefehlsfreigabe, der Listeneintrag im Katalog und die Registry-Bindung passen. Die Listenfunktionen selbst müssen die jeweilige Operation unterstützen. Die globale Option `allow_control` bleibt für diesen eingegrenzten Pfad aus. Sprachpfade ohne echten HA-Benutzer im Anfragekontext bleiben für diese Schreibaktionen gesperrt.
+
+### Wenn Lesen funktioniert, Schreiben aber abgelehnt wird
+
+Die vorhandene Regel `list` kann eine lesbar freigegebene Liste auch im reinen Lesestatus vorlesen. Die drei nativen Einkaufslisten-Regeln brauchen zusätzlich beides:
+
+- Die **konkrete bereits freigegebene Liste** hat `permission: control` und den maschinenlesbaren `implementation_guard: nova_device_commands_v1`. Ein beschreibender Schutzvermerk erfüllt diese Prüfung nicht.
+- Der geprüfte Katalog ist ausdrücklich mit **Gerätebefehlen aktiviert** (`ACTIVATE_DEVICE_COMMANDS`, Status `active_device_commands`). Die globale Option `allow_control` bleibt ausgeschaltet.
+
+Vor der Aktivierung den Entwurf vollständig mit dem aktiven Katalog vergleichen. Nur der Schutzschlüssel der betreffenden Liste soll sich ändern. Prüfen, dass durch die Aktivierung keine weiteren Gerätebefehle freigeschaltet werden und bestehende Registry-Bindungen weiterhin zu den geprüften Identitäten passen.
+
+Bei einer Änderung des aktiven Katalog-Digests invalidiert die normale Aktivierung auch bestehende Lichtprofile und Wrapper-Bindungen. Wenn solche Bindungen benötigt werden, den Katalog erst aktivieren, wenn deren geprüfte identische Wiederherstellung bzw. eine gezielte sichere Migration separat freigegeben ist. Die normale Aktivierung allein genügt dann nicht.
+
+Für einen verbleibenden Fehler den vom Assist-Aufruf tatsächlich verwendeten Benutzer abgleichen. Eine sichtbare Pipeline-Auswahl allein belegt noch keinen authentifizierten Benutzerkontext. Nutzerfilter, HA-Lese-/Steuerrechte, Registry-Bindung und native Listenfähigkeit gelten auch nach korrekter Aktivierung.

@@ -762,6 +762,54 @@ class ConversationEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Zielzustand bestätigt",await self.say("Schreib Reis auf die Einkaufsliste.",user_id=tablet.id))
         self.native.assert_not_called()
 
+    async def test_shopping_read_works_before_both_native_write_gates_are_enabled(self):
+        eid=self.shopping_extended_fixture()
+        self.options["rules"].append(dict(id="fixture_list",operation="list",label="Beispielliste",
+                                         entities=[eid],fast_aliases=["Was steht auf der Einkaufsliste?"]))
+        people=[
+            NS(id="fixture-first-assist-user",is_active=True,is_admin=False,system_generated=False),
+            NS(id="fixture-second-assist-user",is_active=True,is_admin=False,system_generated=False),
+            NS(id="fixture-unlisted-assist-user",is_active=True,is_admin=False,system_generated=False),
+        ]
+        for person in people:
+            person.permissions=self.user.permissions
+        self.hass.auth.async_get_user.side_effect={p.id:p for p in people}.get
+        for rule in self.options["rules"]:
+            if rule.get("operation") in ("shopping_add","shopping_complete","shopping_remove"):
+                rule["users"]=[p.id for p in people[:2]]
+        grant=self.options["approval_catalog"]["entity_permissions"][eid]
+        scenarios=((False,False),(True,False),(False,True),(True,True))
+        add="Schreib einen Testapfel auf die Einkaufsliste."
+        remove="Streiche Brot von der Einkaufsliste."
+        for native,guard in scenarios:
+            with self.subTest(native=native,guard=guard):
+                self.options.pop("device_commands_enabled",None)
+                if native:
+                    self.options["device_commands_enabled"]=True
+                grant["implementation_guard"]=DEVICE_COMMAND_GUARD if guard else "Review only named items"
+                self.assertFalse(self.options["allow_control"])
+                self.native.reset_mock()
+                for user in people[:2]:
+                    self.assertIn("Brot",await self.say("Was steht auf der Einkaufsliste?",user_id=user.id))
+                self.native.reset_mock()
+                if native and guard:
+                    self.assertIn("Zielzustand bestätigt",await self.say(add,user_id=people[0].id))
+                    self.assertTrue((await self.say(remove,user_id=people[1].id)).startswith("Soll ich"))
+                    self.assertIn("keine offene",await self.say("Ja",user_id=people[2].id))
+                    self.assertIn("Zielzustand bestätigt",await self.say("Ja",user_id=people[1].id))
+                    writes=[(call.args[1],call.kwargs["context"].user_id)
+                            for call in self.native.await_args_list if call.args[1]!="get_items"]
+                    self.assertEqual(writes,[("add_item",people[0].id),("remove_item",people[1].id)])
+                    self.native.reset_mock()
+                    self.assertNotIn("Zielzustand bestätigt",await self.say(add,user_id=people[2].id))
+                    self.native.assert_not_called()
+                else:
+                    for user in people[:2]:
+                        for phrase in (add,add.replace("Schreib","Setze"),remove):
+                            self.assertIn("Gerätebefehl ist nicht eindeutig",await self.say(phrase,user_id=user.id))
+                    self.native.assert_not_called()
+        self.provider._chat.assert_not_called()
+
     async def test_hybrid_prompt_for_status_is_unchanged_with_120_rules(self):
         existing=list(self.options["rules"])
         filler=[
